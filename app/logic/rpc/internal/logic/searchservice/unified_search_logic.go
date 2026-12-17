@@ -10,21 +10,17 @@ import (
 	"github.com/hellopoisonx/aim/app/logic/rpc/model/orm"
 	"github.com/hellopoisonx/aim/app/logic/rpc/pb"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 type UnifiedSearchLogic struct {
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
-	logx.Logger
 }
 
 func NewUnifiedSearchLogic(ctx context.Context, svcCtx *svc.ServiceContext) *UnifiedSearchLogic {
 	return &UnifiedSearchLogic{
 		ctx:    ctx,
 		svcCtx: svcCtx,
-		Logger: logx.WithContext(ctx),
 	}
 }
 

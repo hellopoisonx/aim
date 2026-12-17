@@ -10,19 +10,15 @@ import (
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/types"
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/conversationservice"
 	"github.com/hellopoisonx/aim/app/shared/botperm"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 type BotGetConversationHistoryLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewBotGetConversationHistoryLogic(ctx context.Context, svcCtx *svc.ServiceContext) *BotGetConversationHistoryLogic {
 	return &BotGetConversationHistoryLogic{
-		Logger: logx.WithContext(ctx),
 		ctx:    ctx,
 		svcCtx: svcCtx,
 	}

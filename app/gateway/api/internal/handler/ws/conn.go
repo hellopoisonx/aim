@@ -2,14 +2,15 @@ package wshandler
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/authctx"
-
-	"github.com/coder/websocket"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/ws"
 	pb "github.com/hellopoisonx/aim/shared/proto/ws/pb"
-	"github.com/zeromicro/go-zero/core/logx"
+
+	"github.com/coder/websocket"
+	"github.com/zeromicro/go-zero/core/logc"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -81,14 +82,14 @@ func (h *WsHandler) sendTokenExpired(ctx context.Context, conn *websocket.Conn, 
 
 	payloadBytes, err := ws.EncodePayload(payload)
 	if err != nil {
-		logx.WithContext(ctx).Errorf("failed to encode token expired payload: %v", err)
+		logc.Alert(ctx, fmt.Sprintf("failed to encode token expired payload: %v", err))
 		return
 	}
 
 	frame := ws.BuildFrame(pb.FrameType_FRAME_TYPE_TOKEN_EXPIRED, 0, payloadBytes)
 
 	if err := h.writeFrame(ctx, conn, frame); err != nil {
-		logx.WithContext(ctx).Errorf("failed to send token expired frame: %v", err)
+		logc.Alert(ctx, fmt.Sprintf("failed to send token expired frame: %v", err))
 	}
 
 	_ = conn.Close(websocket.StatusPolicyViolation, "token expired")

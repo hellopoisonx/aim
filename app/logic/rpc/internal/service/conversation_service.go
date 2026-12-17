@@ -21,7 +21,7 @@ import (
 	"github.com/hellopoisonx/aim/app/shared/tracing"
 	shareduser "github.com/hellopoisonx/aim/app/shared/user"
 
-	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/logc"
 )
 
 // Conversation vocabulary (types, member roles) lives in app/shared/conversation
@@ -204,7 +204,7 @@ func (s *ConversationService) inTxWithEvent(ctx context.Context, payload events.
 	payload.TraceContextFields = tracing.InjectTraceContext(ctx)
 	body, err := json.Marshal(payload)
 	if err != nil {
-		logx.WithContext(ctx).Errorf("failed to marshal conversation event: %v", err)
+		logc.Errorf(ctx, "failed to marshal conversation event: %v", err)
 		return err
 	}
 

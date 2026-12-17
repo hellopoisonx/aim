@@ -10,18 +10,15 @@ import (
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/types"
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/botservice"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 type CreateUserBotDirectConversationLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewCreateUserBotDirectConversationLogic(ctx context.Context, svcCtx *svc.ServiceContext) *CreateUserBotDirectConversationLogic {
-	return &CreateUserBotDirectConversationLogic{Logger: logx.WithContext(ctx), ctx: ctx, svcCtx: svcCtx}
+	return &CreateUserBotDirectConversationLogic{ctx: ctx, svcCtx: svcCtx}
 }
 
 func (l *CreateUserBotDirectConversationLogic) CreateUserBotDirectConversation(req *types.CreateUserBotDirectConversationRequest) (resp *types.ConversationItem, err error) {
@@ -33,7 +30,7 @@ func (l *CreateUserBotDirectConversationLogic) CreateUserBotDirectConversation(r
 		OwnerUserId: userID, BotUserId: req.Id,
 	})
 	if err != nil {
-		return nil, errorx.SanitizeGRPCError(l, "create user bot direct conversation", err)
+		return nil, errorx.SanitizeGRPCError(l.ctx, "create user bot direct conversation", err)
 	}
 	conv := rpcResp.GetConversation()
 	if conv == nil {

@@ -1,10 +1,10 @@
 package errorx
 
-// ErrorLogger is the minimal interface required for logging sanitized errors.
-// All go-zero logic structs embed logx.Logger, which satisfies this interface.
-type ErrorLogger interface {
-	Errorf(format string, v ...any)
-}
+import (
+	"context"
+
+	"github.com/zeromicro/go-zero/core/logc"
+)
 
 // SanitizeGRPCError converts a gRPC error into a client-safe error.
 //
@@ -13,14 +13,17 @@ type ErrorLogger interface {
 // timeouts, gRPC unavailable, driver failures that escaped the service layer —
 // are logged with the operation context and replaced by a generic CodeInternal
 // error so no infrastructure detail leaks to the client.
-func SanitizeGRPCError(logger ErrorLogger, operation string, err error) error {
+//
+// The failure is logged with logc.Errorf, so ctx carries the trace of the
+// request that failed.
+func SanitizeGRPCError(ctx context.Context, operation string, err error) error {
 	if err == nil {
 		return nil
 	}
 
 	codeErr, deliberate := bizCodeError(err)
 	if !deliberate {
-		logger.Errorf("rpc %s failed: %v", operation, err)
+		logc.Errorf(ctx, "rpc %s failed: %v", operation, err)
 	}
 	return codeErr
 }

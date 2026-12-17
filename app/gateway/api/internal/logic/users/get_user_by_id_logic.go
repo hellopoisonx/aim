@@ -11,19 +11,15 @@ import (
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/types"
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/userservice"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 type GetUserByIdLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewGetUserByIdLogic(ctx context.Context, svcCtx *svc.ServiceContext) *GetUserByIdLogic {
 	return &GetUserByIdLogic{
-		Logger: logx.WithContext(ctx),
 		ctx:    ctx,
 		svcCtx: svcCtx,
 	}
@@ -38,7 +34,7 @@ func (l *GetUserByIdLogic) GetUserById(req *types.GetUserByIdRequest) (resp *typ
 		Id: req.Id,
 	})
 	if err != nil {
-		return nil, errorx.SanitizeGRPCError(l, "get user by id", err)
+		return nil, errorx.SanitizeGRPCError(l.ctx, "get user by id", err)
 	}
 
 	return &types.GetUserByIdResponse{

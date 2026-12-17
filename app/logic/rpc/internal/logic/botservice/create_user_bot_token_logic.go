@@ -5,21 +5,17 @@ import (
 
 	"github.com/hellopoisonx/aim/app/logic/rpc/internal/svc"
 	"github.com/hellopoisonx/aim/app/logic/rpc/pb"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 type CreateUserBotTokenLogic struct {
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
-	logx.Logger
 }
 
 func NewCreateUserBotTokenLogic(ctx context.Context, svcCtx *svc.ServiceContext) *CreateUserBotTokenLogic {
 	return &CreateUserBotTokenLogic{
 		ctx:    ctx,
 		svcCtx: svcCtx,
-		Logger: logx.WithContext(ctx),
 	}
 }
 

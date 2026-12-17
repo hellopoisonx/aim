@@ -3,6 +3,7 @@ package mqs
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	attachmentpb "github.com/hellopoisonx/aim/app/attachment/rpc/pb"
 	"github.com/hellopoisonx/aim/app/core/rpc/internal/push"
@@ -12,7 +13,7 @@ import (
 	"github.com/hellopoisonx/aim/app/shared/tracing"
 	gwpb "github.com/hellopoisonx/aim/shared/proto/gateway/pb"
 
-	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/logc"
 )
 
 // AttachmentParsedConsumer 消费 aim-attachment-parsed 事件，
@@ -30,9 +31,7 @@ func NewAttachmentParsedConsumer(ctx context.Context, svcCtx *svc.ServiceContext
 func (c *AttachmentParsedConsumer) Consume(ctx context.Context, key string, value string) error {
 	event, metaBytes, err := decodeAttachmentParsedEvent([]byte(value))
 	if err != nil {
-		logx.WithContext(ctx).Errorf(
-			"dropping undecodable attachment parsed event key=%s: %v payload=%q", key, err, value,
-		)
+		logc.Alert(ctx, fmt.Sprintf("dropping undecodable attachment parsed event key=%s: %v payload=%q", key, err, value))
 		return nil
 	}
 
@@ -43,11 +42,11 @@ func (c *AttachmentParsedConsumer) Consume(ctx context.Context, key string, valu
 
 	// 仅处理解析成功的事件；失败事件暂不推送，客户端可通过轮询 GetFile 感知。
 	if event.ParseStatus != sharedattachment.ParseStatusReady {
-		logx.WithContext(ctx).Infof("attachment parsed event skipped: parse_status=%s file_id=%s", event.ParseStatus, event.FileID)
+		logc.Infof(ctx, "attachment parsed event skipped: parse_status=%s file_id=%s", event.ParseStatus, event.FileID)
 		return nil
 	}
 
-	logx.WithContext(ctx).Infof("attachment parsed: file_id=%s kind=%s width=%d height=%d duration_ms=%d",
+	logc.Infof(ctx, "attachment parsed: file_id=%s kind=%s width=%d height=%d duration_ms=%d",
 		event.FileID, event.Kind, event.Width, event.Height, event.DurationMS)
 
 	// 从 attachment 服务获取完整文件信息（含 conversation_id、原始名称等）。
@@ -58,13 +57,13 @@ func (c *AttachmentParsedConsumer) Consume(ctx context.Context, key string, valu
 	})
 	if err != nil {
 		span.RecordError(err)
-		logx.WithContext(ctx).Errorf("failed to get file info for %s: %v", event.FileID, err)
+		logc.Errorf(ctx, "failed to get file info for %s: %v", event.FileID, err)
 		return err
 	}
 
 	conversationID := fileInfo.GetConversationId()
 	if conversationID <= 0 {
-		logx.WithContext(ctx).Errorf("attachment %s has invalid conversation_id %d", event.FileID, conversationID)
+		logc.Alert(ctx, fmt.Sprintf("attachment %s has invalid conversation_id %d", event.FileID, conversationID))
 		return nil
 	}
 
@@ -89,7 +88,7 @@ func (c *AttachmentParsedConsumer) Consume(ctx context.Context, key string, valu
 	contentStr, err := content.Marshal()
 	if err != nil {
 		span.RecordError(err)
-		logx.WithContext(ctx).Errorf("failed to marshal attachment content for %s: %v", event.FileID, err)
+		logc.Errorf(ctx, "failed to marshal attachment content for %s: %v", event.FileID, err)
 		return err
 	}
 
@@ -100,7 +99,7 @@ func (c *AttachmentParsedConsumer) Consume(ctx context.Context, key string, valu
 		return err
 	}
 	if len(targetUserIDs) == 0 {
-		logx.WithContext(ctx).Infof("attachment parsed event for %s has no conversation members, skipping push", event.FileID)
+		logc.Infof(ctx, "attachment parsed event for %s has no conversation members, skipping push", event.FileID)
 		return nil
 	}
 
@@ -131,7 +130,7 @@ func (c *AttachmentParsedConsumer) Consume(ctx context.Context, key string, valu
 			return err
 		}
 
-		logx.WithContext(ctx).Debugf("attachment parsed pushed to user %d on node %s, success=%v", targetUserID, nodeID, resp.Success)
+		logc.Debugf(ctx, "attachment parsed pushed to user %d on node %s, success=%v", targetUserID, nodeID, resp.Success)
 
 		return nil
 	})

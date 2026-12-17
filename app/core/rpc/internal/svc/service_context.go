@@ -15,7 +15,7 @@ import (
 	"github.com/hellopoisonx/aim/app/shared/snowflake"
 
 	"github.com/redis/go-redis/v9"
-	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/logc"
 	"github.com/zeromicro/go-zero/zrpc"
 )
 
@@ -52,13 +52,13 @@ func (s *ServiceContext) Close() {
 
 	if s.RedisClient != nil {
 		if err := s.RedisClient.Close(); err != nil {
-			logx.WithContext(context.Background()).Errorf("failed to close Redis client: %v", err)
+			logc.Errorf(context.Background(), "failed to close Redis client: %v", err)
 		}
 	}
 
 	if s.GatewayClient != nil {
 		if err := s.GatewayClient.Close(); err != nil {
-			logx.WithContext(context.Background()).Errorf("failed to close gateway client: %v", err)
+			logc.Errorf(context.Background(), "failed to close gateway client: %v", err)
 		}
 	}
 }
@@ -71,34 +71,34 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		DB:       c.CacheRedis.DB,
 	})
 	if err := redisClient.Ping(context.Background()).Err(); err != nil {
-		logx.WithContext(context.Background()).Errorf("failed to ping Redis at %s: %v", c.CacheRedis.Addr, err)
+		logc.Errorf(context.Background(), "failed to ping Redis at %s: %v", c.CacheRedis.Addr, err)
 	} else {
-		logx.WithContext(context.Background()).Infof("Redis connected at %s", c.CacheRedis.Addr)
+		logc.Infof(context.Background(), "Redis connected at %s", c.CacheRedis.Addr)
 	}
 
 	sf, err := snowflake.NewSnowflake(c.SnowflakeMachineID)
-	logx.Must(err)
+	logc.Must(err)
 
 	var pushProducer *rocketmq.Producer
 
 	if c.PushProducerConf.IsConfigured() {
 		producer, err := rocketmq.NewProducer(c.PushProducerConf)
 		if err != nil {
-			logx.WithContext(context.Background()).Errorf("failed to create push producer: %v", err)
+			logc.Errorf(context.Background(), "failed to create push producer: %v", err)
 		} else {
 			pushProducer = producer
-			logx.WithContext(context.Background()).Infof("initializing rocketmq push producer: endpoint=%s topic=%s", c.PushProducerConf.Endpoint, c.PushProducerConf.Topic)
+			logc.Infof(context.Background(), "initializing rocketmq push producer: endpoint=%s topic=%s", c.PushProducerConf.Endpoint, c.PushProducerConf.Topic)
 		}
 	}
 
 	// Logic RPC is required: every core consumer and push path resolves users
 	// and conversations through it, so a missing client is a boot failure.
 	if !sharedrpc.Configured(c.LogicRpc) {
-		logx.Must(errors.New("core service requires LogicRpc: set Config.LogicRpc"))
+		logc.Must(errors.New("core service requires LogicRpc: set Config.LogicRpc"))
 	}
 	logicClient, err := zrpc.NewClient(c.LogicRpc)
 	if err != nil {
-		logx.Must(fmt.Errorf("core service: logic rpc client: %w", err))
+		logc.Must(fmt.Errorf("core service: logic rpc client: %w", err))
 	}
 	logicConversationClient := logicpb.NewConversationServiceClient(logicClient.Conn())
 	logicFriendshipClient := logicpb.NewFriendshipServiceClient(logicClient.Conn())
@@ -113,7 +113,7 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	var presenceStore cache.PresenceDirectory
 	if c.Presence.TTLSeconds > 0 {
 		if store, err := cache.NewCachedPresenceStore(redisClient, c.Presence.TTLSeconds); err != nil {
-			logx.WithContext(context.Background()).Errorf("failed to create cached presence store: %v", err)
+			logc.Errorf(context.Background(), "failed to create cached presence store: %v", err)
 		} else {
 			presenceStore = store
 		}
@@ -129,15 +129,15 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		if c.GatewayRpc.Target != "" {
 			gw := rpc.NewGatewayClient(c.GatewayRpc.Target)
 			router.RegisterNode("", gw)
-			logx.WithContext(context.Background()).Infof("gateway client initialized with default target %s", c.GatewayRpc.Target)
+			logc.Infof(context.Background(), "gateway client initialized with default target %s", c.GatewayRpc.Target)
 		}
 		for _, node := range c.GatewayRpc.Nodes {
 			if node.NodeID == "" || node.Target == "" {
-				logx.WithContext(context.Background()).Errorf("invalid gateway node config: node_id=%q target=%q", node.NodeID, node.Target)
+				logc.Alert(context.Background(), fmt.Sprintf("invalid gateway node config: node_id=%q target=%q", node.NodeID, node.Target))
 				continue
 			}
 			router.RegisterNode(node.NodeID, rpc.NewGatewayClient(node.Target))
-			logx.WithContext(context.Background()).Infof("gateway node %s registered at %s", node.NodeID, node.Target)
+			logc.Infof(context.Background(), "gateway node %s registered at %s", node.NodeID, node.Target)
 		}
 		gatewayClient = router
 		gatewayDirectory = rpc.NewGatewayDirectory(c.GatewayNodeRegistry, router)

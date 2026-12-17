@@ -10,8 +10,6 @@ import (
 	logicpb "github.com/hellopoisonx/aim/app/logic/rpc/pb"
 	"github.com/hellopoisonx/aim/app/shared/botperm"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 // botDeviceID is the device_id reported to logic.IngestMessage for Bot OpenAPI
@@ -23,14 +21,12 @@ const botDeviceID = "bot-api"
 const botSendAction = botperm.ActionMessageSend
 
 type BotSendMessageLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewBotSendMessageLogic(ctx context.Context, svcCtx *svc.ServiceContext) *BotSendMessageLogic {
 	return &BotSendMessageLogic{
-		Logger: logx.WithContext(ctx),
 		ctx:    ctx,
 		svcCtx: svcCtx,
 	}
@@ -73,7 +69,7 @@ func (l *BotSendMessageLogic) BotSendMessage(req *types.BotSendMessageRequest) (
 		Mentions:       req.Mentions,
 	})
 	if err != nil {
-		return nil, errorx.SanitizeGRPCError(l, "bot send message", err)
+		return nil, errorx.SanitizeGRPCError(l.ctx, "bot send message", err)
 	}
 
 	return &types.BotSendMessageResponse{

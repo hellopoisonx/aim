@@ -7,9 +7,6 @@ import (
 	"time"
 
 	attachmentpb "github.com/hellopoisonx/aim/app/attachment/rpc/pb"
-
-	"github.com/redis/go-redis/v9"
-
 	"github.com/hellopoisonx/aim/app/logic/rpc/internal/config"
 	"github.com/hellopoisonx/aim/app/logic/rpc/internal/service"
 	"github.com/hellopoisonx/aim/app/logic/rpc/internal/service/rbac"
@@ -21,7 +18,8 @@ import (
 	sharedrpc "github.com/hellopoisonx/aim/app/shared/rpc"
 	"github.com/hellopoisonx/aim/app/shared/snowflake"
 
-	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/redis/go-redis/v9"
+	"github.com/zeromicro/go-zero/core/logc"
 	"gorm.io/gorm"
 )
 
@@ -64,7 +62,7 @@ func NewServiceContext(c config.Config) *ServiceContext {
 
 	idGen, err := snowflake.NewSnowflake(c.MachineID)
 	if err != nil {
-		logx.Must(fmt.Errorf("failed to create Snowflake generator with machineID=%d: %w", c.MachineID, err))
+		logc.Must(fmt.Errorf("failed to create Snowflake generator with machineID=%d: %w", c.MachineID, err))
 	}
 
 	svcCtx.IDGen = idGen
@@ -84,12 +82,12 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	// with DenyAll and cannot serve conversations, so the container should
 	// restart until Postgres is reachable.
 	if c.Postgres.DataSource == "" {
-		logx.Must(errors.New("logic service requires Postgres: Config.Postgres.DataSource is empty"))
+		logc.Must(errors.New("logic service requires Postgres: Config.Postgres.DataSource is empty"))
 	}
 
 	db, err := gormdb.Open(c.Postgres.DataSource)
 	if err != nil {
-		logx.Must(fmt.Errorf("logic service requires Postgres: %w", err))
+		logc.Must(fmt.Errorf("logic service requires Postgres: %w", err))
 	}
 
 	store := dao.New(db)
@@ -100,7 +98,7 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	}
 	authz, err := rbac.New(store)
 	if err != nil {
-		logx.Must(fmt.Errorf("logic service: casbin authorizer: %w", err))
+		logc.Must(fmt.Errorf("logic service: casbin authorizer: %w", err))
 	}
 	svcCtx.Authorizer = authz
 	svcCtx.PermissionChecker = service.NewDatabasePermissionChecker(store, authz,
@@ -128,11 +126,11 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	if c.ConversationEventProducerConf.IsConfigured() {
 		producer, err := rocketmq.NewProducer(c.ConversationEventProducerConf, rocketmq.WithJournalChecker(store.DB()))
 		if err != nil {
-			logx.Must(fmt.Errorf("logic service: conversation event producer: %w", err))
+			logc.Must(fmt.Errorf("logic service: conversation event producer: %w", err))
 		}
 		svcCtx.EventProducer = producer
 		convOpts = append(convOpts, service.WithTransactionalEvents(c.ConversationEventProducerConf.Topic))
-		logx.WithContext(context.Background()).Infof(
+		logc.Infof(context.Background(),
 			"conversation events: transactional topic=%s endpoint=%s",
 			c.ConversationEventProducerConf.Topic, c.ConversationEventProducerConf.Endpoint,
 		)
@@ -146,9 +144,9 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	)
 
 	if limit != service.DefaultTemporaryConversationMessageLimit {
-		logx.WithContext(context.Background()).Infof("Postgres connected, using DatabasePermissionChecker (temporary conversation message limit=%d), UserInfoService and ConversationService", limit)
+		logc.Infof(context.Background(), "Postgres connected, using DatabasePermissionChecker (temporary conversation message limit=%d), UserInfoService and ConversationService", limit)
 	} else {
-		logx.WithContext(context.Background()).Infof("Postgres connected, using DatabasePermissionChecker, UserInfoService and ConversationService")
+		logc.Infof(context.Background(), "Postgres connected, using DatabasePermissionChecker, UserInfoService and ConversationService")
 	}
 
 	initMessageService(svcCtx, c)
@@ -162,14 +160,13 @@ func NewServiceContext(c config.Config) *ServiceContext {
 // internal error instead.
 func initMessageService(svcCtx *ServiceContext, c config.Config) {
 	if !c.TransferProducerConf.IsConfigured() || svcCtx.RedisClient == nil {
-		logx.WithContext(context.Background()).Errorf(
-			"message ingestion disabled: transfer producer or Redis is not configured")
+		logc.Alert(context.Background(), "message ingestion disabled: transfer producer or Redis is not configured")
 		return
 	}
 
 	producer, err := rocketmq.NewProducer(c.TransferProducerConf)
 	if err != nil {
-		logx.WithContext(context.Background()).Errorf("failed to create transfer producer: %v", err)
+		logc.Errorf(context.Background(), "failed to create transfer producer: %v", err)
 		return
 	}
 	svcCtx.TransferProducer = producer
@@ -187,7 +184,7 @@ func initMessageService(svcCtx *ServiceContext, c config.Config) {
 		svcCtx.IDGen,
 	)
 
-	logx.WithContext(context.Background()).Infof(
+	logc.Infof(context.Background(),
 		"message ingestion: topic=%s endpoint=%s attachment_rpc=%t",
 		c.TransferProducerConf.Topic, c.TransferProducerConf.Endpoint, attachmentClient != nil,
 	)
@@ -268,7 +265,7 @@ func (s *ServiceContext) Close() {
 
 	if s.RedisClient != nil {
 		if err := s.RedisClient.Close(); err != nil {
-			logx.WithContext(context.Background()).Errorf("failed to close redis: %v", err)
+			logc.Errorf(context.Background(), "failed to close redis: %v", err)
 		}
 	}
 }

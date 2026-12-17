@@ -4,6 +4,7 @@
 package middleware
 
 import (
+	"fmt"
 	"net/http"
 	"strconv"
 
@@ -11,7 +12,8 @@ import (
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/httperr"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
 	"github.com/hellopoisonx/aim/app/shared/quota"
-	"github.com/zeromicro/go-zero/core/logx"
+
+	"github.com/zeromicro/go-zero/core/logc"
 )
 
 // BotRateLimitMiddleware enforces a per-TokenID sliding-window rate limit on
@@ -49,10 +51,7 @@ func (m *BotRateLimitMiddleware) Handle(next http.HandlerFunc) http.HandlerFunc 
 		if err != nil {
 			// Fail-open on transient Redis errors: messaging availability
 			// wins over a stricter rate-limit policy.
-			logx.WithContext(r.Context()).Errorf(
-				"bot rate limit check failed for token=%d bot=%d: %v",
-				identity.TokenID, identity.BotUserID, err,
-			)
+			logc.Alert(r.Context(), fmt.Sprintf("bot rate limit check failed for token=%d bot=%d: %v", identity.TokenID, identity.BotUserID, err))
 			next(w, r)
 			return
 		}

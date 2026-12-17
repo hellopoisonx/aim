@@ -5,7 +5,7 @@ import (
 
 	"github.com/hellopoisonx/aim/app/shared/gatewaydir"
 
-	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/logc"
 )
 
 // GatewayDirectory keeps the router's discovered nodes in sync with the etcd
@@ -40,7 +40,7 @@ func (d *GatewayDirectory) Start() {
 	defer close(d.done)
 
 	if err := gatewaydir.Watch(ctx, d.conf, d.router.UpsertDiscoveredNode, d.router.RemoveDiscoveredNode); err != nil && ctx.Err() == nil {
-		logx.WithContext(ctx).Errorf("gateway node directory stopped: %v", err)
+		logc.Errorf(ctx, "gateway node directory stopped: %v", err)
 	}
 }
 

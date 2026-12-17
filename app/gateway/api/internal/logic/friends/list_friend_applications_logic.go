@@ -14,19 +14,15 @@ import (
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/types"
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/friendshipservice"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 type ListFriendApplicationsLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewListFriendApplicationsLogic(ctx context.Context, svcCtx *svc.ServiceContext) *ListFriendApplicationsLogic {
 	return &ListFriendApplicationsLogic{
-		Logger: logx.WithContext(ctx),
 		ctx:    ctx,
 		svcCtx: svcCtx,
 	}
@@ -40,7 +36,7 @@ func (l *ListFriendApplicationsLogic) ListFriendApplications() (*types.ListFrien
 
 	rpcResp, err := l.svcCtx.LogicFriendshipClient.ListFriendApplications(l.ctx, &friendshipservice.ListFriendApplicationsReq{UserId: userID})
 	if err != nil {
-		return nil, errorx.SanitizeGRPCError(l, "list friend applications", err)
+		return nil, errorx.SanitizeGRPCError(l.ctx, "list friend applications", err)
 	}
 
 	applications := make([]types.FriendshipItem, 0, len(rpcResp.GetApplications()))

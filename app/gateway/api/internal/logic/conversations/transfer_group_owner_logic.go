@@ -13,19 +13,15 @@ import (
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/types"
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/conversationservice"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 type TransferGroupOwnerLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewTransferGroupOwnerLogic(ctx context.Context, svcCtx *svc.ServiceContext) *TransferGroupOwnerLogic {
 	return &TransferGroupOwnerLogic{
-		Logger: logx.WithContext(ctx),
 		ctx:    ctx,
 		svcCtx: svcCtx,
 	}
@@ -42,7 +38,7 @@ func (l *TransferGroupOwnerLogic) TransferGroupOwner(req *types.TransferGroupOwn
 		TargetUserId:   req.UserId,
 	})
 	if err != nil {
-		return nil, errorx.SanitizeGRPCError(l, "transfer group owner", err)
+		return nil, errorx.SanitizeGRPCError(l.ctx, "transfer group owner", err)
 	}
 	conv := rpcResp.GetConversation()
 	if conv == nil {

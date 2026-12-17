@@ -3,6 +3,7 @@ package mqs
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	"github.com/hellopoisonx/aim/app/core/rpc/internal/push"
 	"github.com/hellopoisonx/aim/app/core/rpc/internal/svc"
@@ -10,7 +11,7 @@ import (
 	"github.com/hellopoisonx/aim/app/shared/tracing"
 	gwpb "github.com/hellopoisonx/aim/shared/proto/gateway/pb"
 
-	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/logc"
 )
 
 // FriendApplicationConsumer consumes aim-friend-application-events and pushes
@@ -34,9 +35,7 @@ func NewFriendApplicationConsumer(ctx context.Context, svcCtx *svc.ServiceContex
 func (c *FriendApplicationConsumer) Consume(ctx context.Context, key string, value string) error {
 	var event events.FriendApplicationEvent
 	if err := json.Unmarshal([]byte(value), &event); err != nil {
-		logx.WithContext(ctx).Errorf(
-			"dropping undecodable friend application event key=%s: %v payload=%q", key, err, value,
-		)
+		logc.Alert(ctx, fmt.Sprintf("dropping undecodable friend application event key=%s: %v payload=%q", key, err, value))
 		return nil
 	}
 
@@ -45,7 +44,7 @@ func (c *FriendApplicationConsumer) Consume(ctx context.Context, key string, val
 	defer span.End()
 
 	if c.svcCtx.GatewayClient == nil {
-		logx.WithContext(ctx).Debugf("no gateway client configured, skipping friend application push for user %d", event.TargetUserID)
+		logc.Debugf(ctx, "no gateway client configured, skipping friend application push for user %d", event.TargetUserID)
 		return nil
 	}
 
@@ -60,13 +59,11 @@ func (c *FriendApplicationConsumer) Consume(ctx context.Context, key string, val
 
 	for _, nodeID := range push.GatewayNodes(ctx, c.svcCtx, event.TargetUserID) {
 		if _, err := c.svcCtx.GatewayClient.PushFriendApplicationToNode(ctx, nodeID, req); err != nil {
-			logx.WithContext(ctx).Errorf(
-				"friend application push to node %q for user %d failed: %v", nodeID, event.TargetUserID, err,
-			)
+			logc.Alert(ctx, fmt.Sprintf("friend application push to node %q for user %d failed: %v", nodeID, event.TargetUserID, err))
 			continue
 		}
 
-		logx.WithContext(ctx).Debugf("friend application pushed: target=%d status=%s node=%s",
+		logc.Debugf(ctx, "friend application pushed: target=%d status=%s node=%s",
 			event.TargetUserID, event.Status, nodeID)
 	}
 

@@ -3,18 +3,19 @@ package wshandler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"strconv"
 	"time"
 
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/authctx"
-
-	"github.com/coder/websocket"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/ws"
 	logicpb "github.com/hellopoisonx/aim/app/logic/rpc/pb"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
 	pb "github.com/hellopoisonx/aim/shared/proto/ws/pb"
-	"github.com/zeromicro/go-zero/core/logx"
+
+	"github.com/coder/websocket"
+	"github.com/zeromicro/go-zero/core/logc"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -60,8 +61,7 @@ func (h *WsHandler) handleSendMessage(ctx context.Context, conn *websocket.Conn,
 	if h.srv.RateLimitQuota != nil {
 		allowed, _, err := h.srv.RateLimitQuota.AllowPair(ctx, identity.DeviceID, strconv.FormatInt(identity.UserID, 10))
 		if err != nil {
-			logx.WithContext(ctx).Errorf("ws send rate limit check failed for user=%d device=%q: %v",
-				identity.UserID, identity.DeviceID, err)
+			logc.Alert(ctx, fmt.Sprintf("ws send rate limit check failed for user=%d device=%q: %v", identity.UserID, identity.DeviceID, err))
 		} else if !allowed {
 			codeErr := errorx.NewCodeError(errorx.CodeRateLimit, "rate limit")
 			span.RecordError(codeErr)

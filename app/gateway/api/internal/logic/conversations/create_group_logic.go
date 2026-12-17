@@ -15,19 +15,15 @@ import (
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/conversationservice"
 	sharedconversation "github.com/hellopoisonx/aim/app/shared/conversation"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 type CreateGroupLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewCreateGroupLogic(ctx context.Context, svcCtx *svc.ServiceContext) *CreateGroupLogic {
 	return &CreateGroupLogic{
-		Logger: logx.WithContext(ctx),
 		ctx:    ctx,
 		svcCtx: svcCtx,
 	}
@@ -56,7 +52,7 @@ func (l *CreateGroupLogic) CreateGroup(req *types.CreateGroupRequest) (resp *typ
 		Avatar:           req.Avatar,
 	})
 	if err != nil {
-		return nil, errorx.SanitizeGRPCError(l, "create group", err)
+		return nil, errorx.SanitizeGRPCError(l.ctx, "create group", err)
 	}
 
 	conv := rpcResp.GetConversation()

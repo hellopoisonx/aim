@@ -5,9 +5,9 @@ package users
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/authctx"
-
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/pbconv"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/peerprofile"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/svc"
@@ -16,21 +16,19 @@ import (
 	"github.com/hellopoisonx/aim/app/shared/errorx"
 	"github.com/hellopoisonx/aim/app/shared/events"
 
-	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/logc"
 )
 
 // friendshipStatusPending is the status of a friend request awaiting acceptance.
 const friendshipStatusPending = "pending"
 
 type AddFriendLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewAddFriendLogic(ctx context.Context, svcCtx *svc.ServiceContext) *AddFriendLogic {
 	return &AddFriendLogic{
-		Logger: logx.WithContext(ctx),
 		ctx:    ctx,
 		svcCtx: svcCtx,
 	}
@@ -51,7 +49,7 @@ func (l *AddFriendLogic) AddFriend(req *types.AddFriendRequest) (resp *types.Add
 		FriendId: req.Id,
 	})
 	if err != nil {
-		return nil, errorx.SanitizeGRPCError(l, "add friend", err)
+		return nil, errorx.SanitizeGRPCError(l.ctx, "add friend", err)
 	}
 
 	friendship := rpcResp.GetFriendship()
@@ -81,7 +79,7 @@ func (l *AddFriendLogic) AddFriend(req *types.AddFriendRequest) (resp *types.Add
 				CreatedAt:    item.CreatedAt,
 				UpdatedAt:    item.UpdatedAt,
 			}); err != nil {
-				l.Errorf("publish friend application failed: %v", err)
+				logc.Alert(l.ctx, fmt.Sprintf("publish friend application failed: %v", err))
 			}
 		}
 	}

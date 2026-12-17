@@ -11,9 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hellopoisonx/aim/app/shared/pgtypes"
-
-	"github.com/google/uuid"
 	"github.com/hellopoisonx/aim/app/data_parsing/internal/config"
 	"github.com/hellopoisonx/aim/app/data_parsing/internal/parser"
 	"github.com/hellopoisonx/aim/app/shared/attachment"
@@ -21,10 +18,13 @@ import (
 	"github.com/hellopoisonx/aim/app/shared/attachmentstore/orm"
 	"github.com/hellopoisonx/aim/app/shared/events"
 	"github.com/hellopoisonx/aim/app/shared/gormdb"
+	"github.com/hellopoisonx/aim/app/shared/pgtypes"
 	"github.com/hellopoisonx/aim/app/shared/rocketmq"
 	"github.com/hellopoisonx/aim/app/shared/s3signer"
 	"github.com/hellopoisonx/aim/app/shared/tracing"
-	"github.com/zeromicro/go-zero/core/logx"
+
+	"github.com/google/uuid"
+	"github.com/zeromicro/go-zero/core/logc"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/propagation"
@@ -80,7 +80,7 @@ func New(ctx context.Context, cfg config.Config) (*Worker, error) {
 		// An unreachable broker must not crash-loop the consumer: parsing keeps
 		// running and publishes fail loudly instead.
 		if err := producer.Start(); err != nil {
-			logx.WithContext(ctx).Errorf("failed to start rocketmq parsed producer: %v", err)
+			logc.Errorf(ctx, "failed to start rocketmq parsed producer: %v", err)
 		}
 	}
 	return &Worker{cfg: cfg, db: db, store: store, newStore: newStore, parser: parser.DefaultParser{}, producer: pub}, nil
@@ -89,7 +89,7 @@ func New(ctx context.Context, cfg config.Config) (*Worker, error) {
 func (w *Worker) Close() {
 	if w.producer != nil {
 		if err := w.producer.GracefulStop(); err != nil {
-			logx.WithContext(context.Background()).Errorf("failed to stop rocketmq parsed producer: %v", err)
+			logc.Errorf(context.Background(), "failed to stop rocketmq parsed producer: %v", err)
 		}
 	}
 	if w.db != nil {
@@ -103,9 +103,7 @@ func (w *Worker) Consume(ctx context.Context, key string, value string) (err err
 	var event events.AttachmentUploadedEvent
 	if err := json.Unmarshal([]byte(value), &event); err != nil {
 		// Undecodable payloads cannot be repaired by redelivery.
-		logx.WithContext(ctx).Errorf(
-			"dropping undecodable attachment uploaded event key=%s: %v payload=%q", key, err, value,
-		)
+		logc.Alert(ctx, fmt.Sprintf("dropping undecodable attachment uploaded event key=%s: %v payload=%q", key, err, value))
 		return nil
 	}
 	ctx = tracing.ExtractTraceContext(ctx, event.TraceContextFields)
@@ -256,7 +254,7 @@ func clampInt32(v int) int32 {
 }
 
 func (w *Worker) fail(ctx context.Context, event events.AttachmentUploadedEvent, cause error) error {
-	logx.WithContext(ctx).Errorf("parse attachment %s failed: %v", event.FileID, cause)
+	logc.Errorf(ctx, "parse attachment %s failed: %v", event.FileID, cause)
 	if w.store != nil {
 		if fileID, parseErr := uuid.Parse(event.FileID); parseErr == nil {
 			_, _ = w.store.SetParseStatus(ctx, fileID, attachment.ParseStatusFailed)

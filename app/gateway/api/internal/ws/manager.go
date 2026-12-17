@@ -12,7 +12,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/redis/go-redis/v9"
-	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/logc"
 )
 
 // Connection represents a single WebSocket connection with its context.
@@ -146,7 +146,7 @@ func (m *Manager) Register(ctx context.Context, identity authctx.Identity, conn 
 	// Cancel any pending offline for this identity (token-refresh grace).
 	cancelled := m.CancelPendingOffline(identity)
 
-	logx.WithContext(ctx).Infof("ws connection registered: user_id=%d device_id=%s total=%d cancelled_pending_offline=%v",
+	logc.Infof(ctx, "ws connection registered: user_id=%d device_id=%s total=%d cancelled_pending_offline=%v",
 		identity.UserID, identity.DeviceID, len(m.connections), cancelled)
 
 	return m.updatePresenceOnRegister(ctx, identity.UserID, identity.DeviceID), nil
@@ -177,7 +177,7 @@ func (m *Manager) updatePresenceOnRegister(ctx context.Context, userID int64, de
 	// Check SCARD before adding to detect 0→1 transition.
 	wasOnline, err := m.redisClient.SCard(ctx, presKey).Result()
 	if err != nil {
-		logx.WithContext(ctx).Errorf("presence SCARD failed for user %d: %v", userID, err)
+		logc.Errorf(ctx, "presence SCARD failed for user %d: %v", userID, err)
 		return &PresenceResult{}
 	}
 
@@ -187,12 +187,12 @@ func (m *Manager) updatePresenceOnRegister(ctx context.Context, userID int64, de
 	pipe.SAdd(ctx, presKey, deviceID)
 	pipe.Expire(ctx, presKey, m.presenceTTL)
 	if _, err := pipe.Exec(ctx); err != nil {
-		logx.WithContext(ctx).Errorf("presence Redis pipeline failed on register for user %d: %v", userID, err)
+		logc.Errorf(ctx, "presence Redis pipeline failed on register for user %d: %v", userID, err)
 		return &PresenceResult{}
 	}
 
 	if wasOnline == 0 {
-		logx.WithContext(ctx).Infof("user %d transitioned to online (device %s on node %s)", userID, deviceID, m.nodeID)
+		logc.Infof(ctx, "user %d transitioned to online (device %s on node %s)", userID, deviceID, m.nodeID)
 		return &PresenceResult{Switched: true, Status: "online"}
 	}
 
@@ -307,12 +307,12 @@ func (m *Manager) Unregister(ctx context.Context, identity authctx.Identity) (*P
 		// Renew presence TTL so the user stays "online" during the grace period.
 		m.RenewPresenceTTL(ctx, identity.UserID)
 
-		logx.WithContext(ctx).Infof("ws connection unregistered (token expired, grace=%v): user_id=%d device_id=%s total=%d",
+		logc.Infof(ctx, "ws connection unregistered (token expired, grace=%v): user_id=%d device_id=%s total=%d",
 			m.reconnectGrace, identity.UserID, identity.DeviceID, total)
 		return &PresenceResult{}, nil
 	}
 
-	logx.WithContext(ctx).Infof("ws connection unregistered: user_id=%d device_id=%s total=%d",
+	logc.Infof(ctx, "ws connection unregistered: user_id=%d device_id=%s total=%d",
 		identity.UserID, identity.DeviceID, total)
 
 	return m.updatePresenceOnUnregister(ctx, identity.UserID, identity.DeviceID), nil
@@ -360,19 +360,19 @@ func (m *Manager) updatePresenceOnUnregister(ctx context.Context, userID int64, 
 	}
 
 	if _, err := pipe.Exec(ctx); err != nil {
-		logx.WithContext(ctx).Errorf("presence Redis pipeline failed on unregister for user %d: %v", userID, err)
+		logc.Errorf(ctx, "presence Redis pipeline failed on unregister for user %d: %v", userID, err)
 		return &PresenceResult{}
 	}
 
 	// Check if all devices are now gone → transition to offline.
 	remaining, err := m.redisClient.SCard(ctx, presKey).Result()
 	if err != nil {
-		logx.WithContext(ctx).Errorf("presence SCARD failed on unregister for user %d: %v", userID, err)
+		logc.Errorf(ctx, "presence SCARD failed on unregister for user %d: %v", userID, err)
 		return &PresenceResult{}
 	}
 
 	if remaining == 0 {
-		logx.WithContext(ctx).Infof("user %d transitioned to offline (device %s on node %s)", userID, deviceID, m.nodeID)
+		logc.Infof(ctx, "user %d transitioned to offline (device %s on node %s)", userID, deviceID, m.nodeID)
 		return &PresenceResult{Switched: true, Status: "offline"}
 	}
 
@@ -389,7 +389,7 @@ func (m *Manager) RenewPresenceTTL(ctx context.Context, userID int64) {
 	pipe.Expire(ctx, userGatewayKey(userID), m.presenceTTL)
 	pipe.Expire(ctx, userPresenceKey(userID), m.presenceTTL)
 	if _, err := pipe.Exec(ctx); err != nil {
-		logx.WithContext(ctx).Errorf("presence TTL renewal failed for user %d: %v", userID, err)
+		logc.Errorf(ctx, "presence TTL renewal failed for user %d: %v", userID, err)
 	}
 }
 
@@ -576,12 +576,12 @@ func (m *Manager) ForceOfflineForExpiredGrace(ctx context.Context, identity auth
 	}
 
 	if remaining == 0 {
-		logx.WithContext(ctx).Infof("user %d transitioned to offline (grace expired, device %s on node %s)",
+		logc.Infof(ctx, "user %d transitioned to offline (grace expired, device %s on node %s)",
 			identity.UserID, identity.DeviceID, m.nodeID)
 		return &PresenceResult{Switched: true, Status: "offline"}, nil
 	}
 
-	logx.WithContext(ctx).Infof("removed device %s for user %d (grace expired), remaining devices=%d",
+	logc.Infof(ctx, "removed device %s for user %d (grace expired), remaining devices=%d",
 		identity.DeviceID, identity.UserID, remaining)
 	return &PresenceResult{}, nil
 }

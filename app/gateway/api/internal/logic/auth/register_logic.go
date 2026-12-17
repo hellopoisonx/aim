@@ -10,19 +10,15 @@ import (
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/svc"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/types"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 type RegisterLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewRegisterLogic(ctx context.Context, svcCtx *svc.ServiceContext) *RegisterLogic {
 	return &RegisterLogic{
-		Logger: logx.WithContext(ctx),
 		ctx:    ctx,
 		svcCtx: svcCtx,
 	}
@@ -37,7 +33,7 @@ func (l *RegisterLogic) Register(req *types.RegisterRequest) (resp *types.Regist
 		DeviceId: req.DeviceId,
 	})
 	if err != nil {
-		return nil, errorx.SanitizeGRPCError(l, "register", err)
+		return nil, errorx.SanitizeGRPCError(l.ctx, "register", err)
 	}
 
 	return &types.RegisterResponse{UserId: rpcResp.UserId}, nil

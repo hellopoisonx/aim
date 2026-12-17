@@ -9,19 +9,15 @@ import (
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/botservice"
 	"github.com/hellopoisonx/aim/app/shared/botperm"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 type BotGetWebhookLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewBotGetWebhookLogic(ctx context.Context, svcCtx *svc.ServiceContext) *BotGetWebhookLogic {
 	return &BotGetWebhookLogic{
-		Logger: logx.WithContext(ctx),
 		ctx:    ctx,
 		svcCtx: svcCtx,
 	}
@@ -37,7 +33,7 @@ func (l *BotGetWebhookLogic) BotGetWebhook() (*types.BotGetWebhookResponse, erro
 		BotUserId: identity.BotUserID,
 	})
 	if err != nil {
-		return nil, errorx.SanitizeGRPCError(l, "bot get webhook", err)
+		return nil, errorx.SanitizeGRPCError(l.ctx, "bot get webhook", err)
 	}
 
 	cfg := rpcResp.GetWebhook()

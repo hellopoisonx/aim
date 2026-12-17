@@ -2,6 +2,7 @@ package friends
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/pbconv"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/peerprofile"
@@ -11,7 +12,7 @@ import (
 	"github.com/hellopoisonx/aim/app/shared/errorx"
 	"github.com/hellopoisonx/aim/app/shared/events"
 
-	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/logc"
 )
 
 // friendshipToItem converts a friendship and fills in the peer profile fields.
@@ -26,7 +27,7 @@ func friendshipToItem(ctx context.Context, svcCtx *svc.ServiceContext, f *pb.Fri
 // node holding the requester, then maps the resolved friendship. The push is
 // best-effort because the RPC already committed, so a broker hiccup must not
 // turn a successful decision into an error.
-func friendApplicationResult(ctx context.Context, svcCtx *svc.ServiceContext, logger logx.Logger, action string, requesterID, actorID int64, f *pb.FriendshipResponse) (types.FriendshipItem, error) {
+func friendApplicationResult(ctx context.Context, svcCtx *svc.ServiceContext, action string, requesterID, actorID int64, f *pb.FriendshipResponse) (types.FriendshipItem, error) {
 	if f == nil {
 		return types.FriendshipItem{}, errorx.NewCodeError(errorx.CodeInternal, "internal error")
 	}
@@ -40,7 +41,7 @@ func friendApplicationResult(ctx context.Context, svcCtx *svc.ServiceContext, lo
 			CreatedAt:    f.GetCreatedAt(),
 			UpdatedAt:    f.GetUpdatedAt(),
 		}); err != nil {
-			logger.Errorf("publish friend application after %s failed: %v", action, err)
+			logc.Alert(ctx, fmt.Sprintf("publish friend application after %s failed: %v", action, err))
 		}
 	}
 

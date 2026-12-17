@@ -8,8 +8,6 @@ import (
 	"github.com/hellopoisonx/aim/app/logic/rpc/internal/svc"
 	"github.com/hellopoisonx/aim/app/logic/rpc/pb"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 var errPermissionCheckerMissing = errors.New("permission checker is not configured")
@@ -22,14 +20,12 @@ const (
 type CheckMessagePermissionLogic struct {
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
-	logx.Logger
 }
 
 func NewCheckMessagePermissionLogic(ctx context.Context, svcCtx *svc.ServiceContext) *CheckMessagePermissionLogic {
 	return &CheckMessagePermissionLogic{
 		ctx:    ctx,
 		svcCtx: svcCtx,
-		Logger: logx.WithContext(ctx),
 	}
 }
 

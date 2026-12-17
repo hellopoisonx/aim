@@ -8,11 +8,11 @@ import (
 	"time"
 
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/authctx"
-
-	"github.com/coder/websocket"
 	pb "github.com/hellopoisonx/aim/shared/proto/gateway/pb"
 	wspb "github.com/hellopoisonx/aim/shared/proto/ws/pb"
-	"github.com/zeromicro/go-zero/core/logx"
+
+	"github.com/coder/websocket"
+	"github.com/zeromicro/go-zero/core/logc"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	otelcodes "go.opentelemetry.io/otel/codes"
@@ -182,8 +182,6 @@ func NewGatewayServer(manager *Manager) *GatewayServer {
 // returns true. Failures are logged and stay per-connection: the last one is
 // returned so each caller keeps its own success/failure response shape.
 func writeEach(ctx context.Context, op string, connections []*Connection, skip func(*Connection) bool, write func(context.Context, *Connection) error) (int32, error) {
-	logger := logx.WithContext(ctx)
-
 	var (
 		written  int32
 		writeErr error
@@ -191,12 +189,12 @@ func writeEach(ctx context.Context, op string, connections []*Connection, skip f
 
 	for _, conn := range connections {
 		if skip != nil && skip(conn) {
-			logger.Debugf("%s: skipped user_id=%d device_id=%s", op, conn.Identity.UserID, conn.Identity.DeviceID)
+			logc.Debugf(ctx, "%s: skipped user_id=%d device_id=%s", op, conn.Identity.UserID, conn.Identity.DeviceID)
 			continue
 		}
 
 		if err := write(ctx, conn); err != nil {
-			logger.Errorf("%s: failed to write to user_id=%d device_id=%s: %v",
+			logc.Errorf(ctx, "%s: failed to write to user_id=%d device_id=%s: %v",
 				op, conn.Identity.UserID, conn.Identity.DeviceID, err)
 			writeErr = err
 			continue
@@ -230,7 +228,7 @@ func deliveryError(written int32, err error) error {
 // deliver is the single delivery path behind every GatewayService push RPC.
 func (s *GatewayServer) deliver(ctx context.Context, op string, connections []*Connection, frameType wspb.FrameType, payload proto.Message, skip func(*Connection) bool) (int32, error) {
 	if len(connections) == 0 {
-		logx.WithContext(ctx).Debugf("%s: no local connections", op)
+		logc.Debugf(ctx, "%s: no local connections", op)
 		return 0, nil
 	}
 
@@ -477,7 +475,7 @@ func (s *GatewayServer) KickUser(ctx context.Context, req *pb.KickUserReq) (*pb.
 
 		kicked++
 
-		logx.WithContext(ctx).Infof("KickUser: kicked user_id=%d device_id=%s reason=%q",
+		logc.Infof(ctx, "KickUser: kicked user_id=%d device_id=%s reason=%q",
 			conn.Identity.UserID, conn.Identity.DeviceID, req.Reason)
 	})
 
@@ -505,8 +503,7 @@ func (s *GatewayServer) DrainNotify(ctx context.Context, req *pb.DrainNotifyReq)
 		// already broken, but it still has to be closed: schedule the shutdown
 		// either way so the drain does not leave half-dead sockets behind.
 		if err := conn.WriteFrame(ctx, wspb.FrameType_FRAME_TYPE_RECONNECT, payload); err != nil {
-			logx.WithContext(ctx).Errorf("DrainNotify: failed to send reconnect to user_id=%d device_id=%s: %v",
-				conn.Identity.UserID, conn.Identity.DeviceID, err)
+			logc.Alert(ctx, fmt.Sprintf("DrainNotify: failed to send reconnect to user_id=%d device_id=%s: %v", conn.Identity.UserID, conn.Identity.DeviceID, err))
 		}
 
 		// Schedule close after drain timeout.
@@ -525,7 +522,7 @@ func (s *GatewayServer) DrainNotify(ctx context.Context, req *pb.DrainNotifyReq)
 		affected++
 	}
 
-	logx.WithContext(ctx).Infof("DrainNotify: sent reconnect to %d connections, will close after %dms",
+	logc.Infof(ctx, "DrainNotify: sent reconnect to %d connections, will close after %dms",
 		affected, req.DrainTimeoutMs)
 
 	return &pb.DrainNotifyResp{AffectedCount: affected}, nil

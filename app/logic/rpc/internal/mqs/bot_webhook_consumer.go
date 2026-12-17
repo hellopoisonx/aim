@@ -14,14 +14,13 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/hellopoisonx/aim/app/shared/events"
-
 	"github.com/hellopoisonx/aim/app/logic/rpc/internal/svc"
 	"github.com/hellopoisonx/aim/app/logic/rpc/model/orm"
 	"github.com/hellopoisonx/aim/app/shared/botwebhook"
+	"github.com/hellopoisonx/aim/app/shared/events"
 	"github.com/hellopoisonx/aim/app/shared/tracing"
 
-	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/logc"
 )
 
 // botWebhookEventType is the only event the V0 consumer emits to bots.
@@ -173,7 +172,7 @@ func (c *BotWebhookConsumer) Consume(ctx context.Context, _ string, value string
 
 	var event events.TransferEvent
 	if err := json.Unmarshal([]byte(value), &event); err != nil {
-		logx.WithContext(ctx).Errorf("bot-webhook: bad event payload: %v", err)
+		logc.Alert(ctx, fmt.Sprintf("bot-webhook: bad event payload: %v", err))
 		// Bad payload is permanent — return nil to advance offset.
 		return nil
 	}
@@ -184,7 +183,7 @@ func (c *BotWebhookConsumer) Consume(ctx context.Context, _ string, value string
 
 	hooks, err := c.store.ListActiveBotWebhooksForConversation(ctx, event.ConversationID)
 	if err != nil {
-		logx.WithContext(ctx).Errorf("bot-webhook: list webhooks for conv %d: %v", event.ConversationID, err)
+		logc.Errorf(ctx, "bot-webhook: list webhooks for conv %d: %v", event.ConversationID, err)
 		// Transient DB error — surface to the broker so it retries.
 		return err
 	}
@@ -243,7 +242,7 @@ func (c *BotWebhookConsumer) enqueue(job webhookJob) {
 func (c *BotWebhookConsumer) deliver(ctx context.Context, hook orm.BotWebhook, event events.TransferEvent, senderType string) {
 	body, eventID, err := c.buildPayload(event, senderType)
 	if err != nil {
-		logx.WithContext(ctx).Errorf("bot-webhook: build payload bot=%d msg=%d: %v", hook.BotUserID, event.MessageID, err)
+		logc.Errorf(ctx, "bot-webhook: build payload bot=%d msg=%d: %v", hook.BotUserID, event.MessageID, err)
 		return
 	}
 
@@ -264,12 +263,10 @@ func (c *BotWebhookConsumer) deliver(ctx context.Context, hook orm.BotWebhook, e
 			return
 		}
 
-		logx.WithContext(ctx).Errorf("bot-webhook: bot=%d msg=%d attempt=%d url=%s: %v",
-			hook.BotUserID, event.MessageID, attempt+1, hook.Url, err)
+		logc.Alert(ctx, fmt.Sprintf("bot-webhook: bot=%d msg=%d attempt=%d url=%s: %v", hook.BotUserID, event.MessageID, attempt+1, hook.Url, err))
 	}
 
-	logx.WithContext(ctx).Errorf("bot-webhook: bot=%d msg=%d giving up after %d attempts",
-		hook.BotUserID, event.MessageID, botWebhookMaxRetries)
+	logc.Alert(ctx, fmt.Sprintf("bot-webhook: bot=%d msg=%d giving up after %d attempts", hook.BotUserID, event.MessageID, botWebhookMaxRetries))
 }
 
 func (c *BotWebhookConsumer) buildPayload(event events.TransferEvent, senderType string) ([]byte, string, error) {

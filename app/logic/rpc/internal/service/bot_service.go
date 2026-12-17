@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -16,7 +17,7 @@ import (
 	"github.com/hellopoisonx/aim/app/shared/snowflake"
 	shareduser "github.com/hellopoisonx/aim/app/shared/user"
 
-	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/logc"
 )
 
 // SystemOwnerUserID marks system-owned official bots in user_bots.owner_user_id.
@@ -224,7 +225,7 @@ func (s *BotService) ValidateBotToken(ctx context.Context, plaintext string) (Bo
 	for _, action := range actions {
 		action = botperm.NormalizeGrant(action)
 		if !botperm.IsValidAction(action) {
-			logx.WithContext(ctx).Errorf("ignoring invalid bot action from database: token_id=%d action=%q", row.ID, action)
+			logc.Alert(ctx, fmt.Sprintf("ignoring invalid bot action from database: token_id=%d action=%q", row.ID, action))
 			continue
 		}
 
@@ -337,7 +338,7 @@ func (s *BotService) ResolveWebhookEventActions(ctx context.Context, events []st
 		}
 
 		if !botperm.IsValidAction(action) {
-			logx.WithContext(ctx).Errorf("invalid webhook event action from database: event=%q action=%q", event, action)
+			logc.Alert(ctx, fmt.Sprintf("invalid webhook event action from database: event=%q action=%q", event, action))
 			return nil, errorx.NewCodeError(errorx.CodeBotWebhookInvalid, "invalid webhook event action")
 		}
 

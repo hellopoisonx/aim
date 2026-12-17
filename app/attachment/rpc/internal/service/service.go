@@ -17,7 +17,8 @@ import (
 	"github.com/hellopoisonx/aim/app/shared/gormdb"
 	"github.com/hellopoisonx/aim/app/shared/rocketmq"
 	"github.com/hellopoisonx/aim/app/shared/s3signer"
-	"github.com/zeromicro/go-zero/core/logx"
+
+	"github.com/zeromicro/go-zero/core/logc"
 )
 
 // Domain errors carry their biz code so the RPC server can return them without
@@ -130,7 +131,7 @@ func New(ctx context.Context, cfg config.Config) (*Service, error) {
 			return nil, err
 		}
 		if err := producer.Start(); err != nil {
-			logx.WithContext(ctx).Errorf("failed to start rocketmq attachment producer: %v", err)
+			logc.Errorf(ctx, "failed to start rocketmq attachment producer: %v", err)
 		}
 		svc.producer = producer
 	}
@@ -141,7 +142,7 @@ func New(ctx context.Context, cfg config.Config) (*Service, error) {
 func (s *Service) Close() {
 	if s.producer != nil {
 		if err := s.producer.GracefulStop(); err != nil {
-			logx.WithContext(context.Background()).Errorf("failed to stop rocketmq attachment producer: %v", err)
+			logc.Errorf(context.Background(), "failed to stop rocketmq attachment producer: %v", err)
 		}
 	}
 	if s.store == nil {

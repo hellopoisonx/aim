@@ -9,18 +9,15 @@ import (
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/types"
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/botservice"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 type DeleteUserBotLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewDeleteUserBotLogic(ctx context.Context, svcCtx *svc.ServiceContext) *DeleteUserBotLogic {
-	return &DeleteUserBotLogic{Logger: logx.WithContext(ctx), ctx: ctx, svcCtx: svcCtx}
+	return &DeleteUserBotLogic{ctx: ctx, svcCtx: svcCtx}
 }
 
 func (l *DeleteUserBotLogic) DeleteUserBot(req *types.DeleteUserBotRequest) (resp *types.DeleteUserBotResponse, err error) {
@@ -32,7 +29,7 @@ func (l *DeleteUserBotLogic) DeleteUserBot(req *types.DeleteUserBotRequest) (res
 		OwnerUserId: userID, BotUserId: req.Id,
 	})
 	if err != nil {
-		return nil, errorx.SanitizeGRPCError(l, "delete user bot", err)
+		return nil, errorx.SanitizeGRPCError(l.ctx, "delete user bot", err)
 	}
 	return &types.DeleteUserBotResponse{Deleted: rpcResp.GetDeleted()}, nil
 }

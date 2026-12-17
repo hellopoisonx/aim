@@ -6,7 +6,7 @@ import (
 
 	"github.com/hellopoisonx/aim/app/core/rpc/internal/svc"
 
-	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/logc"
 )
 
 // userGatewayKeyPrefix is the Redis Set that records which gateway nodes hold
@@ -30,7 +30,7 @@ func GatewayNodes(ctx context.Context, svcCtx *svc.ServiceContext, userID int64)
 			return nodes
 		}
 		if err != nil {
-			logx.WithContext(ctx).Errorf("presence store lookup failed for user %d: %v", userID, err)
+			logc.Errorf(ctx, "presence store lookup failed for user %d: %v", userID, err)
 		}
 	}
 
@@ -41,7 +41,7 @@ func GatewayNodes(ctx context.Context, svcCtx *svc.ServiceContext, userID int64)
 			return nodes
 		}
 		if err != nil {
-			logx.WithContext(ctx).Errorf("redis gateway lookup failed for user %d: %v", userID, err)
+			logc.Errorf(ctx, "redis gateway lookup failed for user %d: %v", userID, err)
 		}
 	}
 

@@ -10,19 +10,15 @@ import (
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/svc"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/types"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 type DownloadAttachmentLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewDownloadAttachmentLogic(ctx context.Context, svcCtx *svc.ServiceContext) *DownloadAttachmentLogic {
 	return &DownloadAttachmentLogic{
-		Logger: logx.WithContext(ctx),
 		ctx:    ctx,
 		svcCtx: svcCtx,
 	}
@@ -40,10 +36,10 @@ func (l *DownloadAttachmentLogic) DownloadAttachment(req *types.DownloadAttachme
 		FileId: req.Id,
 	})
 	if err != nil {
-		return nil, errorx.SanitizeGRPCError(l, "get attachment", err)
+		return nil, errorx.SanitizeGRPCError(l.ctx, "get attachment", err)
 	}
 
-	if err := membership.RequireMember(l.ctx, l, l.svcCtx.LogicConversationClient, fileInfo.GetConversationId(), userID, membership.ActorUser); err != nil {
+	if err := membership.RequireMember(l.ctx, l.svcCtx.LogicConversationClient, fileInfo.GetConversationId(), userID, membership.ActorUser); err != nil {
 		return nil, err
 	}
 

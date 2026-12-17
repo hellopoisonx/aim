@@ -9,19 +9,15 @@ import (
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/types"
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/conversationservice"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 type RemoveGroupMemberLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewRemoveGroupMemberLogic(ctx context.Context, svcCtx *svc.ServiceContext) *RemoveGroupMemberLogic {
 	return &RemoveGroupMemberLogic{
-		Logger: logx.WithContext(ctx),
 		ctx:    ctx,
 		svcCtx: svcCtx,
 	}
@@ -39,7 +35,7 @@ func (l *RemoveGroupMemberLogic) RemoveGroupMember(req *types.RemoveGroupMemberR
 		MemberIds:      []int64{req.UserId},
 	})
 	if err != nil {
-		return nil, errorx.SanitizeGRPCError(l, "remove group member", err)
+		return nil, errorx.SanitizeGRPCError(l.ctx, "remove group member", err)
 	}
 
 	return &types.MutationResult{Success: true}, nil

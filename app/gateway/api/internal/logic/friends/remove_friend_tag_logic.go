@@ -9,19 +9,15 @@ import (
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/types"
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/friendshipservice"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 type RemoveFriendTagLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewRemoveFriendTagLogic(ctx context.Context, svcCtx *svc.ServiceContext) *RemoveFriendTagLogic {
 	return &RemoveFriendTagLogic{
-		Logger: logx.WithContext(ctx),
 		ctx:    ctx,
 		svcCtx: svcCtx,
 	}
@@ -39,7 +35,7 @@ func (l *RemoveFriendTagLogic) RemoveFriendTag(req *types.RemoveFriendTagRequest
 		TagId:    req.TagId,
 	})
 	if err != nil {
-		return nil, errorx.SanitizeGRPCError(l, "remove friend tag", err)
+		return nil, errorx.SanitizeGRPCError(l.ctx, "remove friend tag", err)
 	}
 
 	return &types.RemoveFriendTagResponse{Friendship: friendshipToItem(l.ctx, l.svcCtx, rpcResp.GetFriendship(), req.Id)}, nil

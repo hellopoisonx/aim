@@ -10,19 +10,15 @@ import (
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/types"
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/friendshipservice"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 type ListFriendTagsLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewListFriendTagsLogic(ctx context.Context, svcCtx *svc.ServiceContext) *ListFriendTagsLogic {
 	return &ListFriendTagsLogic{
-		Logger: logx.WithContext(ctx),
 		ctx:    ctx,
 		svcCtx: svcCtx,
 	}
@@ -38,7 +34,7 @@ func (l *ListFriendTagsLogic) ListFriendTags() (resp *types.ListFriendTagsRespon
 		UserId: userID,
 	})
 	if err != nil {
-		return nil, errorx.SanitizeGRPCError(l, "list friend tags", err)
+		return nil, errorx.SanitizeGRPCError(l.ctx, "list friend tags", err)
 	}
 
 	tags := make([]types.FriendTagItem, 0, len(rpcResp.GetTags()))

@@ -5,6 +5,7 @@ package auth
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/hellopoisonx/aim/app/auth/rpc/authservice"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/authctx"
@@ -13,18 +14,16 @@ import (
 	"github.com/hellopoisonx/aim/app/shared/errorx"
 	gwpb "github.com/hellopoisonx/aim/shared/proto/gateway/pb"
 
-	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/logc"
 )
 
 type LogoutLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewLogoutLogic(ctx context.Context, svcCtx *svc.ServiceContext) *LogoutLogic {
 	return &LogoutLogic{
-		Logger: logx.WithContext(ctx),
 		ctx:    ctx,
 		svcCtx: svcCtx,
 	}
@@ -38,7 +37,7 @@ func (l *LogoutLogic) Logout() (resp *types.LogoutResponse, err error) {
 
 	rpcResp, err := l.svcCtx.AuthClient.Logout(l.ctx, &authservice.LogoutReq{UserId: identity.UserID, DeviceId: identity.DeviceID})
 	if err != nil {
-		return nil, errorx.SanitizeGRPCError(l, "logout", err)
+		return nil, errorx.SanitizeGRPCError(l.ctx, "logout", err)
 	}
 
 	// Best-effort: close the WS connection for this device so the kicked client
@@ -50,7 +49,7 @@ func (l *LogoutLogic) Logout() (resp *types.LogoutResponse, err error) {
 			Reason:   "logout",
 		}
 		if _, kickErr := l.svcCtx.Gateway().KickUser(l.ctx, kickReq); kickErr != nil {
-			l.Errorf("kick on logout failed: user_id=%d device_id=%s err=%v", identity.UserID, identity.DeviceID, kickErr)
+			logc.Alert(l.ctx, fmt.Sprintf("kick on logout failed: user_id=%d device_id=%s err=%v", identity.UserID, identity.DeviceID, kickErr))
 		}
 	}
 

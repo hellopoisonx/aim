@@ -12,19 +12,15 @@ import (
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/searchservice"
 	logicpb "github.com/hellopoisonx/aim/app/logic/rpc/pb"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 type SearchLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewSearchLogic(ctx context.Context, svcCtx *svc.ServiceContext) *SearchLogic {
 	return &SearchLogic{
-		Logger: logx.WithContext(ctx),
 		ctx:    ctx,
 		svcCtx: svcCtx,
 	}
@@ -54,7 +50,7 @@ func (l *SearchLogic) Search(req *types.SearchRequest) (resp *types.SearchRespon
 		Limit:           req.Limit,
 	})
 	if err != nil {
-		return nil, errorx.SanitizeGRPCError(l, "unified search", err)
+		return nil, errorx.SanitizeGRPCError(l.ctx, "unified search", err)
 	}
 
 	return &types.SearchResponse{

@@ -10,7 +10,7 @@ import (
 	"time"
 
 	rmq "github.com/apache/rocketmq-clients/golang/v5"
-	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/logc"
 	"github.com/zeromicro/go-zero/core/service"
 )
 
@@ -170,14 +170,14 @@ func NewConsumerService(conf ConsumerConf, handler Handler) (*ConsumerService, e
 func RegisterConsumer(ctx context.Context, services []service.Service, label string, conf ConsumerConf, handler Handler) []service.Service {
 	consumer, err := NewConsumerService(conf, handler)
 	if err != nil {
-		logx.WithContext(ctx).Errorf("failed to create %s consumer: %v", label, err)
+		logc.Errorf(ctx, "failed to create %s consumer: %v", label, err)
 		return services
 	}
 	if consumer == nil {
 		return services
 	}
 
-	logx.WithContext(ctx).Infof("%s consumer registered: group=%s topic=%s", label, conf.Group, conf.Topic)
+	logc.Infof(ctx, "%s consumer registered: group=%s topic=%s", label, conf.Group, conf.Topic)
 	return append(services, consumer)
 }
 
@@ -213,7 +213,7 @@ func (s *ConsumerService) Start() {
 		return
 	}
 
-	logx.WithContext(s.ctx).Infof(
+	logc.Infof(s.ctx,
 		"rocketmq consumer started: group=%s topic=%s concurrency=%d", s.group, s.topic, s.concurrency,
 	)
 
@@ -233,8 +233,7 @@ func (s *ConsumerService) Stop() {
 	s.stopOnce.Do(func() { s.cancel() })
 	s.wg.Wait()
 	if err := s.client().GracefulStop(); err != nil {
-		logx.WithContext(context.Background()).
-			Debugf("rocketmq consumer %s stop: %v", s.group, err)
+		logc.Debugf(context.Background(), "rocketmq consumer %s stop: %v", s.group, err)
 	}
 }
 
@@ -248,10 +247,7 @@ func (s *ConsumerService) connect() bool {
 		if err == nil {
 			return true
 		}
-		logx.WithContext(s.ctx).Errorf(
-			"rocketmq consumer %s cannot start (topic=%s), retrying in %s: %v",
-			s.group, s.topic, consumerStartRetryDelay, err,
-		)
+		logc.Alert(s.ctx, fmt.Sprintf("rocketmq consumer %s cannot start (topic=%s), retrying in %s: %v", s.group, s.topic, consumerStartRetryDelay, err))
 		select {
 		case <-s.ctx.Done():
 			return false
@@ -275,7 +271,7 @@ func (s *ConsumerService) receiveLoop() {
 				failures = 0
 			} else {
 				failures++
-				logx.WithContext(s.ctx).Errorf("rocketmq consumer %s receive failed: %v", s.group, err)
+				logc.Errorf(s.ctx, "rocketmq consumer %s receive failed: %v", s.group, err)
 				if failures >= receiveFailureRestartThreshold {
 					failures = 0
 					s.reconnect()
@@ -318,15 +314,15 @@ func (s *ConsumerService) reconnect() {
 	if s.ctx.Err() != nil {
 		return
 	}
-	logx.WithContext(s.ctx).Errorf("rocketmq consumer %s: rebuilding client after repeated receive failures", s.group)
+	logc.Alert(s.ctx, fmt.Sprintf("rocketmq consumer %s: rebuilding client after repeated receive failures", s.group))
 
 	if err := s.client().GracefulStop(); err != nil {
-		logx.WithContext(s.ctx).Debugf("rocketmq consumer %s: close stale client: %v", s.group, err)
+		logc.Debugf(s.ctx, "rocketmq consumer %s: close stale client: %v", s.group, err)
 	}
 
 	consumer, err := s.open()
 	if err != nil {
-		logx.WithContext(s.ctx).Errorf("rocketmq consumer %s: rebuild client: %v", s.group, err)
+		logc.Errorf(s.ctx, "rocketmq consumer %s: rebuild client: %v", s.group, err)
 		return
 	}
 	s.consumer.Store(&consumer)
@@ -336,10 +332,7 @@ func (s *ConsumerService) reconnect() {
 // dispatch runs the handler and acks on success.
 func (s *ConsumerService) dispatch(delivery Delivery) {
 	if err := s.handle(delivery.Key, string(delivery.Body)); err != nil {
-		logx.WithContext(s.ctx).Errorf(
-			"rocketmq consumer %s failed on message %s (key=%s), leaving it for redelivery: %v",
-			s.group, delivery.MessageID, delivery.Key, err,
-		)
+		logc.Alert(s.ctx, fmt.Sprintf("rocketmq consumer %s failed on message %s (key=%s), leaving it for redelivery: %v", s.group, delivery.MessageID, delivery.Key, err))
 		return
 	}
 
@@ -347,10 +340,7 @@ func (s *ConsumerService) dispatch(delivery Delivery) {
 		return
 	}
 	if err := s.client().Ack(s.ctx, delivery); err != nil && s.ctx.Err() == nil {
-		logx.WithContext(s.ctx).Errorf(
-			"rocketmq consumer %s ack failed for message %s (key=%s): %v",
-			s.group, delivery.MessageID, delivery.Key, err,
-		)
+		logc.Alert(s.ctx, fmt.Sprintf("rocketmq consumer %s ack failed for message %s (key=%s): %v", s.group, delivery.MessageID, delivery.Key, err))
 	}
 }
 

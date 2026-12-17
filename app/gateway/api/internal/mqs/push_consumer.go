@@ -4,6 +4,7 @@ package mqs
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/svc"
 	"github.com/hellopoisonx/aim/app/shared/events"
@@ -11,7 +12,7 @@ import (
 	"github.com/hellopoisonx/aim/app/shared/tracing"
 	gwpb "github.com/hellopoisonx/aim/shared/proto/gateway/pb"
 
-	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/logc"
 	"github.com/zeromicro/go-zero/core/service"
 )
 
@@ -33,7 +34,7 @@ func (c *PushConsumer) Consume(ctx context.Context, key string, value string) er
 	if err := json.Unmarshal([]byte(value), &event); err != nil {
 		// A malformed payload never decodes on redelivery: dropping it keeps the
 		// queue moving instead of replaying the same poison message forever.
-		logx.WithContext(ctx).Errorf("dropping undecodable push event key=%s: %v payload=%q", key, err, value)
+		logc.Alert(ctx, fmt.Sprintf("dropping undecodable push event key=%s: %v payload=%q", key, err, value))
 		return nil
 	}
 
@@ -44,8 +45,7 @@ func (c *PushConsumer) Consume(ctx context.Context, key string, value string) er
 
 	gateway := c.svcCtx.Gateway()
 	if gateway == nil {
-		logx.WithContext(ctx).Errorf("dropping push event %d for conversation %d: gateway is not configured",
-			event.MessageID, event.ConversationID)
+		logc.Alert(ctx, fmt.Sprintf("dropping push event %d for conversation %d: gateway is not configured", event.MessageID, event.ConversationID))
 		return nil
 	}
 
@@ -78,9 +78,7 @@ func (c *PushConsumer) Consume(ctx context.Context, key string, value string) er
 	case event.TargetUserID == 0 && len(event.MemberIDs) > 0:
 		err = gateway.DeliverLocalMembers(ctx, req, event.MemberIDs)
 	default:
-		logx.WithContext(ctx).Errorf(
-			"dropping push event %d: exactly one of target_user_id and member_ids must be set (target=%d members=%d)",
-			event.MessageID, event.TargetUserID, len(event.MemberIDs))
+		logc.Alert(ctx, fmt.Sprintf("dropping push event %d: exactly one of target_user_id and member_ids must be set (target=%d members=%d)", event.MessageID, event.TargetUserID, len(event.MemberIDs)))
 		return nil
 	}
 

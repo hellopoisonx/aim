@@ -5,19 +5,20 @@ package wshandler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"sync/atomic"
 	"time"
 
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/authctx"
-
-	"github.com/coder/websocket"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/httperr"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/svc"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/ws"
 	wsauth "github.com/hellopoisonx/aim/app/gateway/api/internal/ws/auth"
 	sharedtracing "github.com/hellopoisonx/aim/app/shared/tracing"
-	"github.com/zeromicro/go-zero/core/logx"
+
+	"github.com/coder/websocket"
+	"github.com/zeromicro/go-zero/core/logc"
 )
 
 // WsHandler handles WebSocket upgrade requests at GET /ws.
@@ -56,7 +57,7 @@ func (h *WsHandler) ServeWS(w http.ResponseWriter, r *http.Request) {
 
 	conn, err := websocket.Accept(w, r, &opts)
 	if err != nil {
-		logx.WithContext(ctx).Errorf("ws upgrade failed: %v", err)
+		logc.Errorf(ctx, "ws upgrade failed: %v", err)
 		return
 	}
 
@@ -79,7 +80,7 @@ func (h *WsHandler) ServeWS(w http.ResponseWriter, r *http.Request) {
 
 	presResult, err := h.manager.Register(ctx, identity, conn, cancel)
 	if err != nil {
-		logx.WithContext(ctx).Errorf("ws register failed: %v", err)
+		logc.Errorf(ctx, "ws register failed: %v", err)
 
 		_ = conn.Close(websocket.StatusInternalError, "registration failed")
 
@@ -94,20 +95,20 @@ func (h *WsHandler) ServeWS(w http.ResponseWriter, r *http.Request) {
 		cleanupCtx := context.WithoutCancel(ctx)
 		unregResult, err := h.manager.Unregister(cleanupCtx, identity)
 		if err != nil {
-			logx.WithContext(cleanupCtx).Errorf("ws unregister failed: %v", err)
+			logc.Alert(cleanupCtx, fmt.Sprintf("ws unregister failed: %v", err))
 		}
 
 		// Publish presence event if user just went offline.
 		if unregResult != nil && unregResult.Switched && h.srv.PresencePub != nil {
 			if err := h.srv.PresencePub.PublishPresence(cleanupCtx, identity.UserID, unregResult.Status); err != nil {
-				logx.WithContext(cleanupCtx).Errorf("failed to publish presence event on unregister: %v", err)
+				logc.Alert(cleanupCtx, fmt.Sprintf("failed to publish presence event on unregister: %v", err))
 			}
 		}
 	}()
 
 	if presResult != nil && presResult.Switched && h.srv.PresencePub != nil {
 		if err := h.srv.PresencePub.PublishPresence(ctx, identity.UserID, presResult.Status); err != nil {
-			logx.WithContext(ctx).Errorf("failed to publish presence event on register: %v", err)
+			logc.Alert(ctx, fmt.Sprintf("failed to publish presence event on register: %v", err))
 		}
 	}
 
@@ -127,14 +128,14 @@ func (h *WsHandler) ServeWS(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
 				// Normal disconnect via context cancellation
-				logx.WithContext(ctx).Infof("ws connection closed by client")
+				logc.Infof(ctx, "ws connection closed by client")
 			} else {
 				// Check for WebSocket close
 				closeErr := &websocket.CloseError{}
 				if errors.As(err, &closeErr) {
-					logx.WithContext(ctx).Infof("ws close: code=%d reason=%s", closeErr.Code, closeErr.Reason)
+					logc.Infof(ctx, "ws close: code=%d reason=%s", closeErr.Code, closeErr.Reason)
 				} else {
-					logx.WithContext(ctx).Errorf("ws read error: %v", err)
+					logc.Errorf(ctx, "ws read error: %v", err)
 				}
 			}
 
@@ -143,7 +144,7 @@ func (h *WsHandler) ServeWS(w http.ResponseWriter, r *http.Request) {
 
 		// Handle the received frame
 		if err := h.handleFrame(ctx, conn, data); err != nil {
-			logx.WithContext(ctx).Errorf("handle frame error: %v", err)
+			logc.Alert(ctx, fmt.Sprintf("handle frame error: %v", err))
 		}
 	}
 }

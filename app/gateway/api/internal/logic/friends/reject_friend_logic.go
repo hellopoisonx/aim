@@ -11,19 +11,15 @@ import (
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/types"
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/friendshipservice"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 type RejectFriendLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewRejectFriendLogic(ctx context.Context, svcCtx *svc.ServiceContext) *RejectFriendLogic {
 	return &RejectFriendLogic{
-		Logger: logx.WithContext(ctx),
 		ctx:    ctx,
 		svcCtx: svcCtx,
 	}
@@ -40,10 +36,10 @@ func (l *RejectFriendLogic) RejectFriend(req *types.RejectFriendRequest) (resp *
 		FriendId: req.Id,
 	})
 	if err != nil {
-		return nil, errorx.SanitizeGRPCError(l, "reject friend", err)
+		return nil, errorx.SanitizeGRPCError(l.ctx, "reject friend", err)
 	}
 
-	item, err := friendApplicationResult(l.ctx, l.svcCtx, l.Logger, "reject", req.Id, userID, rpcResp.GetFriendship())
+	item, err := friendApplicationResult(l.ctx, l.svcCtx, "reject", req.Id, userID, rpcResp.GetFriendship())
 	if err != nil {
 		return nil, err
 	}

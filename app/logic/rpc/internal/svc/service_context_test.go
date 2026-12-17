@@ -6,6 +6,8 @@ import (
 	"github.com/hellopoisonx/aim/app/logic/rpc/internal/config"
 
 	"github.com/stretchr/testify/require"
+	// go-zero's logc does not expose the fatal-exit switch, so the test toggles
+	// it on logx directly: Must must panic instead of killing the test binary.
 	"github.com/zeromicro/go-zero/core/logx"
 )
 

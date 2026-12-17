@@ -2,6 +2,7 @@ package bot
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -13,7 +14,7 @@ import (
 	"github.com/hellopoisonx/aim/app/logic/rpc/pb"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
 
-	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/logc"
 )
 
 func parseOptionalID(raw string, field string) (int64, error) {
@@ -42,7 +43,7 @@ func ensureBotConversationMember(
 	identity botctx.Identity,
 	conversationID int64,
 ) error {
-	return membership.RequireMember(ctx, noLogLogger{}, client, conversationID, identity.BotUserID, membership.ActorBot)
+	return membership.RequireMemberNoLog(ctx, client, conversationID, identity.BotUserID, membership.ActorBot)
 }
 
 // botConversationRequest authorises the bot for action, parses the target
@@ -71,11 +72,6 @@ func botConversationRequest(
 	return conversationID, client, nil
 }
 
-// noLogLogger satisfies errorx.ErrorLogger for call paths that own logging.
-type noLogLogger struct{}
-
-func (noLogLogger) Errorf(string, ...any) {}
-
 func publishBotReadReceipt(
 	ctx context.Context,
 	svcCtx *svc.ServiceContext,
@@ -95,7 +91,7 @@ func publishBotReadReceipt(
 			readState.GetLastReadMessageId(),
 			readState.GetUpdatedAt(),
 		); err != nil {
-			logx.WithContext(ctx).Errorf("bot read receipt publish failed: %v", err)
+			logc.Alert(ctx, fmt.Sprintf("bot read receipt publish failed: %v", err))
 		}
 	}
 

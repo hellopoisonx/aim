@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 
 	rmq "github.com/apache/rocketmq-clients/golang/v5"
-	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/logc"
 	"gorm.io/gorm"
 )
 
@@ -152,7 +152,7 @@ func StartProducer(ctx context.Context, p *Producer, label string) {
 		return
 	}
 	if err := p.Start(); err != nil {
-		logx.WithContext(ctx).Errorf("failed to start %s: %v", label, err)
+		logc.Errorf(ctx, "failed to start %s: %v", label, err)
 	}
 }
 
@@ -162,7 +162,7 @@ func StopProducer(ctx context.Context, p *Producer, label string) {
 		return
 	}
 	if err := p.GracefulStop(); err != nil {
-		logx.WithContext(ctx).Errorf("failed to stop %s: %v", label, err)
+		logc.Errorf(ctx, "failed to stop %s: %v", label, err)
 	}
 }
 
@@ -202,13 +202,11 @@ func (p *Producer) checkTransaction(view *rmq.MessageView) rmq.TransactionResolu
 func (p *Producer) resolve(topic string, keys []string) rmq.TransactionResolution {
 	db := p.journals.Load()
 	if db == nil {
-		logx.WithContext(context.Background()).
-			Errorf("rocketmq: transaction check-back for %s without a journal database", topic)
+		logc.Alert(context.Background(), fmt.Sprintf("rocketmq: transaction check-back for %s without a journal database", topic))
 		return rmq.UNKNOWN
 	}
 	if len(keys) == 0 {
-		logx.WithContext(context.Background()).
-			Errorf("rocketmq: transaction check-back for %s has no event_uid key", topic)
+		logc.Alert(context.Background(), fmt.Sprintf("rocketmq: transaction check-back for %s has no event_uid key", topic))
 		return rmq.UNKNOWN
 	}
 
@@ -216,8 +214,7 @@ func (p *Producer) resolve(topic string, keys []string) rmq.TransactionResolutio
 	if err != nil {
 		// Transient database errors must not decide the outcome: let the broker
 		// ask again.
-		logx.WithContext(context.Background()).
-			Errorf("rocketmq: transaction check-back query %s failed: %v", keys[0], err)
+		logc.Errorf(context.Background(), "rocketmq: transaction check-back query %s failed: %v", keys[0], err)
 		return rmq.UNKNOWN
 	}
 	if exists {

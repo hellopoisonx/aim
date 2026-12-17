@@ -10,19 +10,15 @@ import (
 	"github.com/hellopoisonx/aim/app/shared/botperm"
 	"github.com/hellopoisonx/aim/app/shared/bottoken"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 type BotSetWebhookLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewBotSetWebhookLogic(ctx context.Context, svcCtx *svc.ServiceContext) *BotSetWebhookLogic {
 	return &BotSetWebhookLogic{
-		Logger: logx.WithContext(ctx),
 		ctx:    ctx,
 		svcCtx: svcCtx,
 	}
@@ -68,7 +64,7 @@ func (l *BotSetWebhookLogic) BotSetWebhook(req *types.BotSetWebhookRequest) (*ty
 		Enabled:   enabled,
 	})
 	if err != nil {
-		return nil, errorx.SanitizeGRPCError(l, "bot set webhook", err)
+		return nil, errorx.SanitizeGRPCError(l.ctx, "bot set webhook", err)
 	}
 
 	cfg := rpcResp.GetWebhook()

@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/logc"
 	clientv3 "go.etcd.io/etcd/client/v3"
 )
 
@@ -136,11 +136,11 @@ func (r *Registrar) run(ctx context.Context, leaseID clientv3.LeaseID) {
 			return
 		}
 
-		logx.WithContext(ctx).Errorf("gatewaydir: lease %x for node %s lost, republishing", current, r.nodeID)
+		logc.Alert(ctx, fmt.Sprintf("gatewaydir: lease %x for node %s lost, republishing", current, r.nodeID))
 
 		next, err := r.publish(ctx)
 		if err != nil {
-			logx.WithContext(ctx).Errorf("gatewaydir: republish node %s failed: %v", r.nodeID, err)
+			logc.Errorf(ctx, "gatewaydir: republish node %s failed: %v", r.nodeID, err)
 
 			select {
 			case <-ctx.Done():
@@ -178,7 +178,7 @@ func (r *Registrar) Close() error {
 		r.mu.Unlock()
 
 		if _, err := r.lease.Revoke(ctx, leaseID); err != nil {
-			logx.WithContext(ctx).Errorf("gatewaydir: revoke lease for node %s failed: %v", r.nodeID, err)
+			logc.Errorf(ctx, "gatewaydir: revoke lease for node %s failed: %v", r.nodeID, err)
 		}
 
 		r.closeErr = r.closer()

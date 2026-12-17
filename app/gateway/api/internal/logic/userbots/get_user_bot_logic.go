@@ -10,18 +10,15 @@ import (
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/types"
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/botservice"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 type GetUserBotLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewGetUserBotLogic(ctx context.Context, svcCtx *svc.ServiceContext) *GetUserBotLogic {
-	return &GetUserBotLogic{Logger: logx.WithContext(ctx), ctx: ctx, svcCtx: svcCtx}
+	return &GetUserBotLogic{ctx: ctx, svcCtx: svcCtx}
 }
 
 func (l *GetUserBotLogic) GetUserBot(req *types.GetUserBotRequest) (resp *types.GetUserBotResponse, err error) {
@@ -33,7 +30,7 @@ func (l *GetUserBotLogic) GetUserBot(req *types.GetUserBotRequest) (resp *types.
 		OwnerUserId: userID, BotUserId: req.Id,
 	})
 	if err != nil {
-		return nil, errorx.SanitizeGRPCError(l, "get user bot", err)
+		return nil, errorx.SanitizeGRPCError(l.ctx, "get user bot", err)
 	}
 	return &types.GetUserBotResponse{Bot: pbconv.UserBot(rpcResp.GetBot())}, nil
 }

@@ -14,7 +14,6 @@ import (
 func setUserBotStatus(
 	ctx context.Context,
 	svcCtx *svc.ServiceContext,
-	logger errorx.ErrorLogger,
 	operation string,
 	botUserID int64,
 	enabled bool,
@@ -28,7 +27,7 @@ func setUserBotStatus(
 		OwnerUserId: ownerUserID, BotUserId: botUserID, Enabled: enabled,
 	})
 	if err != nil {
-		return nil, errorx.SanitizeGRPCError(logger, operation, err)
+		return nil, errorx.SanitizeGRPCError(ctx, operation, err)
 	}
 
 	return rpcResp.GetBot(), nil

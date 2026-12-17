@@ -3,13 +3,14 @@ package wshandler
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/authctx"
-
-	"github.com/coder/websocket"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/ws"
 	pb "github.com/hellopoisonx/aim/shared/proto/ws/pb"
-	"github.com/zeromicro/go-zero/core/logx"
+
+	"github.com/coder/websocket"
+	"github.com/zeromicro/go-zero/core/logc"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -83,7 +84,7 @@ func (h *WsHandler) handleClientAck(ctx context.Context, frame *pb.WsFrame) erro
 	)
 
 	if !h.manager.RecordClientAck(identity, ackPayload.GetAckSeq()) {
-		logx.WithContext(ctx).Debugf("client ack dropped: no active connection for user_id=%d", identity.UserID)
+		logc.Debugf(ctx, "client ack dropped: no active connection for user_id=%d", identity.UserID)
 	}
 
 	return nil
@@ -123,7 +124,7 @@ func (h *WsHandler) handleHeartbeat(ctx context.Context, conn *websocket.Conn, f
 		// 推进 LastAckedSeq，并清理已确认帧。RecordClientAck 内部会
 		// 调用 replay store.Ack 裁剪 pending 队列。
 		if !h.manager.RecordClientAck(identity, lastSeq) {
-			logx.WithContext(ctx).Debugf("heartbeat last_seq dropped: no active connection for user_id=%d", identity.UserID)
+			logc.Debugf(ctx, "heartbeat last_seq dropped: no active connection for user_id=%d", identity.UserID)
 		}
 	}
 
@@ -157,16 +158,15 @@ func (h *WsHandler) replayPendingForHeartbeat(ctx context.Context, identity auth
 	}
 	connEntry, err := h.manager.Get(identity)
 	if err != nil {
-		logx.WithContext(ctx).Debugf("replay skipped: no connection for user_id=%d device_id=%s: %v", identity.UserID, identity.DeviceID, err)
+		logc.Debugf(ctx, "replay skipped: no connection for user_id=%d device_id=%s: %v", identity.UserID, identity.DeviceID, err)
 		return
 	}
 	for _, f := range frames {
 		if err := connEntry.WriteEncodedFrameNoReplay(ctx, f); err != nil {
-			logx.WithContext(ctx).Errorf("replay failed: user_id=%d device_id=%s seq=%d type=%s: %v",
-				identity.UserID, identity.DeviceID, f.GetSeq(), f.GetType().String(), err)
+			logc.Alert(ctx, fmt.Sprintf("replay failed: user_id=%d device_id=%s seq=%d type=%s: %v", identity.UserID, identity.DeviceID, f.GetSeq(), f.GetType().String(), err))
 			return
 		}
 	}
-	logx.WithContext(ctx).Infof("heartbeat replay: user_id=%d device_id=%s last_seq=%d replayed=%d",
+	logc.Infof(ctx, "heartbeat replay: user_id=%d device_id=%s last_seq=%d replayed=%d",
 		identity.UserID, identity.DeviceID, lastSeq, len(frames))
 }

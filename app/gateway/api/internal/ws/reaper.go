@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/logc"
 )
 
 // PresencePublishFn is a function that publishes a presence event (online/offline).
@@ -32,12 +32,12 @@ func (r *PresenceReaper) Run(ctx context.Context) {
 	ticker := time.NewTicker(r.tickInterval)
 	defer ticker.Stop()
 
-	logx.WithContext(ctx).Infof("presence reaper started (interval=%v)", r.tickInterval)
+	logc.Infof(ctx, "presence reaper started (interval=%v)", r.tickInterval)
 
 	for {
 		select {
 		case <-ctx.Done():
-			logx.WithContext(ctx).Infof("presence reaper stopped (was interval=%v)", r.tickInterval)
+			logc.Infof(ctx, "presence reaper stopped (was interval=%v)", r.tickInterval)
 			return
 		case <-ticker.C:
 			r.scan(ctx)
@@ -65,14 +65,14 @@ func (r *PresenceReaper) scanStaleConnections(ctx context.Context) {
 		// unregistered between scan and now).
 		result, err := r.manager.Unregister(ctx, identity)
 		if err != nil {
-			logx.WithContext(ctx).Infof("reaper: unregister stale connection %d/%s: %v",
+			logc.Infof(ctx, "reaper: unregister stale connection %d/%s: %v",
 				identity.UserID, identity.DeviceID, err)
 			continue
 		}
 
 		if result != nil && result.Switched && r.publishFn != nil {
 			if err := r.publishFn(ctx, identity.UserID, result.Status); err != nil {
-				logx.WithContext(ctx).Errorf("reaper: publish offline for stale %d/%s: %v",
+				logc.Errorf(ctx, "reaper: publish offline for stale %d/%s: %v",
 					identity.UserID, identity.DeviceID, err)
 			}
 		}
@@ -99,7 +99,7 @@ func (r *PresenceReaper) scanExpiredGraces(ctx context.Context) {
 		if err != nil {
 			// Keep the grace entry: presence keys carry a TTL, so retrying next
 			// tick is bounded and avoids silently leaving the device "online".
-			logx.WithContext(ctx).Errorf("reaper: force offline for expired grace %d/%s: %v",
+			logc.Errorf(ctx, "reaper: force offline for expired grace %d/%s: %v",
 				identity.UserID, identity.DeviceID, err)
 			continue
 		}
@@ -109,7 +109,7 @@ func (r *PresenceReaper) scanExpiredGraces(ctx context.Context) {
 
 		if result != nil && result.Switched && r.publishFn != nil {
 			if err := r.publishFn(ctx, identity.UserID, result.Status); err != nil {
-				logx.WithContext(ctx).Errorf("reaper: publish offline for expired grace %d/%s: %v",
+				logc.Errorf(ctx, "reaper: publish offline for expired grace %d/%s: %v",
 					identity.UserID, identity.DeviceID, err)
 			}
 		}

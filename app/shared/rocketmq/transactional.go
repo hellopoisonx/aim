@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/logc"
 	"gorm.io/gorm"
 )
 
@@ -92,7 +92,7 @@ func (p *Producer) SendTransactional(ctx context.Context, db *gorm.DB, m Transac
 		if rollbackErr := transaction.RollBack(); rollbackErr != nil {
 			// The unresolved half message is discarded by the broker's check-back
 			// (no journal row exists), so this is logged rather than surfaced.
-			logx.WithContext(ctx).Errorf("rocketmq: rollback half message %s failed: %v", m.EventUID, rollbackErr)
+			logc.Errorf(ctx, "rocketmq: rollback half message %s failed: %v", m.EventUID, rollbackErr)
 		}
 		return err
 	}
@@ -100,7 +100,7 @@ func (p *Producer) SendTransactional(ctx context.Context, db *gorm.DB, m Transac
 	if commitErr := transaction.Commit(); commitErr != nil {
 		// The rows are committed; the broker's check-back finds the journal row and
 		// commits the message on its own.
-		logx.WithContext(ctx).Errorf("rocketmq: commit half message %s failed, awaiting check-back: %v", m.EventUID, commitErr)
+		logc.Errorf(ctx, "rocketmq: commit half message %s failed, awaiting check-back: %v", m.EventUID, commitErr)
 	}
 	return nil
 }

@@ -10,18 +10,15 @@ import (
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/types"
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/botservice"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 type ListBotActionsLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewListBotActionsLogic(ctx context.Context, svcCtx *svc.ServiceContext) *ListBotActionsLogic {
-	return &ListBotActionsLogic{Logger: logx.WithContext(ctx), ctx: ctx, svcCtx: svcCtx}
+	return &ListBotActionsLogic{ctx: ctx, svcCtx: svcCtx}
 }
 
 func (l *ListBotActionsLogic) ListBotActions() (resp *types.ListBotActionsResponse, err error) {
@@ -30,7 +27,7 @@ func (l *ListBotActionsLogic) ListBotActions() (resp *types.ListBotActionsRespon
 	}
 	rpcResp, err := l.svcCtx.LogicBotClient.ListBotActions(l.ctx, &botservice.ListBotActionsReq{})
 	if err != nil {
-		return nil, errorx.SanitizeGRPCError(l, "list bot actions", err)
+		return nil, errorx.SanitizeGRPCError(l.ctx, "list bot actions", err)
 	}
 	actions := make([]types.BotActionItem, 0, len(rpcResp.GetActions()))
 	for _, a := range rpcResp.GetActions() {

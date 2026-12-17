@@ -11,19 +11,15 @@ import (
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/types"
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/conversationservice"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 type GetConversationHistoryLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewGetConversationHistoryLogic(ctx context.Context, svcCtx *svc.ServiceContext) *GetConversationHistoryLogic {
 	return &GetConversationHistoryLogic{
-		Logger: logx.WithContext(ctx),
 		ctx:    ctx,
 		svcCtx: svcCtx,
 	}
@@ -40,7 +36,7 @@ func (l *GetConversationHistoryLogic) GetConversationHistory(req *types.GetConve
 	}
 
 	// History is conversation-scoped data: only members may read it.
-	if err := membership.RequireMember(l.ctx, l, l.svcCtx.LogicConversationClient, req.Id, userID, membership.ActorUser); err != nil {
+	if err := membership.RequireMember(l.ctx, l.svcCtx.LogicConversationClient, req.Id, userID, membership.ActorUser); err != nil {
 		return nil, err
 	}
 
@@ -51,7 +47,7 @@ func (l *GetConversationHistoryLogic) GetConversationHistory(req *types.GetConve
 		Limit:           req.Limit,
 	})
 	if err != nil {
-		return nil, errorx.SanitizeGRPCError(l, "get conversation history", err)
+		return nil, errorx.SanitizeGRPCError(l.ctx, "get conversation history", err)
 	}
 
 	messages := make([]types.MessageItem, 0, len(rpcResp.GetMessages()))

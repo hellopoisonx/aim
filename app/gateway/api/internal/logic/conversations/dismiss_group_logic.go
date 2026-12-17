@@ -9,19 +9,15 @@ import (
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/types"
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/conversationservice"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 type DismissGroupLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewDismissGroupLogic(ctx context.Context, svcCtx *svc.ServiceContext) *DismissGroupLogic {
 	return &DismissGroupLogic{
-		Logger: logx.WithContext(ctx),
 		ctx:    ctx,
 		svcCtx: svcCtx,
 	}
@@ -38,7 +34,7 @@ func (l *DismissGroupLogic) DismissGroup(req *types.DismissGroupRequest) (resp *
 		OperatorId:     userID,
 	})
 	if err != nil {
-		return nil, errorx.SanitizeGRPCError(l, "dismiss group", err)
+		return nil, errorx.SanitizeGRPCError(l.ctx, "dismiss group", err)
 	}
 
 	return &types.MutationResult{Success: true}, nil

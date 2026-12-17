@@ -9,19 +9,15 @@ import (
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/botservice"
 	"github.com/hellopoisonx/aim/app/shared/botperm"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 type BotListConversationsLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewBotListConversationsLogic(ctx context.Context, svcCtx *svc.ServiceContext) *BotListConversationsLogic {
 	return &BotListConversationsLogic{
-		Logger: logx.WithContext(ctx),
 		ctx:    ctx,
 		svcCtx: svcCtx,
 	}
@@ -37,7 +33,7 @@ func (l *BotListConversationsLogic) BotListConversations() (*types.BotListConver
 		BotUserId: identity.BotUserID,
 	})
 	if err != nil {
-		return nil, errorx.SanitizeGRPCError(l, "bot list conversations", err)
+		return nil, errorx.SanitizeGRPCError(l.ctx, "bot list conversations", err)
 	}
 
 	convs := rpcResp.GetConversations()

@@ -6,19 +6,15 @@ import (
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/svc"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/types"
 	"github.com/hellopoisonx/aim/app/shared/botperm"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 type BotGetMeLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewBotGetMeLogic(ctx context.Context, svcCtx *svc.ServiceContext) *BotGetMeLogic {
 	return &BotGetMeLogic{
-		Logger: logx.WithContext(ctx),
 		ctx:    ctx,
 		svcCtx: svcCtx,
 	}

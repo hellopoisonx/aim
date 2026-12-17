@@ -14,7 +14,7 @@ import (
 	"github.com/hellopoisonx/aim/app/shared/snowflake"
 
 	"github.com/redis/go-redis/v9"
-	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/logc"
 )
 
 type ServiceContext struct {
@@ -40,7 +40,7 @@ func (s *ServiceContext) Close() {
 		return
 	}
 	if err := s.RedisClient.Close(); err != nil {
-		logx.WithContext(context.Background()).Errorf("failed to close session redis: %v", err)
+		logc.Errorf(context.Background(), "failed to close session redis: %v", err)
 	}
 }
 
@@ -65,13 +65,13 @@ func NewServiceContext(c config.Config) *ServiceContext {
 
 	db, err := gormdb.Open(c.Postgres.DataSource)
 	if err != nil {
-		logx.Must(fmt.Errorf("auth service requires Postgres: %w", err))
+		logc.Must(fmt.Errorf("auth service requires Postgres: %w", err))
 	}
 	store := dao.New(db)
 
 	idGen, err := snowflake.NewSnowflake(c.Token.SnowflakeMachineID)
 	if err != nil {
-		logx.Must(fmt.Errorf("auth service: snowflake generator: %w", err))
+		logc.Must(fmt.Errorf("auth service: snowflake generator: %w", err))
 	}
 
 	redisClient := redis.NewClient(&redis.Options{Addr: c.SessionRedis.Host, Password: c.SessionRedis.Pass})
@@ -90,7 +90,7 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	if c.IsUserEventProducerConfigured() {
 		producer, err := rocketmq.NewProducer(c.UserEventProducerConf, rocketmq.WithJournalChecker(store.DB()))
 		if err != nil {
-			logx.Must(fmt.Errorf("auth service: user event producer: %w", err))
+			logc.Must(fmt.Errorf("auth service: user event producer: %w", err))
 		}
 		svcCtx.EventProducer = producer
 		svcCtx.Registrar = service.NewUserRegistrar(store.DB(), idGen, producer, c.UserEventProducerConf.Topic)
@@ -105,7 +105,7 @@ func applyDefaults(c *config.Config) {
 	}
 
 	if c.Token.AccessSecret == "" {
-		logx.Must(errors.New("token access secret is required: set Config.Token.AccessSecret"))
+		logc.Must(errors.New("token access secret is required: set Config.Token.AccessSecret"))
 	}
 
 	if c.Token.AccessTTL == 0 {

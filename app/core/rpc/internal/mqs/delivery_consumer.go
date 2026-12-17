@@ -3,17 +3,17 @@ package mqs
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strconv"
-
-	"github.com/hellopoisonx/aim/app/shared/events"
 
 	"github.com/hellopoisonx/aim/app/core/rpc/internal/push"
 	"github.com/hellopoisonx/aim/app/core/rpc/internal/svc"
 	sharedconversation "github.com/hellopoisonx/aim/app/shared/conversation"
+	"github.com/hellopoisonx/aim/app/shared/events"
 	"github.com/hellopoisonx/aim/app/shared/rocketmq"
 	"github.com/hellopoisonx/aim/app/shared/tracing"
 
-	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/logc"
 )
 
 type pushProducer interface {
@@ -45,13 +45,11 @@ func NewDeliveryConsumer(ctx context.Context, svcCtx *svc.ServiceContext) *Deliv
 // Consume resolves the conversation members and publishes the push events the
 // gateway nodes consume.
 func (c *DeliveryConsumer) Consume(ctx context.Context, key string, value string) error {
-	logx.WithContext(ctx).Infof("consuming delivery event, key=%s", key)
+	logc.Infof(ctx, "consuming delivery event, key=%s", key)
 
 	var event events.TransferEvent
 	if err := json.Unmarshal([]byte(value), &event); err != nil {
-		logx.WithContext(ctx).Errorf(
-			"dropping undecodable delivery event key=%s: %v payload=%q", key, err, value,
-		)
+		logc.Alert(ctx, fmt.Sprintf("dropping undecodable delivery event key=%s: %v payload=%q", key, err, value))
 		return nil
 	}
 
@@ -60,11 +58,11 @@ func (c *DeliveryConsumer) Consume(ctx context.Context, key string, value string
 	ctx, span := tracing.StartMQConsumerSpan(ctx, "core.rocketmq.delivery.consume")
 	defer span.End()
 
-	logx.WithContext(ctx).Infof("delivery event: msg_id=%d sender=%d conv=%d type=%s",
+	logc.Infof(ctx, "delivery event: msg_id=%d sender=%d conv=%d type=%s",
 		event.MessageID, event.SenderID, event.ConversationID, event.MessageType)
 
 	if c.push == nil {
-		logx.WithContext(ctx).Errorf("dropping delivery event %d: push producer is not configured", event.MessageID)
+		logc.Alert(ctx, fmt.Sprintf("dropping delivery event %d: push producer is not configured", event.MessageID))
 		return nil
 	}
 

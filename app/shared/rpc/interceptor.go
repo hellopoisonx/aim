@@ -6,7 +6,8 @@ import (
 	"runtime/debug"
 
 	"github.com/hellopoisonx/aim/app/shared/errorx"
-	"github.com/zeromicro/go-zero/core/logx"
+
+	"github.com/zeromicro/go-zero/core/logc"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
@@ -24,7 +25,7 @@ func UnaryErrorInterceptor() grpc.UnaryServerInterceptor {
 			if r := recover(); r != nil {
 				panicErr := errorx.NewCodeError(errorx.CodeInternal, "internal error")
 
-				logx.WithContext(ctx).Errorf("panic in %s: %v\n%s", info.FullMethod, r, debug.Stack())
+				logc.Errorf(ctx, "panic in %s: %v\n%s", info.FullMethod, r, debug.Stack())
 				recordSpanError(ctx, panicErr)
 				err = panicErr
 				resp = nil
@@ -45,7 +46,7 @@ func UnaryErrorInterceptor() grpc.UnaryServerInterceptor {
 			recordSpanError(ctx, codeErr)
 
 			if codeErr.Code == errorx.CodeInternal {
-				logx.WithContext(ctx).Errorf("rpc error in %s: %v", info.FullMethod, err)
+				logc.Errorf(ctx, "rpc error in %s: %v", info.FullMethod, err)
 			}
 
 			return nil, codeErr
@@ -54,7 +55,7 @@ func UnaryErrorInterceptor() grpc.UnaryServerInterceptor {
 		internalErr := errorx.NewCodeError(errorx.CodeInternal, "internal error")
 
 		recordSpanError(ctx, err)
-		logx.WithContext(ctx).Errorf("rpc error in %s: %v", info.FullMethod, err)
+		logc.Errorf(ctx, "rpc error in %s: %v", info.FullMethod, err)
 
 		return nil, internalErr
 	}

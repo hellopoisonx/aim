@@ -14,7 +14,7 @@ import (
 
 	"github.com/hellopoisonx/aim/app/shared/errorx"
 
-	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/logc"
 	"github.com/zeromicro/go-zero/rest/httpx"
 	"google.golang.org/grpc/status"
 )
@@ -52,7 +52,7 @@ func OkResponse(_ context.Context, v any) any {
 func ErrorResponse(ctx context.Context, err error) (int, any) {
 	statusCode, envelope := Classify(err)
 	if statusCode >= http.StatusInternalServerError {
-		logx.WithContext(ctx).Errorf("gateway request failed: %v", err)
+		logc.Errorf(ctx, "gateway request failed: %v", err)
 	}
 	return statusCode, envelope
 }
@@ -88,7 +88,7 @@ func Write(w http.ResponseWriter, err error) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(statusCode)
 	if encodeErr := json.NewEncoder(w).Encode(envelope); encodeErr != nil {
-		logx.WithContext(context.Background()).Errorf("gateway: write error envelope failed: %v", encodeErr)
+		logc.Errorf(context.Background(), "gateway: write error envelope failed: %v", encodeErr)
 	}
 }
 

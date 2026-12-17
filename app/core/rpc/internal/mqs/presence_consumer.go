@@ -3,6 +3,7 @@ package mqs
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	"github.com/hellopoisonx/aim/app/core/rpc/internal/push"
 	"github.com/hellopoisonx/aim/app/core/rpc/internal/svc"
@@ -10,7 +11,8 @@ import (
 	"github.com/hellopoisonx/aim/app/shared/events"
 	"github.com/hellopoisonx/aim/app/shared/tracing"
 	gwpb "github.com/hellopoisonx/aim/shared/proto/gateway/pb"
-	"github.com/zeromicro/go-zero/core/logx"
+
+	"github.com/zeromicro/go-zero/core/logc"
 )
 
 // PresenceConsumer consumes events.TopicPresence and fans out to friends' gateway nodes.
@@ -25,13 +27,11 @@ func NewPresenceConsumer(ctx context.Context, svcCtx *svc.ServiceContext) *Prese
 
 // Consume implements the rocketmq handler interface.
 func (c *PresenceConsumer) Consume(ctx context.Context, key string, value string) error {
-	logx.WithContext(ctx).Infof("consuming presence event, key=%s", key)
+	logc.Infof(ctx, "consuming presence event, key=%s", key)
 
 	var event events.PresenceEvent
 	if err := json.Unmarshal([]byte(value), &event); err != nil {
-		logx.WithContext(ctx).Errorf(
-			"dropping undecodable presence event key=%s: %v payload=%q", key, err, value,
-		)
+		logc.Alert(ctx, fmt.Sprintf("dropping undecodable presence event key=%s: %v payload=%q", key, err, value))
 		return nil
 	}
 
@@ -40,12 +40,12 @@ func (c *PresenceConsumer) Consume(ctx context.Context, key string, value string
 	ctx, span := tracing.StartMQConsumerSpan(ctx, "core.rocketmq.presence.consume")
 	defer span.End()
 
-	logx.WithContext(ctx).Infof("presence event: user=%d status=%s node=%s",
+	logc.Infof(ctx, "presence event: user=%d status=%s node=%s",
 		event.UserID, event.Status, event.GatewayNodeID)
 
 	// Get friends of the user whose presence changed.
 	if c.svcCtx.LogicFriendshipClient == nil {
-		logx.WithContext(ctx).Debugf("no friendship client configured, skipping presence fan-out for user=%d", event.UserID)
+		logc.Debugf(ctx, "no friendship client configured, skipping presence fan-out for user=%d", event.UserID)
 		return nil
 	}
 
@@ -53,7 +53,7 @@ func (c *PresenceConsumer) Consume(ctx context.Context, key string, value string
 		UserId: event.UserID,
 	})
 	if err != nil {
-		logx.WithContext(ctx).Errorf("ListFriends failed for user %d: %v", event.UserID, err)
+		logc.Errorf(ctx, "ListFriends failed for user %d: %v", event.UserID, err)
 		return err
 	}
 
@@ -75,11 +75,11 @@ func (c *PresenceConsumer) Consume(ctx context.Context, key string, value string
 			}
 
 			if _, err := c.svcCtx.GatewayClient.PushPresenceToNode(ctx, nodeID, req); err != nil {
-				logx.WithContext(ctx).Errorf("PushPresence to node %s for friend %d failed: %v", nodeID, friendID, err)
+				logc.Alert(ctx, fmt.Sprintf("PushPresence to node %s for friend %d failed: %v", nodeID, friendID, err))
 				continue
 			}
 
-			logx.WithContext(ctx).Debugf("presence pushed: user=%d status=%s to friend=%d via node=%s",
+			logc.Debugf(ctx, "presence pushed: user=%d status=%s to friend=%d via node=%s",
 				event.UserID, event.Status, friendID, nodeID)
 		}
 	}

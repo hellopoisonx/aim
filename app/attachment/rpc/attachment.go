@@ -9,8 +9,9 @@ import (
 	attachmentservice "github.com/hellopoisonx/aim/app/attachment/rpc/internal/service"
 	"github.com/hellopoisonx/aim/app/attachment/rpc/pb"
 	rpcutil "github.com/hellopoisonx/aim/app/shared/rpc"
+
 	"github.com/zeromicro/go-zero/core/conf"
-	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/logc"
 	"google.golang.org/grpc"
 )
 
@@ -25,7 +26,7 @@ func main() {
 	ctx := context.Background()
 
 	svc, err := attachmentservice.New(ctx, c)
-	logx.Must(err)
+	logc.Must(err)
 	defer svc.Close()
 
 	rpcutil.Run(c.RpcServerConf, func(grpcServer *grpc.Server) {

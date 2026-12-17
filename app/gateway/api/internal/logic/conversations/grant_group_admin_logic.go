@@ -12,19 +12,15 @@ import (
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/types"
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/conversationservice"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 type GrantGroupAdminLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewGrantGroupAdminLogic(ctx context.Context, svcCtx *svc.ServiceContext) *GrantGroupAdminLogic {
 	return &GrantGroupAdminLogic{
-		Logger: logx.WithContext(ctx),
 		ctx:    ctx,
 		svcCtx: svcCtx,
 	}
@@ -41,7 +37,7 @@ func (l *GrantGroupAdminLogic) GrantGroupAdmin(req *types.GrantGroupAdminRequest
 		TargetUserId:   req.UserId,
 	})
 	if err != nil {
-		return nil, errorx.SanitizeGRPCError(l, "grant group admin", err)
+		return nil, errorx.SanitizeGRPCError(l.ctx, "grant group admin", err)
 	}
 	return &types.MutationResult{Success: true}, nil
 }

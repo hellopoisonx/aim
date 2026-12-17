@@ -10,19 +10,15 @@ import (
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/pbconv"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/svc"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/types"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 type GetAttachmentLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewGetAttachmentLogic(ctx context.Context, svcCtx *svc.ServiceContext) *GetAttachmentLogic {
 	return &GetAttachmentLogic{
-		Logger: logx.WithContext(ctx),
 		ctx:    ctx,
 		svcCtx: svcCtx,
 	}
@@ -42,7 +38,7 @@ func (l *GetAttachmentLogic) GetAttachment(req *types.GetAttachmentRequest) (res
 		return nil, err
 	}
 
-	if err := membership.RequireMember(l.ctx, l, l.svcCtx.LogicConversationClient, info.GetConversationId(), userID, membership.ActorUser); err != nil {
+	if err := membership.RequireMember(l.ctx, l.svcCtx.LogicConversationClient, info.GetConversationId(), userID, membership.ActorUser); err != nil {
 		return nil, err
 	}
 

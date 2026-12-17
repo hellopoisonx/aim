@@ -9,19 +9,15 @@ import (
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/pbconv"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/svc"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/types"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 type CompleteAttachmentUploadLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewCompleteAttachmentUploadLogic(ctx context.Context, svcCtx *svc.ServiceContext) *CompleteAttachmentUploadLogic {
 	return &CompleteAttachmentUploadLogic{
-		Logger: logx.WithContext(ctx),
 		ctx:    ctx,
 		svcCtx: svcCtx,
 	}

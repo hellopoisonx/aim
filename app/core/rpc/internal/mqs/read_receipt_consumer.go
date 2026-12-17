@@ -3,13 +3,15 @@ package mqs
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	"github.com/hellopoisonx/aim/app/core/rpc/internal/push"
 	"github.com/hellopoisonx/aim/app/core/rpc/internal/svc"
 	"github.com/hellopoisonx/aim/app/shared/events"
 	"github.com/hellopoisonx/aim/app/shared/tracing"
 	gwpb "github.com/hellopoisonx/aim/shared/proto/gateway/pb"
-	"github.com/zeromicro/go-zero/core/logx"
+
+	"github.com/zeromicro/go-zero/core/logc"
 )
 
 // ReadReceiptConsumer consumes events.TopicReadReceipt and fans out to
@@ -25,13 +27,11 @@ func NewReadReceiptConsumer(ctx context.Context, svcCtx *svc.ServiceContext) *Re
 
 // Consume implements the rocketmq handler interface.
 func (c *ReadReceiptConsumer) Consume(ctx context.Context, key string, value string) error {
-	logx.WithContext(ctx).Infof("consuming read receipt event, key=%s", key)
+	logc.Infof(ctx, "consuming read receipt event, key=%s", key)
 
 	var event events.ReadReceiptEvent
 	if err := json.Unmarshal([]byte(value), &event); err != nil {
-		logx.WithContext(ctx).Errorf(
-			"dropping undecodable read receipt event key=%s: %v payload=%q", key, err, value,
-		)
+		logc.Alert(ctx, fmt.Sprintf("dropping undecodable read receipt event key=%s: %v payload=%q", key, err, value))
 		return nil
 	}
 
@@ -40,12 +40,12 @@ func (c *ReadReceiptConsumer) Consume(ctx context.Context, key string, value str
 	ctx, span := tracing.StartMQConsumerSpan(ctx, "core.rocketmq.read_receipt.consume")
 	defer span.End()
 
-	logx.WithContext(ctx).Infof("read receipt event: from=%d conv=%d last_msg=%d",
+	logc.Infof(ctx, "read receipt event: from=%d conv=%d last_msg=%d",
 		event.FromUserID, event.ConversationID, event.LastReadMessageID)
 
 	memberIDs, _, err := push.ConversationRecipients(ctx, c.svcCtx, event.ConversationID)
 	if err != nil {
-		logx.WithContext(ctx).Errorf("conversation member lookup conv=%d failed: %v", event.ConversationID, err)
+		logc.Errorf(ctx, "conversation member lookup conv=%d failed: %v", event.ConversationID, err)
 		return nil
 	}
 	if len(memberIDs) == 0 {
@@ -66,7 +66,7 @@ func (c *ReadReceiptConsumer) Consume(ctx context.Context, key string, value str
 			return err
 		}
 
-		logx.WithContext(ctx).Debugf("read receipt pushed: from=%d to member=%d conv=%d last_msg=%d node=%s",
+		logc.Debugf(ctx, "read receipt pushed: from=%d to member=%d conv=%d last_msg=%d node=%s",
 			event.FromUserID, memberID, event.ConversationID, event.LastReadMessageID, nodeID)
 
 		return nil

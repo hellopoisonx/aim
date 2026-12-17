@@ -11,10 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hellopoisonx/aim/app/shared/events"
-
-	"github.com/hellopoisonx/aim/app/shared/rocketmq"
-
 	attachmentpb "github.com/hellopoisonx/aim/app/attachment/rpc/pb"
 	"github.com/hellopoisonx/aim/app/auth/rpc/authservice"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/config"
@@ -26,12 +22,13 @@ import (
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/messageservice"
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/searchservice"
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/userservice"
+	"github.com/hellopoisonx/aim/app/shared/events"
 	"github.com/hellopoisonx/aim/app/shared/quota"
-
+	"github.com/hellopoisonx/aim/app/shared/rocketmq"
 	"github.com/hellopoisonx/aim/app/shared/tracing"
 
 	"github.com/redis/go-redis/v9"
-	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/logc"
 	"github.com/zeromicro/go-zero/rest"
 	"github.com/zeromicro/go-zero/zrpc"
 )
@@ -221,24 +218,24 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	// GatewayNodeID is resolved by config.ApplyEnv during startup; a constructor
 	// without it is a programming error.
 	if c.GatewayNodeID == "" {
-		logx.Must(errors.New("gateway node id is required: set AIM_GATEWAY_NODE_ID or Config.GatewayNodeID"))
+		logc.Must(errors.New("gateway node id is required: set AIM_GATEWAY_NODE_ID or Config.GatewayNodeID"))
 	}
 
 	if c.Auth.AccessSecret == "" {
-		logx.Must(errors.New("auth access secret is required: set Config.Auth.AccessSecret"))
+		logc.Must(errors.New("auth access secret is required: set Config.Auth.AccessSecret"))
 	}
 
 	client, err := zrpc.NewClient(c.AuthRpc)
 
-	logx.Must(err)
+	logc.Must(err)
 
 	logicClient, err := zrpc.NewClient(c.LogicRpc)
 
-	logx.Must(err)
+	logc.Must(err)
 
 	attachmentClient, err := zrpc.NewClient(c.AttachmentRpc)
 
-	logx.Must(err)
+	logc.Must(err)
 
 	// Create Redis client for presence heartbeat state management.
 	redisClient := redis.NewClient(&redis.Options{
@@ -248,9 +245,9 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	})
 	// Verify Redis connectivity.
 	if err := redisClient.Ping(context.Background()).Err(); err != nil {
-		logx.WithContext(context.Background()).Errorf("failed to ping Redis at %s: %v", c.Redis.Addr, err)
+		logc.Errorf(context.Background(), "failed to ping Redis at %s: %v", c.Redis.Addr, err)
 	} else {
-		logx.WithContext(context.Background()).Infof("Redis connected at %s", c.Redis.Addr)
+		logc.Infof(context.Background(), "Redis connected at %s", c.Redis.Addr)
 	}
 
 	// Build rate-limit quota stores. The "aim:gateway:quota" namespace covers
@@ -263,7 +260,7 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		MaxRequests: c.RateLimitQuota.MaxRequests,
 	})
 	if err != nil {
-		logx.WithContext(context.Background()).Errorf("failed to create gateway rate limit store: %v", err)
+		logc.Errorf(context.Background(), "failed to create gateway rate limit store: %v", err)
 	}
 	botRateLimitQuota, err := quota.New(redisClient, quota.Options{
 		KeyPrefix:   "aim:gateway:quota:bot",
@@ -271,7 +268,7 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		MaxRequests: c.BotRateLimitQuota.MaxRequests,
 	})
 	if err != nil {
-		logx.WithContext(context.Background()).Errorf("failed to create bot rate limit store: %v", err)
+		logc.Errorf(context.Background(), "failed to create bot rate limit store: %v", err)
 	}
 
 	// Create WebSocket connection manager shared by HTTP handler and gRPC server.
@@ -345,10 +342,10 @@ func newEventProducer(c config.Config) *rocketmq.Producer {
 		rocketmq.WithExtraTopics(typingTopic, readReceiptTopic, c.RocketMQ.FriendApplicationTopic),
 	)
 	if err != nil {
-		logx.WithContext(context.Background()).Errorf("failed to create rocketmq producer: %v", err)
+		logc.Errorf(context.Background(), "failed to create rocketmq producer: %v", err)
 		return nil
 	}
-	logx.WithContext(context.Background()).Infof(
+	logc.Infof(context.Background(),
 		"event producer: rocketmq endpoint=%s presence=%s typing=%s read_receipt=%s friend_application=%s",
 		c.RocketMQ.Endpoint, presenceTopic, typingTopic,
 		readReceiptTopic, c.RocketMQ.FriendApplicationTopic,
@@ -414,7 +411,7 @@ func (s *ServiceContext) Close() {
 
 	if s.RedisClient != nil {
 		if err := s.RedisClient.Close(); err != nil {
-			logx.WithContext(context.Background()).Errorf("failed to close Redis client: %v", err)
+			logc.Errorf(context.Background(), "failed to close Redis client: %v", err)
 		}
 	}
 }

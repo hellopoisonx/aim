@@ -11,19 +11,15 @@ import (
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/types"
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/botservice"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 type CreateUserBotLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewCreateUserBotLogic(ctx context.Context, svcCtx *svc.ServiceContext) *CreateUserBotLogic {
 	return &CreateUserBotLogic{
-		Logger: logx.WithContext(ctx),
 		ctx:    ctx,
 		svcCtx: svcCtx,
 	}
@@ -40,7 +36,7 @@ func (l *CreateUserBotLogic) CreateUserBot(req *types.CreateUserBotRequest) (res
 		Nickname: req.Nickname,
 	})
 	if err != nil {
-		return nil, errorx.SanitizeGRPCError(l, "create bot credential", err)
+		return nil, errorx.SanitizeGRPCError(l.ctx, "create bot credential", err)
 	}
 
 	botResp, err := l.svcCtx.LogicBotClient.CreateUserBot(l.ctx, &botservice.CreateUserBotReq{
@@ -51,7 +47,7 @@ func (l *CreateUserBotLogic) CreateUserBot(req *types.CreateUserBotRequest) (res
 		Avatar:      req.Avatar,
 	})
 	if err != nil {
-		return nil, errorx.SanitizeGRPCError(l, "create user bot", err)
+		return nil, errorx.SanitizeGRPCError(l.ctx, "create user bot", err)
 	}
 
 	return &types.CreateUserBotResponse{Bot: pbconv.UserBot(botResp.GetBot())}, nil

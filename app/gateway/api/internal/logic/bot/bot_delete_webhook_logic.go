@@ -8,19 +8,15 @@ import (
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/botservice"
 	"github.com/hellopoisonx/aim/app/shared/botperm"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 type BotDeleteWebhookLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewBotDeleteWebhookLogic(ctx context.Context, svcCtx *svc.ServiceContext) *BotDeleteWebhookLogic {
 	return &BotDeleteWebhookLogic{
-		Logger: logx.WithContext(ctx),
 		ctx:    ctx,
 		svcCtx: svcCtx,
 	}
@@ -36,7 +32,7 @@ func (l *BotDeleteWebhookLogic) BotDeleteWebhook() (*types.BotDeleteWebhookRespo
 		BotUserId: identity.BotUserID,
 	})
 	if err != nil {
-		return nil, errorx.SanitizeGRPCError(l, "bot delete webhook", err)
+		return nil, errorx.SanitizeGRPCError(l.ctx, "bot delete webhook", err)
 	}
 
 	return &types.BotDeleteWebhookResponse{Deleted: rpcResp.GetDeleted()}, nil

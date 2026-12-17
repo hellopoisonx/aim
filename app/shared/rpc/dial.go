@@ -3,7 +3,7 @@ package rpc
 import (
 	"context"
 
-	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/logc"
 	"github.com/zeromicro/go-zero/zrpc"
 )
 
@@ -22,7 +22,7 @@ func DialOptional(ctx context.Context, label string, conf zrpc.RpcClientConf) zr
 	}
 	client, err := zrpc.NewClient(conf)
 	if err != nil {
-		logx.WithContext(ctx).Errorf("failed to create RPC client for %s: %v", label, err)
+		logc.Errorf(ctx, "failed to create RPC client for %s: %v", label, err)
 		return nil
 	}
 	return client

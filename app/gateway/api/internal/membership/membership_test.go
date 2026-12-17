@@ -7,7 +7,6 @@ import (
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/conversationservice"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
 	"github.com/stretchr/testify/require"
-	"github.com/zeromicro/go-zero/core/logx"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -110,15 +109,13 @@ func TestRequireMember(t *testing.T) {
 		},
 	}
 
-	logger := logx.WithContext(context.Background())
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
 			client := &fakeConversationService{resp: tt.resp, err: tt.clientErr}
 
-			err := RequireMember(context.Background(), logger, client, tt.conversationID, tt.callerID, tt.actor)
+			err := RequireMember(context.Background(), client, tt.conversationID, tt.callerID, tt.actor)
 
 			require.Equal(t, tt.wantLookup, client.called)
 			if tt.wantLookup {

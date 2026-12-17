@@ -4,14 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 
+	"github.com/hellopoisonx/aim/app/logic/rpc/internal/service"
 	"github.com/hellopoisonx/aim/app/logic/rpc/internal/svc"
 	"github.com/hellopoisonx/aim/app/shared/events"
 	"github.com/hellopoisonx/aim/app/shared/tracing"
 
-	"github.com/hellopoisonx/aim/app/logic/rpc/internal/service"
-
-	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/logc"
 )
 
 type UserCreatedConsumer struct {
@@ -27,7 +27,7 @@ func NewUserCreatedConsumer(ctx context.Context, svcCtx *svc.ServiceContext) *Us
 func (c *UserCreatedConsumer) Consume(ctx context.Context, key string, value string) error {
 	var event events.UserCreatedEvent
 	if err := json.Unmarshal([]byte(value), &event); err != nil {
-		logx.WithContext(ctx).Errorf("dropping undecodable user created event key=%s: %v payload=%q", key, err, value)
+		logc.Alert(ctx, fmt.Sprintf("dropping undecodable user created event key=%s: %v payload=%q", key, err, value))
 		return nil
 	}
 
@@ -40,7 +40,7 @@ func (c *UserCreatedConsumer) Consume(ctx context.Context, key string, value str
 	if c.svcCtx.UserInfoService == nil {
 		err := errors.New("user info service is not configured")
 		span.RecordError(err)
-		logx.WithContext(ctx).Errorf("failed to consume user created event for %d: %v", event.UserID, err)
+		logc.Errorf(ctx, "failed to consume user created event for %d: %v", event.UserID, err)
 
 		return err
 	}
@@ -49,16 +49,16 @@ func (c *UserCreatedConsumer) Consume(ctx context.Context, key string, value str
 	if err != nil {
 		span.RecordError(err)
 		if errors.Is(err, service.ErrUserExists) {
-			logx.WithContext(ctx).Infof("user %d already exists, skipping (idempotent)", event.UserID)
+			logc.Infof(ctx, "user %d already exists, skipping (idempotent)", event.UserID)
 			return nil
 		}
 
-		logx.WithContext(ctx).Errorf("failed to create user info for %d: %v", event.UserID, err)
+		logc.Errorf(ctx, "failed to create user info for %d: %v", event.UserID, err)
 
 		return err
 	}
 
-	logx.WithContext(ctx).Infof("created user info for %d", event.UserID)
+	logc.Infof(ctx, "created user info for %d", event.UserID)
 
 	return nil
 }

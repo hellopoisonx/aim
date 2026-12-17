@@ -3,16 +3,15 @@ package mqs
 import (
 	"context"
 	"encoding/json"
-
-	"github.com/hellopoisonx/aim/app/shared/events"
-
-	"github.com/hellopoisonx/aim/app/shared/pgtypes"
+	"fmt"
 
 	"github.com/hellopoisonx/aim/app/logic/rpc/internal/svc"
 	"github.com/hellopoisonx/aim/app/logic/rpc/model/orm"
+	"github.com/hellopoisonx/aim/app/shared/events"
+	"github.com/hellopoisonx/aim/app/shared/pgtypes"
 	"github.com/hellopoisonx/aim/app/shared/tracing"
 
-	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/logc"
 )
 
 type archiveStore interface {
@@ -35,15 +34,13 @@ func NewArchiveConsumer(ctx context.Context, svcCtx *svc.ServiceContext) *Archiv
 // Consume implements the rocketmq handler interface.
 func (c *ArchiveConsumer) Consume(ctx context.Context, key string, value string) error {
 	if c.store == nil {
-		logx.WithContext(ctx).Debugf("no database configured, skipping archive (topic=archive)")
+		logc.Debugf(ctx, "no database configured, skipping archive (topic=archive)")
 		return nil
 	}
 
 	var event events.TransferEvent
 	if err := json.Unmarshal([]byte(value), &event); err != nil {
-		logx.WithContext(ctx).Errorf(
-			"dropping undecodable archive event key=%s: %v payload=%q", key, err, value,
-		)
+		logc.Alert(ctx, fmt.Sprintf("dropping undecodable archive event key=%s: %v payload=%q", key, err, value))
 		return nil
 	}
 
@@ -84,11 +81,11 @@ func (c *ArchiveConsumer) Consume(ctx context.Context, key string, value string)
 	})
 	if err != nil {
 		span.RecordError(err)
-		logx.WithContext(ctx).Errorf("failed to insert message %d: %v", event.MessageID, err)
+		logc.Errorf(ctx, "failed to insert message %d: %v", event.MessageID, err)
 		return err
 	}
 
-	logx.WithContext(ctx).Infof("archived message %d", event.MessageID)
+	logc.Infof(ctx, "archived message %d", event.MessageID)
 
 	return nil
 }

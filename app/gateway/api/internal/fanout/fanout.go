@@ -10,7 +10,8 @@ import (
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/ws"
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/conversationservice"
 	gwpb "github.com/hellopoisonx/aim/shared/proto/gateway/pb"
-	"github.com/zeromicro/go-zero/core/logx"
+
+	"github.com/zeromicro/go-zero/core/logc"
 )
 
 // memberLookupTimeout bounds the member lookup. Pushes themselves are local
@@ -59,7 +60,7 @@ func forEachLocalMember(ctx context.Context, svcCtx *svc.ServiceContext, label s
 	})
 	cancel()
 	if err != nil {
-		logx.WithContext(ctx).Debugf("local %s fan-out skipped for conv %d: %v", label, conversationID, err)
+		logc.Debugf(ctx, "local %s fan-out skipped for conv %d: %v", label, conversationID, err)
 		return
 	}
 

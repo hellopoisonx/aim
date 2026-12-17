@@ -12,19 +12,15 @@ import (
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/conversationservice"
 	sharedconversation "github.com/hellopoisonx/aim/app/shared/conversation"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 type CreateConversationLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewCreateConversationLogic(ctx context.Context, svcCtx *svc.ServiceContext) *CreateConversationLogic {
 	return &CreateConversationLogic{
-		Logger: logx.WithContext(ctx),
 		ctx:    ctx,
 		svcCtx: svcCtx,
 	}
@@ -66,7 +62,7 @@ func (l *CreateConversationLogic) CreateConversation(req *types.CreateConversati
 		Avatar:           req.Avatar,
 	})
 	if err != nil {
-		return nil, errorx.SanitizeGRPCError(l, "create conversation", err)
+		return nil, errorx.SanitizeGRPCError(l.ctx, "create conversation", err)
 	}
 
 	conv := rpcResp.GetConversation()

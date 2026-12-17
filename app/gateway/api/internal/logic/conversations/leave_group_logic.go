@@ -9,19 +9,15 @@ import (
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/types"
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/conversationservice"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 type LeaveGroupLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewLeaveGroupLogic(ctx context.Context, svcCtx *svc.ServiceContext) *LeaveGroupLogic {
 	return &LeaveGroupLogic{
-		Logger: logx.WithContext(ctx),
 		ctx:    ctx,
 		svcCtx: svcCtx,
 	}
@@ -38,7 +34,7 @@ func (l *LeaveGroupLogic) LeaveGroup(req *types.LeaveGroupRequest) (resp *types.
 		UserId:         userID,
 	})
 	if err != nil {
-		return nil, errorx.SanitizeGRPCError(l, "leave group", err)
+		return nil, errorx.SanitizeGRPCError(l.ctx, "leave group", err)
 	}
 
 	return &types.MutationResult{Success: true}, nil

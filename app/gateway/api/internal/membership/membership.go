@@ -26,10 +26,32 @@ const (
 // sanitized error when the membership lookup itself fails.
 func RequireMember(
 	ctx context.Context,
-	logger errorx.ErrorLogger,
 	client conversationservice.ConversationService,
 	conversationID, callerID int64,
 	actor string,
+) error {
+	return requireMember(ctx, client, conversationID, callerID, actor, true)
+}
+
+// RequireMemberNoLog is RequireMember for call paths that own the logging:
+// the membership failure is reported to the caller, which logs it itself.
+func RequireMemberNoLog(
+	ctx context.Context,
+	client conversationservice.ConversationService,
+	conversationID, callerID int64,
+	actor string,
+) error {
+	return requireMember(ctx, client, conversationID, callerID, actor, false)
+}
+
+// requireMember checks the membership and reports whether the lookup failure
+// is logged here.
+func requireMember(
+	ctx context.Context,
+	client conversationservice.ConversationService,
+	conversationID, callerID int64,
+	actor string,
+	logLookupFailure bool,
 ) error {
 	if conversationID <= 0 {
 		return errorx.NewCodeError(errorx.CodeBadInput, "conversation id must be positive")
@@ -39,7 +61,10 @@ func RequireMember(
 		ConversationId: conversationID,
 	})
 	if err != nil {
-		return errorx.SanitizeGRPCError(logger, "get conversation members", err)
+		if logLookupFailure {
+			return errorx.SanitizeGRPCError(ctx, "get conversation members", err)
+		}
+		return errorx.SanitizeGRPCErrorNoLog(err)
 	}
 
 	if !slices.Contains(resp.GetMemberIds(), callerID) {

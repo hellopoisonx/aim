@@ -9,22 +9,18 @@ import (
 	sharedattachment "github.com/hellopoisonx/aim/app/shared/attachment"
 	"github.com/hellopoisonx/aim/app/shared/botperm"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 // botAttachmentDownloadAction is the token action required to download an attachment.
 const botAttachmentDownloadAction = botperm.ActionAttachmentDownload
 
 type BotDownloadAttachmentLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewBotDownloadAttachmentLogic(ctx context.Context, svcCtx *svc.ServiceContext) *BotDownloadAttachmentLogic {
 	return &BotDownloadAttachmentLogic{
-		Logger: logx.WithContext(ctx),
 		ctx:    ctx,
 		svcCtx: svcCtx,
 	}
@@ -47,7 +43,7 @@ func (l *BotDownloadAttachmentLogic) BotDownloadAttachment(req *types.BotDownloa
 		FileId: fileID,
 	})
 	if err != nil {
-		return nil, errorx.SanitizeGRPCError(l, "bot download attachment", err)
+		return nil, errorx.SanitizeGRPCError(l.ctx, "bot download attachment", err)
 	}
 
 	if fileInfo.GetStatus() != sharedattachment.UploadStatusUploaded {
@@ -70,7 +66,7 @@ func (l *BotDownloadAttachmentLogic) BotDownloadAttachment(req *types.BotDownloa
 		FileId: fileID,
 	})
 	if err != nil {
-		return nil, errorx.SanitizeGRPCError(l, "bot download attachment", err)
+		return nil, errorx.SanitizeGRPCError(l.ctx, "bot download attachment", err)
 	}
 
 	return &types.BotDownloadAttachmentResponse{

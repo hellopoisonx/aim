@@ -9,19 +9,15 @@ import (
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/membership"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/svc"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/types"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 type InitAttachmentUploadLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewInitAttachmentUploadLogic(ctx context.Context, svcCtx *svc.ServiceContext) *InitAttachmentUploadLogic {
 	return &InitAttachmentUploadLogic{
-		Logger: logx.WithContext(ctx),
 		ctx:    ctx,
 		svcCtx: svcCtx,
 	}
@@ -33,7 +29,7 @@ func (l *InitAttachmentUploadLogic) InitAttachmentUpload(req *types.InitAttachme
 		return nil, err
 	}
 
-	if err := membership.RequireMember(l.ctx, l, l.svcCtx.LogicConversationClient, req.ConversationId, userID, membership.ActorUser); err != nil {
+	if err := membership.RequireMember(l.ctx, l.svcCtx.LogicConversationClient, req.ConversationId, userID, membership.ActorUser); err != nil {
 		return nil, err
 	}
 

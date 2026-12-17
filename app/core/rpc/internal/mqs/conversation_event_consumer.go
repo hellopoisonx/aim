@@ -3,6 +3,7 @@ package mqs
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	"github.com/hellopoisonx/aim/app/core/rpc/internal/push"
 	"github.com/hellopoisonx/aim/app/core/rpc/internal/svc"
@@ -10,7 +11,7 @@ import (
 	"github.com/hellopoisonx/aim/app/shared/tracing"
 	gwpb "github.com/hellopoisonx/aim/shared/proto/gateway/pb"
 
-	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/logc"
 )
 
 type ConversationEventConsumer struct {
@@ -25,9 +26,7 @@ func NewConversationEventConsumer(ctx context.Context, svcCtx *svc.ServiceContex
 func (c *ConversationEventConsumer) Consume(ctx context.Context, key string, value string) error {
 	var event events.ConversationEvent
 	if err := json.Unmarshal([]byte(value), &event); err != nil {
-		logx.WithContext(ctx).Errorf(
-			"dropping undecodable conversation event key=%s: %v payload=%q", key, err, value,
-		)
+		logc.Alert(ctx, fmt.Sprintf("dropping undecodable conversation event key=%s: %v payload=%q", key, err, value))
 		return nil
 	}
 
@@ -36,13 +35,13 @@ func (c *ConversationEventConsumer) Consume(ctx context.Context, key string, val
 	ctx, span := tracing.StartMQConsumerSpan(ctx, "core.rocketmq.conversation_event.consume")
 	defer span.End()
 
-	logx.WithContext(ctx).Infof("conversation event: conv=%d msg_id=%d type=%s targets=%d",
+	logc.Infof(ctx, "conversation event: conv=%d msg_id=%d type=%s targets=%d",
 		event.ConversationID, event.MessageID, event.MessageType, len(event.TargetUserIDs))
 
 	_, conversationType, err := push.ConversationRecipients(ctx, c.svcCtx, event.ConversationID)
 	if err != nil {
 		// The type only decorates the frame; a lookup failure must not drop the event.
-		logx.WithContext(ctx).Errorf("conversation type lookup conv=%d failed: %v", event.ConversationID, err)
+		logc.Errorf(ctx, "conversation type lookup conv=%d failed: %v", event.ConversationID, err)
 	}
 
 	err = push.ToMemberNodes(ctx, c.svcCtx, event.TargetUserIDs, 0, "", func(targetUserID int64, nodeID string) error {
@@ -64,7 +63,7 @@ func (c *ConversationEventConsumer) Consume(ctx context.Context, key string, val
 			return err
 		}
 
-		logx.WithContext(ctx).Debugf("conversation event pushed to user %d on node %s, success=%v", targetUserID, nodeID, resp.Success)
+		logc.Debugf(ctx, "conversation event pushed to user %d on node %s, success=%v", targetUserID, nodeID, resp.Success)
 
 		return nil
 	})

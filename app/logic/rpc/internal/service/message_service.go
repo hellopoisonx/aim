@@ -9,7 +9,8 @@ import (
 	sharedattachment "github.com/hellopoisonx/aim/app/shared/attachment"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
 	"github.com/hellopoisonx/aim/app/shared/snowflake"
-	"github.com/zeromicro/go-zero/core/logx"
+
+	"github.com/zeromicro/go-zero/core/logc"
 )
 
 const (
@@ -122,7 +123,7 @@ func (s *MessageService) IngestMessage(ctx context.Context, in IngestMessageInpu
 	// Best effort: the message is already accepted, so a failed key write only
 	// costs a duplicate id on a client retry, not a lost message.
 	if err := s.idempotency.Set(ctx, idempotencyKey, messageID, idempotencyTTL); err != nil {
-		logx.WithContext(ctx).Errorf("failed to set idempotency key %s: %v", idempotencyKey, err)
+		logc.Errorf(ctx, "failed to set idempotency key %s: %v", idempotencyKey, err)
 	}
 
 	return IngestMessageResult{

@@ -23,7 +23,7 @@ import (
 	gwpb "github.com/hellopoisonx/aim/shared/proto/gateway/pb"
 
 	"github.com/zeromicro/go-zero/core/conf"
-	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/logc"
 	"github.com/zeromicro/go-zero/core/proc"
 	"github.com/zeromicro/go-zero/core/service"
 	"github.com/zeromicro/go-zero/rest"
@@ -80,7 +80,7 @@ func main() {
 			DrainTimeoutMs: drainTimeout.Milliseconds(),
 			GatewayNodeId:  c.GatewayNodeID,
 		}); err != nil {
-			logx.WithContext(drainCtx).Errorf("drain notify failed: %v", err)
+			logc.Errorf(drainCtx, "drain notify failed: %v", err)
 		}
 	})
 
@@ -97,17 +97,17 @@ func main() {
 
 	if c.GatewayNodeRegistry.IsConfigured() {
 		advertiseAddr, derived, err := c.AdvertiseAddr()
-		logx.Must(err)
+		logc.Must(err)
 
 		if derived {
-			logx.Errorf("warning: gateway advertise address is not configured; publishing derived %s, set %s or GatewayAdvertiseAddr when running more than one node", advertiseAddr, config.AdvertiseAddrEnvVar)
+			logc.Alert(context.Background(), fmt.Sprintf("gateway advertise address is not configured; publishing derived %s, set %s or GatewayAdvertiseAddr when running more than one node", advertiseAddr, config.AdvertiseAddrEnvVar))
 		}
 
 		registrar, err := gatewaydir.Register(context.Background(), c.GatewayNodeRegistry, c.GatewayNodeID, advertiseAddr)
-		logx.Must(err)
+		logc.Must(err)
 		defer func() { _ = registrar.Close() }()
 
-		logx.Infof("gateway node %s published at %s", c.GatewayNodeID, advertiseAddr)
+		logc.Infof(context.Background(), "gateway node %s published at %s", c.GatewayNodeID, advertiseAddr)
 	}
 	fmt.Printf("Starting REST server at %s:%d and GatewayService RPC server at %s...\n", c.Host, c.Port, c.GatewayRpc.ListenOn)
 	group.Start()

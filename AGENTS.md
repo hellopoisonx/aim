@@ -55,6 +55,7 @@ aim/
 - aim-ws-token-management: WebSocket 连接 Token 生命周期管理
 - aim-attachment-domain: 附件上传/下载/存储域
 - aim-data-parsing-domain: 附件媒体数据解析域
+- aim-logging: 日志规范（统一用 `core/logc`，警告用 `logc.Alert`）
 
 ## 约定
 
@@ -67,6 +68,7 @@ aim/
 - 有序投递靠 FIFO topic + `conversation_id` 作为 MessageGroup/ShardingKey；跨消息链路通过 payload 中的 `traceparent`/`tracestate` 传播。
 - 需要与数据库事务一致的事件走 RocketMQ 事务消息（`app/shared/rocketmq`）：本地事务同时写 `event_journal`，broker 回查据此决定 commit/rollback；不要再引入发件箱轮询。
 - 客户端只和 gateway 通信；客户端通过 REST/WS client 调用 gateway。
+- 日志统一用 go-zero 的 `core/logc`（ctx 优先），不要直接用 `logx`；警告/降级用 `logc.Alert`，只有真实失败才用 `logc.Errorf`。详见 `skills/aim-logging`。
 
 ## 反模式
 

@@ -9,18 +9,15 @@ import (
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/types"
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/botservice"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
-
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 type RevokeUserBotTokenLogic struct {
-	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
 func NewRevokeUserBotTokenLogic(ctx context.Context, svcCtx *svc.ServiceContext) *RevokeUserBotTokenLogic {
-	return &RevokeUserBotTokenLogic{Logger: logx.WithContext(ctx), ctx: ctx, svcCtx: svcCtx}
+	return &RevokeUserBotTokenLogic{ctx: ctx, svcCtx: svcCtx}
 }
 
 func (l *RevokeUserBotTokenLogic) RevokeUserBotToken(req *types.RevokeUserBotTokenRequest) (resp *types.RevokeUserBotTokenResponse, err error) {
@@ -32,7 +29,7 @@ func (l *RevokeUserBotTokenLogic) RevokeUserBotToken(req *types.RevokeUserBotTok
 		OwnerUserId: userID, BotUserId: req.Id, TokenId: req.TokenId,
 	})
 	if err != nil {
-		return nil, errorx.SanitizeGRPCError(l, "revoke user bot token", err)
+		return nil, errorx.SanitizeGRPCError(l.ctx, "revoke user bot token", err)
 	}
 	return &types.RevokeUserBotTokenResponse{Revoked: rpcResp.GetRevoked()}, nil
 }

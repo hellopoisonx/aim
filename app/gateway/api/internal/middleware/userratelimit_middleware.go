@@ -1,15 +1,16 @@
 package middleware
 
 import (
+	"fmt"
 	"net/http"
 	"strconv"
 
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/authctx"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/httperr"
-
 	"github.com/hellopoisonx/aim/app/shared/errorx"
 	"github.com/hellopoisonx/aim/app/shared/quota"
-	"github.com/zeromicro/go-zero/core/logx"
+
+	"github.com/zeromicro/go-zero/core/logc"
 )
 
 // UserRateLimitMiddleware enforces a per-(device_id, user_id) sliding-window
@@ -51,10 +52,7 @@ func (m *UserRateLimitMiddleware) Handle(next http.HandlerFunc) http.HandlerFunc
 		if err != nil {
 			// Fail-open on transient Redis errors: messaging availability
 			// wins over a stricter rate-limit policy.
-			logx.WithContext(r.Context()).Errorf(
-				"rate limit check failed for user=%d device=%q: %v",
-				identity.UserID, identity.DeviceID, err,
-			)
+			logc.Alert(r.Context(), fmt.Sprintf("rate limit check failed for user=%d device=%q: %v", identity.UserID, identity.DeviceID, err))
 			next(w, r)
 			return
 		}

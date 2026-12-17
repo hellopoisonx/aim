@@ -9,7 +9,7 @@ import (
 	"github.com/hellopoisonx/aim/app/core/rpc/internal/svc"
 	logicpb "github.com/hellopoisonx/aim/app/logic/rpc/pb"
 
-	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/logc"
 )
 
 // ConversationRecipients is the single member resolver for every core consumer:
@@ -48,7 +48,7 @@ func ToMemberNodes(ctx context.Context, svcCtx *svc.ServiceContext, memberIDs []
 			}
 
 			if err := p(memberID, nodeID); err != nil {
-				logx.WithContext(ctx).Errorf("fan-out to member %d on node %s failed: %v", memberID, nodeID, err)
+				logc.Errorf(ctx, "fan-out to member %d on node %s failed: %v", memberID, nodeID, err)
 				if firstErr == nil {
 					firstErr = err
 				}

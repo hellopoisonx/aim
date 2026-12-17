@@ -3,18 +3,19 @@ package wshandler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/authctx"
-
-	"github.com/coder/websocket"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/fanout"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/membership"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/ws"
 	logicpb "github.com/hellopoisonx/aim/app/logic/rpc/pb"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
 	pb "github.com/hellopoisonx/aim/shared/proto/ws/pb"
-	"github.com/zeromicro/go-zero/core/logx"
+
+	"github.com/coder/websocket"
+	"github.com/zeromicro/go-zero/core/logc"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -57,7 +58,7 @@ func (h *WsHandler) handleTyping(ctx context.Context, conn *websocket.Conn, fram
 	memberCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
-	if err := membership.RequireMember(memberCtx, logx.WithContext(ctx), h.srv.LogicConversationClient, typingPayload.GetConversationId(), identity.UserID, membership.ActorUser); err != nil {
+	if err := membership.RequireMember(memberCtx, h.srv.LogicConversationClient, typingPayload.GetConversationId(), identity.UserID, membership.ActorUser); err != nil {
 		var codeErr *errorx.CodeError
 		if !errors.As(err, &codeErr) {
 			return h.writeErrorAck(ctx, conn, frame.GetSeq(), "", pb.AckStatus_ACK_STATUS_RETRYABLE, errorx.CodeInternal, "internal error")
@@ -69,7 +70,7 @@ func (h *WsHandler) handleTyping(ctx context.Context, conn *websocket.Conn, fram
 	// Publish via TypingPublisher (non-blocking best-effort; typing is transient).
 	if h.srv.TypingPub != nil {
 		if err := h.srv.TypingPub.PublishTyping(ctx, identity.UserID, typingPayload.GetConversationId()); err != nil {
-			logx.WithContext(ctx).Errorf("failed to publish typing event: %v", err)
+			logc.Alert(ctx, fmt.Sprintf("failed to publish typing event: %v", err))
 		}
 	}
 
@@ -141,7 +142,7 @@ func (h *WsHandler) handleReadReceipt(ctx context.Context, conn *websocket.Conn,
 			receiptPayload.GetConversationId(),
 			resp.GetReadState().GetLastReadMessageId(),
 			resp.GetReadState().GetUpdatedAt()); err != nil {
-			logx.WithContext(ctx).Errorf("failed to publish read receipt event: %v", err)
+			logc.Alert(ctx, fmt.Sprintf("failed to publish read receipt event: %v", err))
 		}
 	}
 
