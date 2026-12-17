@@ -13,6 +13,7 @@ description: aim 的进程内共享包域。对应 `app/shared` 模块。
 - `references/package-rules.md`
 
 ## 最近变更
+- 2026-12-17: 新增 `app/shared/gatewaydir`（网关节点 etcd 注册表）：`Conf`（Hosts/Prefix/LeaseSeconds，默认前缀 `aim/gateway/nodes`）、`Register`（网关侧发布 node_id → advertise addr，lease keepalive，租约丢失自动重发，`Close` 撤销租约）、`Watch`（core 侧先回放现有条目再跟随前缀，dial/list/watch 失败自动重试，`onPut` 幂等）。
 - 2026-11-05: 构造器统一为函数式选项：`rocketmq.NewProducer(conf, opts...)`（`WithJournalChecker(db)`、`WithExtraTopics(...)`，删除 `Producer.WithJournalChecker` 就地变更方法）、`jwt.NewManager(secret, opts...)`（`WithAccessTTL`）、`snowflake.NewSnowflake(machineID, opts...)`（`WithEpoch`）；删除对应的 `New…With…` 兄弟构造器。
 - 2026-11-01: Kafka → RocketMQ 5 迁移。删除 `app/shared/kafka` 与 `app/shared/outbox`（含 Poller），新增 `app/shared/rocketmq`：`Producer`（`Publish` 同步等 SendReceipt，FIFO topic 用 `ShardingKey` 即 MessageGroup）、`ConsumerService`（go-zero `service.Service`，Concurrency 个 `Receive` 循环，handler 返回错误则不 Ack 等 broker 重投，空轮询不记错误）、`SendTransactional` + `WithJournalChecker`（half message → 本地事务写业务行与 `event_journal` → commit/rollback；commit 丢失由 broker 回查 `event_journal` 决定）。`tracing/kafka.go` 改名 `tracing/mq.go`，span 前缀改为 `<服务>.rocketmq.*`。
 - 2026-06-05: 新增 `app/shared/outbox`（事务发件箱模式，2026-11-01 已删除）：`Poller` 轮询投递到 Kafka。

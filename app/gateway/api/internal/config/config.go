@@ -5,7 +5,12 @@
 package config
 
 import (
+	"fmt"
+	"net"
+	"os"
+
 	"github.com/hellopoisonx/aim/app/shared/events"
+	"github.com/hellopoisonx/aim/app/shared/gatewaydir"
 	"github.com/hellopoisonx/aim/app/shared/rocketmq"
 
 	"github.com/zeromicro/go-zero/rest"
@@ -68,7 +73,13 @@ type Config struct {
 	// Populated from env AIM_GATEWAY_NODE_ID; startup fails if empty.
 	GatewayNodeID string `json:",optional"` //nolint:staticcheck // go-zero conf uses json tag options for defaults.
 	GatewayRpc    zrpc.RpcServerConf
-
+	// GatewayNodeRegistry publishes this node in the etcd directory core
+	// watches. Empty Hosts disables publishing.
+	GatewayNodeRegistry gatewaydir.Conf `json:",optional"`
+	// GatewayAdvertiseAddr is the address core dials to reach this node's
+	// GatewayService. Populated from env AIM_GATEWAY_ADVERTISE_ADDR; when
+	// empty it defaults to the hostname and the GatewayRpc port.
+	GatewayAdvertiseAddr string `json:",optional"`
 	// RateLimitQuota configures the per-(device_id, user_id) sliding-window
 	// rate limit applied at the gateway entry point.
 	RateLimitQuota RateLimitQuotaConf `json:",optional"`
@@ -118,13 +129,42 @@ func topicOrDefault(configured, fallback string) string {
 // nodeIDEnvVar is where the deployment injects this gateway's node identity.
 const nodeIDEnvVar = "AIM_GATEWAY_NODE_ID"
 
+const advertiseAddrEnvVar = "AIM_GATEWAY_ADVERTISE_ADDR"
+
 // ApplyEnv derives configuration from the process environment.
 //
 // It is the single place where the gateway reads deployment identity from the
 // environment, so NewServiceContext stays a pure constructor that tests can
 // call with an explicit config.
 func (c *Config) ApplyEnv(getenv func(string) string) {
-	if c.GatewayNodeID == "" && getenv != nil {
+	if getenv == nil {
+		return
+	}
+
+	if c.GatewayNodeID == "" {
 		c.GatewayNodeID = getenv(nodeIDEnvVar)
 	}
+
+	if c.GatewayAdvertiseAddr == "" {
+		c.GatewayAdvertiseAddr = getenv(advertiseAddrEnvVar)
+	}
+}
+
+// AdvertiseAddr returns the address core dials to reach this node.
+func (c *Config) AdvertiseAddr() (string, error) {
+	if c.GatewayAdvertiseAddr != "" {
+		return c.GatewayAdvertiseAddr, nil
+	}
+
+	host, err := os.Hostname()
+	if err != nil {
+		return "", fmt.Errorf("gateway advertise address: %w", err)
+	}
+
+	_, port, err := net.SplitHostPort(c.GatewayRpc.ListenOn)
+	if err != nil {
+		return "", fmt.Errorf("gateway advertise address from listen on %q: %w", c.GatewayRpc.ListenOn, err)
+	}
+
+	return net.JoinHostPort(host, port), nil
 }

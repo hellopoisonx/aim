@@ -68,6 +68,11 @@ AttachmentParsedConsumerConf:
   Group: aim-core-attachment-parsed
   Topic: aim-attachment-parsed
   Concurrency: 1
+# 未配置 Hosts 时回退到 GatewayRpc.Target / GatewayRpc.Nodes 静态配置。
+GatewayNodeRegistry:
+  Hosts:
+    - etcd:2379
+  Prefix: aim/gateway/nodes
 GatewayRpc:
   ServiceName: gateway.rpc
   Target: aim-gateway:9091

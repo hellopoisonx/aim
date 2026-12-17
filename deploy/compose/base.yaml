@@ -58,6 +58,7 @@ services:
     container_name: aim-gateway
     environment:
       AIM_GATEWAY_NODE_ID: ${AIM_GATEWAY_NODE_ID:-0}
+      AIM_GATEWAY_ADVERTISE_ADDR: ${AIM_GATEWAY_ADVERTISE_ADDR:-aim-gateway:9091}
     expose:
       - "8888"  # REST API / WebSocket
       - "9091"  # internal GatewayService gRPC

@@ -75,6 +75,11 @@ FriendApplicationConsumerConf:
   Group: aim-core-friend-application
   Topic: aim-friend-application-events
   Concurrency: 4
+# 未配置 Hosts 时回退到 GatewayRpc.Target / GatewayRpc.Nodes 静态配置。
+GatewayNodeRegistry:
+  Hosts:
+    - etcd:2379
+  Prefix: aim/gateway/nodes
 GatewayRpc:
   ServiceName: gateway.rpc
   Target: aim-gateway:9091

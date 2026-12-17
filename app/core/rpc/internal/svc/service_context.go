@@ -30,8 +30,11 @@ type ServiceContext struct {
 	LogicFriendshipClient   logicpb.FriendshipServiceClient
 	LogicUserClient         logicpb.UserServiceClient
 	GatewayClient           rpc.GatewayPusher
-	PresenceStore           cache.PresenceDirectory
-	AttachmentClient        attachmentpb.AttachmentServiceClient
+	// GatewayDirectory follows the etcd node directory. Nil when it is not
+	// configured.
+	GatewayDirectory *rpc.GatewayDirectory
+	PresenceStore    cache.PresenceDirectory
+	AttachmentClient attachmentpb.AttachmentServiceClient
 }
 
 // StartPushProducer connects the push producer. The RPC server starts
@@ -119,8 +122,9 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	// Gateway RPC client (nil if not configured).
 	// Uses GatewayRouter to support both single-gateway and multi-gateway routing.
 	var gatewayClient rpc.GatewayPusher
+	var gatewayDirectory *rpc.GatewayDirectory
 
-	if c.GatewayRpc.Target != "" || len(c.GatewayRpc.Nodes) > 0 {
+	if c.GatewayRpc.Target != "" || len(c.GatewayRpc.Nodes) > 0 || c.GatewayNodeRegistry.IsConfigured() {
 		router := rpc.NewGatewayRouter()
 		if c.GatewayRpc.Target != "" {
 			gw := rpc.NewGatewayClient(c.GatewayRpc.Target)
@@ -136,6 +140,7 @@ func NewServiceContext(c config.Config) *ServiceContext {
 			logx.WithContext(context.Background()).Infof("gateway node %s registered at %s", node.NodeID, node.Target)
 		}
 		gatewayClient = router
+		gatewayDirectory = rpc.NewGatewayDirectory(c.GatewayNodeRegistry, router)
 	}
 
 	return &ServiceContext{
@@ -147,6 +152,7 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		LogicFriendshipClient:   logicFriendshipClient,
 		LogicUserClient:         logicUserClient,
 		GatewayClient:           gatewayClient,
+		GatewayDirectory:        gatewayDirectory,
 		PresenceStore:           presenceStore,
 		AttachmentClient:        attachmentClient,
 	}

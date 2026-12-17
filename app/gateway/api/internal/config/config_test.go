@@ -1,6 +1,8 @@
 package config
 
 import (
+	"net"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -71,4 +73,42 @@ func TestApplyEnvResolvesNodeID(t *testing.T) {
 	explicit := Config{GatewayNodeID: "from-config"}
 	explicit.ApplyEnv(func(string) string { return "from-env" })
 	require.Equal(t, "from-config", explicit.GatewayNodeID)
+}
+
+func TestApplyEnvResolvesAdvertiseAddr(t *testing.T) {
+	var c Config
+	c.ApplyEnv(func(key string) string {
+		if key == "AIM_GATEWAY_ADVERTISE_ADDR" {
+			return "gateway-1:9091"
+		}
+
+		return ""
+	})
+	require.Equal(t, "gateway-1:9091", c.GatewayAdvertiseAddr)
+
+	explicit := Config{GatewayAdvertiseAddr: "from-config"}
+	explicit.ApplyEnv(func(string) string { return "from-env" })
+	require.Equal(t, "from-config", explicit.GatewayAdvertiseAddr)
+}
+
+func TestAdvertiseAddr(t *testing.T) {
+	host, err := os.Hostname()
+	require.NoError(t, err)
+
+	var c Config
+	c.GatewayRpc.ListenOn = "0.0.0.0:9091"
+
+	addr, err := c.AdvertiseAddr()
+	require.NoError(t, err)
+	require.Equal(t, net.JoinHostPort(host, "9091"), addr)
+
+	c.GatewayAdvertiseAddr = "gateway-1:9091"
+	addr, err = c.AdvertiseAddr()
+	require.NoError(t, err)
+	require.Equal(t, "gateway-1:9091", addr)
+
+	c.GatewayAdvertiseAddr = ""
+	c.GatewayRpc.ListenOn = "not-a-host-port"
+	_, err = c.AdvertiseAddr()
+	require.Error(t, err)
 }

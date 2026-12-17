@@ -18,6 +18,7 @@ import (
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/mqs"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/svc"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/ws"
+	"github.com/hellopoisonx/aim/app/shared/gatewaydir"
 	rpcutil "github.com/hellopoisonx/aim/app/shared/rpc"
 	gwpb "github.com/hellopoisonx/aim/shared/proto/gateway/pb"
 
@@ -94,6 +95,16 @@ func main() {
 
 	defer group.Stop()
 
+	if c.GatewayNodeRegistry.IsConfigured() {
+		advertiseAddr, err := c.AdvertiseAddr()
+		logx.Must(err)
+
+		registrar, err := gatewaydir.Register(context.Background(), c.GatewayNodeRegistry, c.GatewayNodeID, advertiseAddr)
+		logx.Must(err)
+		defer func() { _ = registrar.Close() }()
+
+		logx.Infof("gateway node %s published at %s", c.GatewayNodeID, advertiseAddr)
+	}
 	fmt.Printf("Starting REST server at %s:%d and GatewayService RPC server at %s...\n", c.Host, c.Port, c.GatewayRpc.ListenOn)
 	group.Start()
 }

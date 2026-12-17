@@ -3,6 +3,7 @@ package config
 //lint:file-ignore SA5008 go-zero conf uses json tag options for defaults.
 
 import (
+	"github.com/hellopoisonx/aim/app/shared/gatewaydir"
 	"github.com/hellopoisonx/aim/app/shared/rocketmq"
 
 	"github.com/zeromicro/go-zero/zrpc"
@@ -20,6 +21,7 @@ type Config struct {
 	FriendApplicationConsumerConf rocketmq.ConsumerConf `json:",optional"`
 	LogicRpc                      zrpc.RpcClientConf    `json:",optional"`
 	GatewayRpc                    GatewayRpcConf        `json:",optional"`
+	GatewayNodeRegistry           gatewaydir.Conf       `json:",optional"`
 	AttachmentRpc                 zrpc.RpcClientConf    `json:",optional"`
 	CacheRedis                    RedisConf             `json:",optional"`
 	SnowflakeMachineID            int64                 `json:",default=1"`

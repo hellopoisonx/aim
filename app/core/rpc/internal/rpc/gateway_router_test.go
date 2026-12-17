@@ -95,3 +95,76 @@ func TestGatewayRouterCloseClosesEveryClientOnce(t *testing.T) {
 	require.ErrorIs(t, router.Close(), failing.closeErr)
 	require.NoError(t, router.Close(), "a second Close is a no-op")
 }
+
+func newDiscoveryRouter(t *testing.T) (*GatewayRouter, map[string]*fakePusher) {
+	t.Helper()
+
+	created := make(map[string]*fakePusher)
+	router := NewGatewayRouter()
+	router.newClient = func(target string) GatewayPusher {
+		client := &fakePusher{node: target}
+		created[target] = client
+
+		return client
+	}
+
+	return router, created
+}
+
+func TestGatewayRouterPrefersDiscoveredNode(t *testing.T) {
+	router, created := newDiscoveryRouter(t)
+
+	static := &fakePusher{}
+	router.RegisterNode("node-a", static)
+	router.UpsertDiscoveredNode("node-a", "gateway-a:9091")
+
+	_, err := router.PushMessageToNode(context.Background(), "node-a", &gwpb.PushMessageReq{})
+	require.NoError(t, err)
+	require.Equal(t, 1, created["gateway-a:9091"].calls)
+	require.Zero(t, static.calls, "a discovered entry must win over the static one")
+}
+
+func TestGatewayRouterDiscoveredNodeLifecycle(t *testing.T) {
+	router, created := newDiscoveryRouter(t)
+
+	router.UpsertDiscoveredNode("node-a", "gateway-a:9091")
+	router.UpsertDiscoveredNode("node-a", "gateway-a:9091")
+	require.Len(t, created, 1, "an unchanged address must keep its client")
+
+	router.UpsertDiscoveredNode("node-a", "gateway-a:9092")
+	require.Equal(t, 1, created["gateway-a:9091"].closed, "a replaced client must be closed")
+
+	_, err := router.PushTypingToNode(context.Background(), "node-a", &gwpb.PushTypingReq{})
+	require.NoError(t, err)
+	require.Equal(t, 1, created["gateway-a:9092"].calls)
+
+	router.RemoveDiscoveredNode("node-a")
+	require.Equal(t, 1, created["gateway-a:9092"].closed)
+
+	_, err = router.PushTypingToNode(context.Background(), "node-a", &gwpb.PushTypingReq{})
+	require.ErrorIs(t, err, errNoGatewayClient)
+}
+
+func TestGatewayRouterRemoveDiscoveredFallsBackToStatic(t *testing.T) {
+	router, _ := newDiscoveryRouter(t)
+
+	static := &fakePusher{}
+	router.RegisterNode("node-a", static)
+	router.UpsertDiscoveredNode("node-a", "gateway-a:9091")
+	router.RemoveDiscoveredNode("node-a")
+
+	_, err := router.PushPresenceToNode(context.Background(), "node-a", &gwpb.PushPresenceReq{})
+	require.NoError(t, err)
+	require.Equal(t, 1, static.calls)
+}
+
+func TestGatewayRouterCloseClosesDiscoveredClients(t *testing.T) {
+	router, created := newDiscoveryRouter(t)
+
+	router.UpsertDiscoveredNode("node-a", "gateway-a:9091")
+	router.UpsertDiscoveredNode("node-b", "gateway-b:9091")
+
+	require.NoError(t, router.Close())
+	require.Equal(t, 1, created["gateway-a:9091"].closed)
+	require.Equal(t, 1, created["gateway-b:9091"].closed)
+}

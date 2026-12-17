@@ -26,5 +26,10 @@ func main() {
 
 	ctx.StartPushProducer()
 
-	rpcutil.Run(c.RpcServerConf, func(*grpc.Server) {}, mqs.Consumers(context.Background(), ctx))
+	services := mqs.Consumers(context.Background(), ctx)
+	if ctx.GatewayDirectory != nil {
+		services = append(services, ctx.GatewayDirectory)
+	}
+
+	rpcutil.Run(c.RpcServerConf, func(*grpc.Server) {}, services)
 }

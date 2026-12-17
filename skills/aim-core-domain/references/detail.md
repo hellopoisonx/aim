@@ -5,7 +5,7 @@
 - Delivery Consumer（投递消费者）：从 `aim-message-transfer` 消费消息，按单聊/群聊发布 `aim-gateway-push`（写扩散 / 读扩散）
 - Presence Consumer：消费 `aim-presence-events`，查好友列表 → 查 `aim:user_gateway:{friend_id}` → 调 `gateway.PushPresence`
 - Typing Consumer：消费 `aim-typing-events`，查会话成员 → 查 `aim:user_gateway:{member_id}` → 调 `gateway.PushTyping`
-- GatewayRouter：按 `node_id` 路由 gRPC 请求到目标网关实例。Gateway 节点注册走 etcd（`Etcd.Key: gateway.rpc`），但 client 端不依赖 etcd 发现 —— 走 `GatewayRpcConf.Target` / `GatewayRpcConf.Nodes` 静态配置，部署期在 YAML 写死 `node_id` → `target` 映射。
+- GatewayRouter：按 `node_id` 路由 gRPC 请求到目标网关实例。节点来源有两条：静态配置（`GatewayRpcConf.Target` / `GatewayRpcConf.Nodes`）与 etcd 节点注册表（`GatewayNodeRegistry`，watch `aim/gateway/nodes/` 前缀，`node_id` → advertise addr）。注册表条目优先于同名静态条目；注册表未配置时行为与静态配置完全一致。
 
 ## 关键修复：PresenceConsumer 推送寻址
 
