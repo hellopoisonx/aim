@@ -129,7 +129,8 @@ func topicOrDefault(configured, fallback string) string {
 // nodeIDEnvVar is where the deployment injects this gateway's node identity.
 const nodeIDEnvVar = "AIM_GATEWAY_NODE_ID"
 
-const advertiseAddrEnvVar = "AIM_GATEWAY_ADVERTISE_ADDR"
+// AdvertiseAddrEnvVar is the environment variable that sets GatewayAdvertiseAddr.
+const AdvertiseAddrEnvVar = "AIM_GATEWAY_ADVERTISE_ADDR"
 
 // ApplyEnv derives configuration from the process environment.
 //
@@ -146,25 +147,26 @@ func (c *Config) ApplyEnv(getenv func(string) string) {
 	}
 
 	if c.GatewayAdvertiseAddr == "" {
-		c.GatewayAdvertiseAddr = getenv(advertiseAddrEnvVar)
+		c.GatewayAdvertiseAddr = getenv(AdvertiseAddrEnvVar)
 	}
 }
 
-// AdvertiseAddr returns the address core dials to reach this node.
-func (c *Config) AdvertiseAddr() (string, error) {
+// AdvertiseAddr returns the address core dials to reach this node, and whether
+// it was derived from the hostname instead of configured.
+func (c *Config) AdvertiseAddr() (addr string, derived bool, err error) {
 	if c.GatewayAdvertiseAddr != "" {
-		return c.GatewayAdvertiseAddr, nil
+		return c.GatewayAdvertiseAddr, false, nil
 	}
 
 	host, err := os.Hostname()
 	if err != nil {
-		return "", fmt.Errorf("gateway advertise address: %w", err)
+		return "", false, fmt.Errorf("gateway advertise address: %w", err)
 	}
 
 	_, port, err := net.SplitHostPort(c.GatewayRpc.ListenOn)
 	if err != nil {
-		return "", fmt.Errorf("gateway advertise address from listen on %q: %w", c.GatewayRpc.ListenOn, err)
+		return "", false, fmt.Errorf("gateway advertise address from listen on %q: %w", c.GatewayRpc.ListenOn, err)
 	}
 
-	return net.JoinHostPort(host, port), nil
+	return net.JoinHostPort(host, port), true, nil
 }

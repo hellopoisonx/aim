@@ -78,7 +78,7 @@ func TestApplyEnvResolvesNodeID(t *testing.T) {
 func TestApplyEnvResolvesAdvertiseAddr(t *testing.T) {
 	var c Config
 	c.ApplyEnv(func(key string) string {
-		if key == "AIM_GATEWAY_ADVERTISE_ADDR" {
+		if key == AdvertiseAddrEnvVar {
 			return "gateway-1:9091"
 		}
 
@@ -98,17 +98,19 @@ func TestAdvertiseAddr(t *testing.T) {
 	var c Config
 	c.GatewayRpc.ListenOn = "0.0.0.0:9091"
 
-	addr, err := c.AdvertiseAddr()
+	addr, derived, err := c.AdvertiseAddr()
 	require.NoError(t, err)
+	require.True(t, derived)
 	require.Equal(t, net.JoinHostPort(host, "9091"), addr)
 
 	c.GatewayAdvertiseAddr = "gateway-1:9091"
-	addr, err = c.AdvertiseAddr()
+	addr, derived, err = c.AdvertiseAddr()
 	require.NoError(t, err)
+	require.False(t, derived)
 	require.Equal(t, "gateway-1:9091", addr)
 
 	c.GatewayAdvertiseAddr = ""
 	c.GatewayRpc.ListenOn = "not-a-host-port"
-	_, err = c.AdvertiseAddr()
+	_, _, err = c.AdvertiseAddr()
 	require.Error(t, err)
 }

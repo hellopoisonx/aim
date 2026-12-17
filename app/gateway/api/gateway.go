@@ -96,8 +96,12 @@ func main() {
 	defer group.Stop()
 
 	if c.GatewayNodeRegistry.IsConfigured() {
-		advertiseAddr, err := c.AdvertiseAddr()
+		advertiseAddr, derived, err := c.AdvertiseAddr()
 		logx.Must(err)
+
+		if derived {
+			logx.Errorf("warning: gateway advertise address is not configured; publishing derived %s, set %s or GatewayAdvertiseAddr when running more than one node", advertiseAddr, config.AdvertiseAddrEnvVar)
+		}
 
 		registrar, err := gatewaydir.Register(context.Background(), c.GatewayNodeRegistry, c.GatewayNodeID, advertiseAddr)
 		logx.Must(err)
