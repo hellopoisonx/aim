@@ -175,11 +175,15 @@ export interface AttachmentContentV1 {
 export interface SystemMessageEvent {
   event: string
   operator_id?: EntityId
+  /** User ids named by the event, as stored by the backend (`target_ids`). */
+  target_ids?: EntityId[]
+  /** Optional display names, aligned with `target_ids` by index. */
+  target_names?: string[]
+  /** Legacy alias kept for payloads written before `target_ids`. */
   target_user_ids?: EntityId[]
   name?: string
   avatar?: string
 }
-
 export interface SearchUserResultItem {
   user: UserInfo
   snippet: string

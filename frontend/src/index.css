@@ -73,6 +73,17 @@
   --radius-xl: calc(var(--radius) + 4px);
 }
 
+/*
+ * Radix ScrollArea wraps the viewport content in an inline `display: table`
+ * element. A table sizes itself to its content, so a long conversation
+ * preview widens the whole list instead of being truncated. The inner
+ * element is therefore forced back to a block box.
+ */
+[data-slot="scroll-area-viewport"] > div {
+  display: block !important;
+  min-width: 0 !important;
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

@@ -10,7 +10,7 @@ function ScrollArea({
   return (
     <ScrollAreaPrimitive.Root
       data-slot="scroll-area"
-      className={cn("relative overflow-hidden", className)}
+      className={cn("relative overflow-hidden min-w-0", className)}
       {...props}
     >
       <ScrollAreaPrimitive.Viewport

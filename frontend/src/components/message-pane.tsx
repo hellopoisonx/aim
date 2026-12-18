@@ -20,7 +20,9 @@ import {
   type ChangeEvent,
   type SyntheticEvent,
   type KeyboardEvent,
+  useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react"
@@ -34,7 +36,12 @@ import {
 } from "@/components/ui/popover"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Textarea } from "@/components/ui/textarea"
-import { aimApi, parseApiJson } from "@/lib/api"
+import { aimApi } from "@/lib/api"
+import {
+  formatSystemMessage,
+  isMembershipSystemEvent,
+  parseSystemEvent,
+} from "@/lib/system-message"
 import type {
   AttachmentContentV1,
   ChatMessage,
@@ -42,7 +49,6 @@ import type {
   EntityId,
   MemberDetailItem,
   ReadStateItem,
-  SystemMessageEvent,
 } from "@/lib/types"
 import {
   cn,
@@ -86,29 +92,22 @@ function parseAttachmentContent(raw: string): AttachmentContentV1 | null {
   }
 }
 
-function formatSystemMessage(raw: string): string {
-  try {
-    const parsed = parseApiJson<SystemMessageEvent>(raw)
-    const targets = parsed.target_user_ids?.map((id) => `#${id}`).join(", ") ?? ""
-    switch (parsed.event) {
-      case "member_joined":
-        return `用户 #${parsed.operator_id ?? ""} 邀请 ${targets} 加入了群聊`
-      case "member_left":
-        return `成员 #${parsed.operator_id ?? targets} 退出了群聊`
-      case "member_removed":
-        return `管理员 #${parsed.operator_id ?? ""} 将 ${targets} 移出了群聊`
-      case "group_renamed":
-        return `群名称已更新${parsed.name ? `为「${parsed.name}」` : ""}`
-      case "group_avatar_changed":
-        return "群头像已更新"
-      case "group_dismissed":
-        return "该群聊已被群主解散"
-      default:
-        return raw
-    }
-  } catch {
-    return raw
-  }
+const ATTACHMENT_MESSAGE_TYPES = ["image", "video", "audio", "file"]
+
+function isAttachmentMessageType(messageType: string): boolean {
+  return ATTACHMENT_MESSAGE_TYPES.includes(messageType)
+}
+
+/**
+ * A group system message is recognised by its `system` message type. The
+ * realtime push path does not always carry the `is_system` flag, so the type
+ * is the reliable signal; `is_system` is only used as a fallback for
+ * attachments whose parse status changed.
+ */
+function isSystemNoticeMessage(msg: ChatMessage): boolean {
+  if (isAttachmentMessageType(msg.message_type)) return false
+  if (msg.message_type === "system") return true
+  return Boolean(msg.is_system) && !hasId(msg.sender_id)
 }
 
 function AttachmentBubble({ content }: { content: string }) {
@@ -245,20 +244,81 @@ export function MessagePane({
   const bottomRef = useRef<HTMLDivElement | null>(null)
   const lastTypingSentRef = useRef(0)
 
+  const conversationId = conversation?.conversation_id
+  const isGroupConversation = conversation?.conversation_type === "group"
+
+  const loadGroupMembers = useCallback(() => {
+    if (!conversationId || !isGroupConversation) {
+      setGroupMembers([])
+      return
+    }
+    aimApi
+      .getConversationMembers(conversationId)
+      .then(setGroupMembers)
+      .catch(() => setGroupMembers([]))
+  }, [conversationId, isGroupConversation])
+
   useEffect(() => {
     setDraft("")
     setMentions([])
     setComposerError(null)
-    if (conversation?.conversation_type === "group") {
-      aimApi
-        .getConversationMembers(conversation.conversation_id)
-        .then(setGroupMembers)
-        .catch(() => setGroupMembers([]))
-    } else {
-      setGroupMembers([])
-    }
-  }, [conversation?.conversation_id, conversation?.conversation_type])
+    loadGroupMembers()
+  }, [loadGroupMembers])
 
+  // Membership changes arrive as system messages; refreshing on them keeps the
+  // @-mention picker and the member list correct without switching chats.
+  const membershipEventKey = useMemo(() => {
+    let key = ""
+    for (const msg of messages) {
+      if (!isSystemNoticeMessage(msg)) continue
+      const event = parseSystemEvent(msg.content)?.event
+      if (!isMembershipSystemEvent(event)) continue
+      key = String(msg.id ?? msg.client_msg_id ?? "")
+    }
+    return key
+  }, [messages])
+
+  useEffect(() => {
+    if (!isGroupConversation || !membershipEventKey) return
+    loadGroupMembers()
+  }, [isGroupConversation, membershipEventKey, loadGroupMembers])
+
+  useEffect(() => {
+    if (!isGroupConversation) return
+    const handleFocus = () => loadGroupMembers()
+    window.addEventListener("focus", handleFocus)
+    return () => window.removeEventListener("focus", handleFocus)
+  }, [isGroupConversation, loadGroupMembers])
+
+  const memberNameMap = useMemo(() => {
+    const map = new Map<EntityId, string>()
+    for (const member of groupMembers) {
+      const name = member.name || member.email
+      if (name) map.set(member.user_id, name)
+    }
+    for (const msg of messages) {
+      const name = msg.sender_info?.name
+      if (name && hasId(msg.sender_id)) map.set(msg.sender_id, name)
+    }
+    for (const readState of readStates) {
+      if (readState.name) map.set(readState.user_id, readState.name)
+    }
+    return map
+  }, [groupMembers, messages, readStates])
+
+  const resolveName = useCallback(
+    (id: EntityId) => memberNameMap.get(id),
+    [memberNameMap]
+  )
+
+  // Members currently in the group; stale read receipts of members that left
+  // must not inflate the "N 人已读" counter.
+  const currentMemberIds = useMemo(() => {
+    const ids = groupMembers.length
+      ? groupMembers.map((member) => member.user_id)
+      : (conversation?.member_ids ?? [])
+    return new Set(ids.filter(hasId))
+  }, [groupMembers, conversation?.member_ids])
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" })
   }, [conversation?.conversation_id, messages.length])
@@ -379,7 +439,10 @@ export function MessagePane({
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
               {isGroup ? (
                 <span>
-                  {conversation.member_ids?.length || groupMembers.length || 1} 名成员
+                  {groupMembers.length ||
+                    conversation.member_ids?.length ||
+                    1}{" "}
+                  名成员
                 </span>
               ) : (
                 <span className="flex items-center gap-1">
@@ -453,18 +516,19 @@ export function MessagePane({
           ) : null}
 
           {messages.map((msg) => {
-            const isSystemNotice =
-              msg.is_system &&
-              (msg.message_type === "system" || !hasId(msg.sender_id))
+            const isSystemNotice = isSystemNoticeMessage(msg)
             if (isSystemNotice) {
               return (
                 <div
                   key={hasId(msg.id) ? msg.id : msg.client_msg_id}
                   className="flex justify-center my-2"
                 >
-                  <div className="rounded-full bg-muted px-3 py-1 text-[11px] text-muted-foreground">
-                    {formatSystemMessage(msg.content)} ·{" "}
-                    {formatTimestamp(msg.created_at)}
+                  <div className="rounded-full bg-muted px-3 py-1 text-[11px] text-muted-foreground max-w-[80%] break-words text-center">
+                    {formatSystemMessage(msg.content, {
+                      resolveName,
+                      groupName: conversation.name,
+                    })}{" "}
+                    · {formatTimestamp(msg.created_at)}
                   </div>
                 </div>
               )
@@ -505,8 +569,9 @@ export function MessagePane({
                 name: d.name || `用户 #${d.user_id}`,
               })
             }
-            const readUsers = Array.from(readUserMap.values())
-
+            const readUsers = Array.from(readUserMap.values()).filter(
+              (user) => !isGroup || currentMemberIds.has(user.user_id)
+            )
             return (
               <div
                 key={hasId(msg.id) ? `id-${msg.id}` : `client-${msg.client_msg_id}`}
@@ -549,7 +614,9 @@ export function MessagePane({
                     {msg.mentions && msg.mentions.length > 0 ? (
                       <div className="flex flex-wrap gap-1 mt-1.5 pt-1 border-t border-current/15 text-[11px] opacity-90">
                         {msg.mentions.map((uid) => (
-                          <span key={uid}>@{uid}</span>
+                          <span key={uid}>
+                            @{resolveName(uid) ?? `#${uid}`}
+                          </span>
                         ))}
                       </div>
                     ) : null}
@@ -667,7 +734,7 @@ export function MessagePane({
                   setMentions((prev) => prev.filter((item) => item !== id))
                 }
               >
-                @{id} ×
+                @{resolveName(id) ?? `#${id}`} ×
               </Badge>
             ))}
           </div>

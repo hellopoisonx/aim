@@ -68,6 +68,7 @@ import {
   initialsFromName,
   maxId,
 } from "@/lib/utils"
+import { formatSystemMessage, parseSystemEvent } from "@/lib/system-message"
 import { type WsConnectionStatus, aimWsClient } from "@/lib/ws-client"
 
 interface HistoryCursor {
@@ -193,6 +194,56 @@ export function App() {
   useEffect(() => {
     document.documentElement.classList.toggle("dark", darkMode)
   }, [darkMode])
+  const pushNotification = useCallback(
+    (input: {
+      notification_type: string
+      title: string
+      body: string
+      related_id: EntityId
+    }) => {
+      setNotifications((prev) => [
+        {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+          ...input,
+          received_at: Date.now(),
+        },
+        ...prev.slice(0, 29),
+      ])
+    },
+    []
+  )
+
+  // Names of people the user interacted with, used to render system messages
+  // and @-mentions without a raw user id.
+  const userNameMap = useMemo(() => {
+    const map: Record<EntityId, string> = {}
+    const put = (id: EntityId | undefined, name?: string) => {
+      if (id && name && name.trim()) map[id] = name
+    }
+    const selfId = session?.userId
+    for (const friend of friends) {
+      const peerId =
+        friend.user_id === selfId ? friend.friend_id : friend.user_id
+      put(peerId, friend.name)
+    }
+    for (const application of applications) {
+      const peerId =
+        application.user_id === selfId
+          ? application.friend_id
+          : application.user_id
+      put(peerId, application.name)
+    }
+    for (const list of Object.values(messagesByConv)) {
+      for (const msg of list) put(msg.sender_id, msg.sender_info?.name)
+    }
+    for (const list of Object.values(readStatesByConv)) {
+      for (const readState of list) put(readState.user_id, readState.name)
+    }
+    return map
+  }, [session?.userId, friends, applications, messagesByConv, readStatesByConv])
+
+  const userNameMapRef = useRef<Record<EntityId, string>>(userNameMap)
+  userNameMapRef.current = userNameMap
 
   const refreshContactsData = useCallback(async () => {
     if (!getSession()) return
@@ -214,7 +265,6 @@ export function App() {
       setPresenceMap(nextPresence)
     }
   }, [])
-
   const fetchConversationSnapshot = useCallback(
     async (conversationId: EntityId) => {
       const res = await aimApi.getConversationHistory({
@@ -291,13 +341,15 @@ export function App() {
 
   useEffect(() => {
     function handlePushMessage(payload: PushMessagePayload) {
+      // The realtime push path does not carry the `is_system` flag, so a system
+      // message is recognised by its message type; attachment parse updates are
+      // recognised by their empty sender id.
+      const isSystemMessage = payload.message_type === "system"
       const isAttachmentParseUpdate =
-        payload.is_system &&
         !hasId(payload.sender_id) &&
         (payload.message_type === "image" ||
           payload.message_type === "video" ||
           payload.message_type === "audio")
-
       if (isAttachmentParseUpdate) {
         try {
           const parsed = JSON.parse(payload.content) as AttachmentContentV1
@@ -345,15 +397,33 @@ export function App() {
       }))
 
       if (
-        payload.is_system ||
+        isSystemMessage ||
         !conversations.some(
           (c) => c.conversation_id === payload.conversation_id
         )
       ) {
+        // Group system messages change the conversation (name, member list),
+        // so the cached list is refreshed instead of waiting for a reload.
         aimApi
           .listConversations()
           .then(setConversations)
           .catch(() => { })
+      }
+
+      if (isSystemMessage && payload.sender_id !== myId) {
+        const event = parseSystemEvent(payload.content)
+        // Actions the user triggered themselves are not worth a notification.
+        if (event?.operator_id !== myId) {
+          const text = formatSystemMessage(payload.content, {
+            resolveName: (id) => userNameMapRef.current[id],
+          })
+          pushNotification({
+            notification_type: "system_message",
+            title: "群聊系统消息",
+            body: text,
+            related_id: payload.conversation_id,
+          })
+        }
       }
 
       if (
@@ -444,21 +514,34 @@ export function App() {
       onPushPresence: handlePushPresence,
       onPushTyping: handlePushTyping,
       onPushReadReceipt: handlePushReadReceipt,
-      onPushFriendApplication: () => {
+      onPushFriendApplication: (payload) => {
         void refreshContactsData()
+        const peerId =
+          payload.user_id === getSession()?.userId
+            ? payload.friend_id
+            : payload.user_id
+        pushNotification({
+          notification_type: "friend_application",
+          title: "新的好友申请",
+          body: `用户 #${peerId} 请求添加你为好友`,
+          related_id: peerId,
+        })
       },
       onPushNotification: (notif) => {
-        setNotifications((prev) => [
-          {
-            id: `${Date.now()}-${Math.random()}`,
-            ...notif,
-            received_at: Date.now(),
-          },
-          ...prev.slice(0, 29),
-        ])
+        pushNotification({
+          notification_type: notif.notification_type,
+          title: notif.title,
+          body: notif.body,
+          related_id: notif.related_id,
+        })
       },
     })
-  }, [conversations, refreshContactsData, syncFullWorkspace])
+  }, [
+    conversations,
+    pushNotification,
+    refreshContactsData,
+    syncFullWorkspace,
+  ])
 
   useEffect(() => {
     if (!activeConvId || !session) return
@@ -853,7 +936,7 @@ export function App() {
         />
       ) : (
         <div className="flex-1 flex h-full overflow-hidden">
-          <div className="w-72 border-r flex flex-col bg-card shrink-0">
+          <div className="w-72 min-w-0 border-r flex flex-col bg-card shrink-0 overflow-hidden">
             <div className="h-14 border-b px-3.5 flex items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="text-sm font-semibold">会话</span>
@@ -933,6 +1016,13 @@ export function App() {
                         lastMsg.message_type === "file"
                       ) {
                         preview = `[附件: ${lastMsg.message_type}]`
+                      } else if (lastMsg.message_type === "system") {
+                        // Group system events are stored as JSON; the sidebar
+                        // shows the same readable text as the message bubble.
+                        preview = formatSystemMessage(lastMsg.content, {
+                          resolveName: (id) => userNameMap[id],
+                          groupName: conv.name,
+                        })
                       } else {
                         preview = lastMsg.content
                       }
@@ -944,7 +1034,7 @@ export function App() {
                         type="button"
                         onClick={() => setActiveConvId(conv.conversation_id)}
                         className={cn(
-                          "w-full flex items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors",
+                          "w-full min-w-0 max-w-full flex items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors overflow-hidden",
                           isSelected
                             ? "bg-accent text-accent-foreground"
                             : "hover:bg-accent/50"
@@ -968,8 +1058,8 @@ export function App() {
                         </div>
 
                         <div className="flex-1 min-w-0">
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="text-xs font-medium truncate">
+                          <div className="flex items-center justify-between gap-1 min-w-0">
+                            <span className="text-xs font-medium truncate min-w-0">
                               {title}
                             </span>
                             {lastMsg ? (
@@ -978,14 +1068,14 @@ export function App() {
                               </span>
                             ) : null}
                           </div>
-                          <div className="flex items-center justify-between gap-1 mt-0.5">
-                            <span className="text-[11px] text-muted-foreground truncate">
+                          <div className="flex items-center justify-between gap-1 mt-0.5 min-w-0">
+                            <span className="text-[11px] text-muted-foreground truncate min-w-0">
                               {preview}
                             </span>
                             {unread > 0 ? (
                               <Badge
                                 variant="destructive"
-                                className="h-4 min-w-4 px-1 text-[10px]"
+                                className="h-4 min-w-4 px-1 text-[10px] shrink-0"
                               >
                                 {unread > 99 ? "99+" : unread}
                               </Badge>
@@ -1077,6 +1167,8 @@ export function App() {
         open={searchDialogOpen}
         onOpenChange={setSearchDialogOpen}
         scopedConversation={searchScoped ? activeConversation : null}
+        currentUserId={session.userId}
+        friends={friends}
         onSelectConversation={(convId) => {
           setActiveConvId(convId)
           setActiveNav("chat")
