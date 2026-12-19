@@ -111,6 +111,8 @@ class MixedTracker:
         self._ack_errors = 0
         self._send_errors = 0
         self._sent_ok = 0
+        self._first_send = 0.0
+        self._last_push = 0.0
         # 发送方自己的连接不会收到回显（gateway skipsSource），因此不计入可见期望
         self._self_uids: set = set()
 
@@ -119,6 +121,8 @@ class MixedTracker:
         with self._lock:
             self._sent[client_msg_id] = t0
             self._sent_ok += 1
+            if self._first_send == 0.0:
+                self._first_send = t0
 
     def mark_send_error(self, client_msg_id: str):
         with self._lock:
@@ -144,6 +148,8 @@ class MixedTracker:
         with self._lock:
             self._push_frames += 1
             self._push_bytes += payload_bytes
+            if t > self._last_push:
+                self._last_push = t
             t0 = self._sent.get(client_msg_id)
             if t0 is not None:
                 self._push_lats.append(t - t0)
@@ -154,6 +160,8 @@ class MixedTracker:
         with self._lock:
             self._cursor_frames += 1
             self._cursor_events[message_id].append((uid, t))
+            if t > self._last_push:
+                self._last_push = t
 
     # -- 拉取侧 ------------------------------------------------------------
     def record_pull(self, latency: float, messages: List[dict], uid: int, t: float):
@@ -223,6 +231,8 @@ class MixedTracker:
                 "push_frames": self._push_frames,
                 "cursor_frames": self._cursor_frames,
                 "push_bytes": self._push_bytes,
+                "first_send": self._first_send,
+                "last_push": self._last_push,
             }
 
 
@@ -333,6 +343,8 @@ class StageResult:
     total_duration_s: float = 0.0
     msg_per_s: float = 0.0
     visible_per_s: float = 0.0
+    push_per_s: float = 0.0
+    visible_per_send_s: float = 0.0
     quota_wait_s: float = 0.0
     error: str = ""
 
@@ -529,6 +541,10 @@ def run_stage(pool: List[UserCred], group_size: int, senders: int,
     res.total_duration_s = time.time() - stage_t0
     res.msg_per_s = res.sent_ok / res.send_duration_s if res.send_duration_s > 0 else 0.0
     res.visible_per_s = (res.visible_pairs / res.send_duration_s) if res.send_duration_s > 0 else 0.0
+    # 与 fanout_bench 的 deliveries_per_s 同口径：收到最后一帧的时刻 - 首次发送
+    span = summary["last_push"] - summary["first_send"] if summary["last_push"] > summary["first_send"] else res.send_duration_s
+    res.push_per_s = ((res.push_frames + res.cursor_frames) / span) if span > 0 else 0.0
+    res.visible_per_send_s = (res.visible_pairs / span) if span > 0 else 0.0
     if pacer is not None:
         res.quota_wait_s = pacer.waited_s
         pacer.waited_s = 0.0
@@ -570,7 +586,7 @@ def print_stage(res: StageResult):
           f"推送p95={fmt_ms(p.get('p95', 0)):>8} "
           f"拉取p95={fmt_ms(pl.get('p95', 0)):>8} "
           f"拉取/成员·条={res.pull_per_member_msg:5.3f} "
-          f"msg/s={res.msg_per_s:7.1f} 可见/s={res.visible_per_s:9.1f}")
+          f"msg/s={res.msg_per_s:7.1f} 帧/s={res.push_per_s:8.1f} 可见/s={res.visible_per_send_s:9.1f}")
     if res.pull_errors:
         print(f"      拉取错误: {res.pull_errors}")
 
@@ -581,7 +597,7 @@ def print_table(results: List[StageResult]):
     print(f"  {'群规模':>6} {'模式':>10} {'在线':>5} {'可见率':>8} "
           f"{'可见p50':>10} {'可见p95':>10} {'可见p99':>10} "
           f"{'推送p95':>10} {'拉取p95':>10} {'拉取/成员·条':>12} "
-          f"{'msg/s':>8} {'可见/s':>10}")
+          f"{'msg/s':>8} {'推送帧/s':>10} {'可见/s':>10}")
     print("  " + "-" * 122)
     for r in results:
         if r.error:
@@ -595,7 +611,7 @@ def print_table(results: List[StageResult]):
               f"{fmt_ms(r.push_ms.get('p95', 0)):>10} "
               f"{fmt_ms(r.pull_ms.get('p95', 0)):>10} "
               f"{r.pull_per_member_msg:>8.3f} "
-              f"{r.msg_per_s:>8.1f} {r.visible_per_s:>10.1f}")
+              f"{r.msg_per_s:>8.1f} {r.push_per_s:>10.1f} {r.visible_per_send_s:>10.1f}")
     print("  " + "=" * 122)
 
 
