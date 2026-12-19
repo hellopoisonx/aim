@@ -18,7 +18,6 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// mockConversationService implements conversationservice.ConversationService for testing.
 type mockConversationService struct {
 	CreateConversationFunc      func(ctx context.Context, in *conversationservice.CreateConversationReq) (*conversationservice.CreateConversationResp, error)
 	GetConversationHistoryFunc  func(ctx context.Context, in *conversationservice.GetConversationHistoryReq) (*conversationservice.GetConversationHistoryResp, error)
@@ -311,7 +310,6 @@ func TestCreateConversation(t *testing.T) {
 				LogicConversationClient: mockClient,
 			}
 
-			// Use identity context for all tests except the unauthorized test
 			var ctx context.Context
 			if tt.wantErr != nil && tt.wantErr.Code == errorx.CodeAuth {
 				ctx = context.Background() // No identity for unauthorized test

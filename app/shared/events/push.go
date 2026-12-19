@@ -9,8 +9,7 @@ import "github.com/hellopoisonx/aim/app/shared/tracing"
 const TopicGatewayPush = "aim-gateway-push"
 
 // TopicOfflinePush carries notifications for recipients that have no live
-// WebSocket connection. It is a NORMAL topic and skips the WebSocket chain; a
-// concrete push provider consumer is not wired yet.
+// WebSocket connection. It is a NORMAL topic and skips the WebSocket chain.
 const TopicOfflinePush = "aim-offline-push"
 
 // SenderInfo is the sender snapshot carried with a push so gateways never have
@@ -67,7 +66,7 @@ type PushEvent struct {
 
 // OfflinePushEvent reports a message for one recipient that was offline when
 // core routed pushes. It is published to TopicOfflinePush instead of the
-// WebSocket gateway path and waits for a concrete push provider consumer.
+// WebSocket gateway path.
 type OfflinePushEvent struct {
 	tracing.TraceContextFields
 

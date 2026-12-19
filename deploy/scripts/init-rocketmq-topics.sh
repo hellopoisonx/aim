@@ -75,7 +75,7 @@ update_topic aim-attachment-parsed "-a +message.type=TRANSACTION"
 # 时间线事件：logic 归档群消息后发布，core 对成员数 >= GroupFanoutThreshold 的群推游标。
 # 每条事件自带已归档的 seq，消费者不需要保序，用 NORMAL 类型。
 update_topic aim-timeline-events ""
-# 离线推送：core 对无在线连接的成员发布，不走 WS 链路，等待推送服务接入。
+# 离线推送：core 对无在线连接的成员发布，不走 WS 链路。
 update_topic aim-offline-push ""
 
 # ── Consumer groups ─────────────────────────────────────────────────────────

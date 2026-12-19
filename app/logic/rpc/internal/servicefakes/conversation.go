@@ -13,9 +13,6 @@ import (
 	shareduser "github.com/hellopoisonx/aim/app/shared/user"
 )
 
-// The fake is assigned to service.ConversationStore by the tests that build the
-// service, so a contract drift fails to compile there.
-
 // ConversationStore is an in-memory ConversationStore with error injection.
 type ConversationStore struct {
 	Conversations     map[int64]orm.Conversation
@@ -200,7 +197,6 @@ func (f *ConversationStore) InsertMessage(_ context.Context, message orm.Message
 	}
 
 	msgs := f.Messages[message.ConversationID]
-	// A redelivered message returns the seq it already has, like the real DAO.
 	if message.ID != 0 {
 		for _, existing := range msgs {
 			if existing.ID == message.ID {
@@ -323,7 +319,6 @@ func (f *ConversationStore) ListMessagesByConversation(_ context.Context, conver
 
 	var result []orm.Message
 	for _, msg := range msgs {
-		// Simple cursor filter: Messages with ID < cursorID
 		if cursor.ID > 0 && msg.ID >= cursor.ID {
 			continue
 		}
@@ -346,7 +341,6 @@ func (f *ConversationStore) GetDirectConversationByMembers(ctx context.Context, 
 	if f.GetErr != nil {
 		return orm.Conversation{}, f.GetErr
 	}
-	// Search for a conversation where both users are Members
 	for convID, conv := range f.Conversations {
 		if conv.ConversationType != sharedconversation.TypeDirect || !conv.IsActive {
 			continue

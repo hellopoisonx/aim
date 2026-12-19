@@ -41,7 +41,6 @@ func (l *GetConversationTimelineLogic) GetConversationTimeline(req *types.GetCon
 		return nil, errorx.NewCodeError(errorx.CodeBadInput, "after_cursor must not be negative")
 	}
 
-	// The timeline is conversation-scoped data: only members may read it.
 	if err := membership.RequireMember(l.ctx, l.svcCtx.LogicConversationClient, req.Id, userID, membership.ActorUser); err != nil {
 		return nil, err
 	}

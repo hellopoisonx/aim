@@ -27,8 +27,6 @@
 // dependency (see [Producer.SendTransactional]).
 package rocketmq
 
-//lint:file-ignore SA5008 go-zero conf uses json tag options for defaults.
-
 import (
 	"github.com/apache/rocketmq-clients/golang/v5/credentials"
 )

@@ -67,8 +67,6 @@ func newTestProducer(sender *fakeSender) *Producer {
 	return &Producer{group: "test-group", producer: sender, journalTx: gormJournalTx}
 }
 
-// journalStub replaces the database transaction so tests can drive the
-// commit/rollback decision without Postgres.
 func journalStub(calls *[]EventJournal, run func(localTx func(context.Context, *gorm.DB) error) error) journalTx {
 	return func(ctx context.Context, _ *gorm.DB, journal EventJournal, localTx func(context.Context, *gorm.DB) error) error {
 		*calls = append(*calls, journal)
@@ -274,8 +272,6 @@ func TestNewProducerValidation(t *testing.T) {
 	}
 }
 
-// Options are resolved by NewProducer, so a constructed producer already carries
-// the journal handle and the extra topics instead of needing a later mutator call.
 func TestNewProducerAppliesOptions(t *testing.T) {
 	db := &gorm.DB{}
 	producer, err := NewProducer(
@@ -294,8 +290,6 @@ func TestNewProducerAppliesOptions(t *testing.T) {
 	assert.Same(t, db, producer.journals.Load())
 }
 
-// A config that passes IsConfigured must be constructible: the readiness gate
-// and NewProducer agree on which fields are required.
 func TestProducerConfIsConfiguredMatchesConstructorRequirement(t *testing.T) {
 	conf := ProducerConf{
 		EndpointConf: EndpointConf{Endpoint: "rocketmq-proxy:8081"},

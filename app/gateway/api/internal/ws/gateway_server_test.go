@@ -26,7 +26,6 @@ import (
 
 const bufSize = 1024 * 1024
 
-// gatewayTestEnv holds the test environment for GatewayServer tests.
 type gatewayTestEnv struct {
 	manager  *Manager
 	listener *bufconn.Listener
@@ -35,7 +34,6 @@ type gatewayTestEnv struct {
 	cleanup  func()
 }
 
-// setupGatewayTest creates a bufconn-based gRPC test environment with WebSocket support.
 func setupGatewayTest(t *testing.T) *gatewayTestEnv {
 	t.Helper()
 
@@ -74,18 +72,15 @@ func setupGatewayTest(t *testing.T) *gatewayTestEnv {
 	}
 }
 
-// wsTestServer is a test WebSocket server that registers connections with a manager.
 type wsTestServer struct {
 	manager  *Manager
 	server   *httptest.Server
 	identity authctx.Identity
 	conn     *websocket.Conn
 	mu       sync.Mutex
-	// done channel signals the handler to clean up
-	done chan struct{}
+	done     chan struct{}
 }
 
-// newWSTestServer creates a WebSocket test server that registers connections with the manager.
 func newWSTestServer(t *testing.T, manager *Manager, userID int64, deviceID string) *wsTestServer {
 	t.Helper()
 
@@ -110,12 +105,9 @@ func newWSTestServer(t *testing.T, manager *Manager, userID int64, deviceID stri
 		ctx, cancel := context.WithCancel(context.Background())
 		_, _ = manager.Register(ctx, wsServer.identity, conn, cancel)
 
-		// Block until context is cancelled or done signal is received
 		select {
 		case <-ctx.Done():
-			// Context cancelled (e.g., on disconnect)
 		case <-wsServer.done:
-			// Test signaled shutdown
 			cancel()
 		}
 
@@ -130,20 +122,15 @@ func newWSTestServer(t *testing.T, manager *Manager, userID int64, deviceID stri
 	return wsServer
 }
 
-// close gracefully shuts down the test server and connection.
 func (s *wsTestServer) close() {
-	// Signal the handler to shutdown - this will cause the handler
-	// to cancel the context, close the connection, and unregister
 	close(s.done)
 
 	// Wait for the handler to unregister instead of guessing a delay.
 	waitForManagerEmpty(s.manager, 2*time.Second)
 
-	// Close the HTTP server
 	s.server.Close()
 }
 
-// dialWebSocket creates a WebSocket connection to the test server.
 func (s *wsTestServer) dialWebSocket(token string) (*websocket.Conn, error) {
 	ctx := context.Background()
 	conn, _, err := websocket.Dial(ctx, "ws"+s.server.URL[len("http"):]+"/ws", &websocket.DialOptions{
@@ -153,13 +140,10 @@ func (s *wsTestServer) dialWebSocket(token string) (*websocket.Conn, error) {
 	return conn, err
 }
 
-// waitForRegistration waits for a connection to be registered with the manager.
-// Returns error if registration doesn't happen within the timeout.
 func waitForRegistration(manager *Manager, userID int64, timeout time.Duration) error {
 	return waitForRegistrationCount(manager, userID, 1, timeout)
 }
 
-// waitForRegistrationCount waits for a specific number of connections to be registered for a user.
 func waitForRegistrationCount(manager *Manager, userID int64, expectedCount int, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
@@ -174,7 +158,6 @@ func waitForRegistrationCount(manager *Manager, userID int64, expectedCount int,
 		userID, expectedCount, manager.CountByUser(userID))
 }
 
-// dialWebSocket creates a WebSocket connection to the test server.
 func readFrame(ctx context.Context, conn *websocket.Conn) (*wspb.WsFrame, error) {
 	msgType, data, err := conn.Read(ctx)
 	if err != nil {
@@ -197,7 +180,6 @@ func TestGatewayServerPushMessage(t *testing.T) {
 	userID := int64(12345)
 	deviceID := "test-device-push"
 
-	// Create WebSocket server and connection
 	wsServer := newWSTestServer(t, env.manager, userID, deviceID)
 	t.Cleanup(wsServer.close)
 
@@ -206,13 +188,10 @@ func TestGatewayServerPushMessage(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close(websocket.StatusNormalClosure, "test done") })
 
-	// Wait for the server to process registration
 	require.NoError(t, waitForRegistration(env.manager, userID, 500*time.Millisecond))
 
-	// Verify connection is registered
 	require.Equal(t, 1, env.manager.CountByUser(userID))
 
-	// Call PushMessage via gRPC
 	ctx := context.Background()
 	resp, err := env.client.PushMessage(ctx, &pb.PushMessageReq{
 		MessageId:        999,
@@ -229,7 +208,6 @@ func TestGatewayServerPushMessage(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, resp.Success)
 
-	// Read the pushed message frame from WebSocket
 	frame, err := readFrame(ctx, conn)
 	require.NoError(t, err)
 	require.Equal(t, wspb.FrameType_FRAME_TYPE_PUSH_MESSAGE, frame.GetType())
@@ -432,7 +410,6 @@ func TestGatewayServerPushPresence(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, resp.Success)
 
-	// Read the pushed presence frame
 	frame, err := readFrame(ctx, conn)
 	require.NoError(t, err)
 	require.Equal(t, wspb.FrameType_FRAME_TYPE_PUSH_PRESENCE, frame.GetType())
@@ -462,13 +439,10 @@ func TestGatewayServerKickUser(t *testing.T) {
 	conn, err := wsServer.dialWebSocket("test-token")
 	require.NoError(t, err)
 
-	// Wait for registration to complete
 	require.NoError(t, waitForRegistration(env.manager, userID, 500*time.Millisecond))
 
-	// Verify connection is registered
 	require.Equal(t, 1, env.manager.CountByUser(userID))
 
-	// Call KickUser via gRPC
 	ctx := context.Background()
 	resp, err := env.client.KickUser(ctx, &pb.KickUserReq{
 		UserId: userID,
@@ -480,11 +454,9 @@ func TestGatewayServerKickUser(t *testing.T) {
 	// Cancel triggers Unregister asynchronously; wait for it rather than sleeping.
 	waitForManagerEmpty(env.manager, 2*time.Second)
 
-	// Verify connection is closed - read should fail
 	_, _, err = conn.Read(ctx)
 	require.Error(t, err) // connection should be closed
 
-	// Verify connection is removed from manager
 	require.Equal(t, 0, env.manager.CountByUser(userID))
 }
 
@@ -496,7 +468,6 @@ func TestGatewayServerKickUserSpecificDevice(t *testing.T) {
 
 	userID := int64(12348)
 
-	// Create two devices for the same user
 	wsServer1 := newWSTestServer(t, env.manager, userID, "device-1")
 	wsServer2 := newWSTestServer(t, env.manager, userID, "device-2")
 	t.Cleanup(func() { wsServer1.close(); wsServer2.close() })
@@ -510,13 +481,10 @@ func TestGatewayServerKickUserSpecificDevice(t *testing.T) {
 		_ = conn2.Close(websocket.StatusNormalClosure, "test done")
 	})
 
-	// Wait for both connections to register (need 2)
 	require.NoError(t, waitForRegistrationCount(env.manager, userID, 2, 500*time.Millisecond))
 
-	// Verify both connections are registered
 	require.Equal(t, 2, env.manager.CountByUser(userID))
 
-	// Kick only device-1
 	ctx := context.Background()
 	resp, err := env.client.KickUser(ctx, &pb.KickUserReq{
 		UserId:   userID,
@@ -526,11 +494,9 @@ func TestGatewayServerKickUserSpecificDevice(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int32(1), resp.GetKickedCount())
 
-	// device-1 connection should be closed
 	_, _, err = conn1.Read(ctx)
 	require.Error(t, err) // connection should be closed
 
-	// device-2 connection should still be alive
 	require.Equal(t, 1, env.manager.CountByUser(userID))
 }
 
@@ -543,7 +509,6 @@ func TestGatewayServerDrainNotify(t *testing.T) {
 	userID1 := int64(12349)
 	userID2 := int64(12350)
 
-	// Create two connections on different users
 	wsServer1 := newWSTestServer(t, env.manager, userID1, "device-a")
 	wsServer2 := newWSTestServer(t, env.manager, userID2, "device-b")
 	t.Cleanup(func() { wsServer1.close(); wsServer2.close() })
@@ -557,13 +522,11 @@ func TestGatewayServerDrainNotify(t *testing.T) {
 		_ = conn2.Close(websocket.StatusNormalClosure, "test done")
 	})
 
-	// Wait for both connections to register
 	require.NoError(t, waitForRegistration(env.manager, userID1, 500*time.Millisecond))
 	require.NoError(t, waitForRegistration(env.manager, userID2, 500*time.Millisecond))
 
 	require.Equal(t, 2, env.manager.Count())
 
-	// Call DrainNotify with short timeout
 	ctx := context.Background()
 	drainTimeoutMs := int64(100) // 100ms for fast test
 	resp, err := env.client.DrainNotify(ctx, &pb.DrainNotifyReq{
@@ -573,7 +536,6 @@ func TestGatewayServerDrainNotify(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int32(2), resp.GetAffectedCount())
 
-	// Both connections should receive RECONNECT frame
 	frame1, err := readFrame(ctx, conn1)
 	require.NoError(t, err)
 	require.Equal(t, wspb.FrameType_FRAME_TYPE_RECONNECT, frame1.GetType())
@@ -582,7 +544,6 @@ func TestGatewayServerDrainNotify(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, wspb.FrameType_FRAME_TYPE_RECONNECT, frame2.GetType())
 
-	// Verify reconnect payload
 	payload1, err := DecodePayload(frame1)
 	require.NoError(t, err)
 
@@ -608,9 +569,6 @@ func TestGatewayServerPushMessageUserNotFound(t *testing.T) {
 	env := setupGatewayTest(t)
 	t.Cleanup(env.cleanup)
 
-	// No WebSocket connections registered
-
-	// Call PushMessage for a user that doesn't exist on this node
 	ctx := context.Background()
 	resp, err := env.client.PushMessage(ctx, &pb.PushMessageReq{
 		MessageId:        888,
@@ -624,7 +582,6 @@ func TestGatewayServerPushMessageUserNotFound(t *testing.T) {
 		TargetUserId:     99999, // user that doesn't exist
 	})
 	require.NoError(t, err)
-	// Should return success=true since the user is not on this node (not an error)
 	require.True(t, resp.Success)
 }
 
@@ -636,7 +593,6 @@ func TestGatewayServerPushMessageInvalidArgument(t *testing.T) {
 
 	ctx := context.Background()
 
-	// target_user_id = 0 should fail
 	_, err := env.client.PushMessage(ctx, &pb.PushMessageReq{
 		MessageId:    1,
 		TargetUserId: 0,
@@ -652,7 +608,6 @@ func TestGatewayServerPushPresenceInvalidArgument(t *testing.T) {
 
 	ctx := context.Background()
 
-	// target_user_id = 0 should fail
 	_, err := env.client.PushPresence(ctx, &pb.PushPresenceReq{
 		TargetUserId: 0,
 	})
@@ -667,7 +622,6 @@ func TestGatewayServerKickUserInvalidArgument(t *testing.T) {
 
 	ctx := context.Background()
 
-	// user_id = 0 should fail
 	_, err := env.client.KickUser(ctx, &pb.KickUserReq{
 		UserId: 0,
 	})
@@ -682,13 +636,11 @@ func TestGatewayServerDrainNotifyInvalidArgument(t *testing.T) {
 
 	ctx := context.Background()
 
-	// drain_timeout_ms <= 0 should fail
 	_, err := env.client.DrainNotify(ctx, &pb.DrainNotifyReq{
 		DrainTimeoutMs: 0,
 	})
 	require.Error(t, err)
 
-	// negative timeout should fail
 	_, err = env.client.DrainNotify(ctx, &pb.DrainNotifyReq{
 		DrainTimeoutMs: -100,
 	})
@@ -703,7 +655,6 @@ func TestGatewayServerPushMessageMultiDevice(t *testing.T) {
 
 	userID := int64(12351)
 
-	// Create two devices for the same user
 	wsServer1 := newWSTestServer(t, env.manager, userID, "multi-device-1")
 	wsServer2 := newWSTestServer(t, env.manager, userID, "multi-device-2")
 	t.Cleanup(func() { wsServer1.close(); wsServer2.close() })
@@ -717,12 +668,10 @@ func TestGatewayServerPushMessageMultiDevice(t *testing.T) {
 		_ = conn2.Close(websocket.StatusNormalClosure, "test done")
 	})
 
-	// Wait for both connections to register (need 2 connections)
 	require.NoError(t, waitForRegistrationCount(env.manager, userID, 2, 500*time.Millisecond))
 
 	require.Equal(t, 2, env.manager.CountByUser(userID))
 
-	// Push message to user with multiple devices
 	ctx := context.Background()
 	resp, err := env.client.PushMessage(ctx, &pb.PushMessageReq{
 		MessageId:        777,
@@ -738,7 +687,6 @@ func TestGatewayServerPushMessageMultiDevice(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, resp.Success)
 
-	// Both devices should receive the message
 	frame1, err := readFrame(ctx, conn1)
 	require.NoError(t, err)
 	require.Equal(t, wspb.FrameType_FRAME_TYPE_PUSH_MESSAGE, frame1.GetType())
@@ -749,7 +697,6 @@ func TestGatewayServerPushMessageMultiDevice(t *testing.T) {
 	require.Equal(t, wspb.FrameType_FRAME_TYPE_PUSH_MESSAGE, frame2.GetType())
 	require.Equal(t, int64(1), frame2.GetSeq())
 
-	// Verify content is the same on both
 	payload1, _ := DecodePayload(frame1)
 	pushMsg1 := payload1.(*wspb.PushMessagePayload)
 	payload2, _ := DecodePayload(frame2)

@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fakeTimelineWarmer records the messages the archive step warms.
 type fakeTimelineWarmer struct {
 	puts    []orm.Message
 	latest  map[int64]int64

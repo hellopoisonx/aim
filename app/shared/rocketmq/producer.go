@@ -28,8 +28,6 @@ func configureLogger() {
 	})
 }
 
-// messageSender is the SDK producer surface AIM depends on, narrowed so tests
-// can substitute a fake.
 type messageSender interface {
 	Start() error
 	GracefulStop() error
@@ -61,13 +59,10 @@ type Message struct {
 // Publish are no-ops on it (the work is droppable); SendTransactional returns an
 // error because silently reporting a committed transaction would lose an event.
 type Producer struct {
-	producer messageSender
-	group    string
-	// topics is the publish set registered at construction.
-	topics []string
-	// journals is the event_journal handle used by transaction check-back.
-	journals atomic.Pointer[gorm.DB]
-	// journalTx runs the local transaction of a transactional publish.
+	producer  messageSender
+	group     string
+	topics    []string
+	journals  atomic.Pointer[gorm.DB]
 	journalTx journalTx
 }
 
@@ -183,7 +178,6 @@ func (p *Producer) Publish(ctx context.Context, m Message) error {
 	return nil
 }
 
-// newSDKMessage maps AIM's message shape onto the SDK's.
 func newSDKMessage(topic string, body []byte, key, shardingKey, tag string) *rmq.Message {
 	msg := &rmq.Message{Topic: topic, Body: body}
 	if key != "" {
@@ -198,7 +192,6 @@ func newSDKMessage(topic string, body []byte, key, shardingKey, tag string) *rmq
 	return msg
 }
 
-// consumerFilterExpression maps ConsumerConf.Expression onto the SDK filter.
 func consumerFilterExpression(conf ConsumerConf) *rmq.FilterExpression {
 	if conf.Expression == "" {
 		return rmq.SUB_ALL
@@ -206,7 +199,6 @@ func consumerFilterExpression(conf ConsumerConf) *rmq.FilterExpression {
 	return rmq.NewFilterExpression(conf.Expression)
 }
 
-// checkTransaction adapts the broker callback to resolve.
 func (p *Producer) checkTransaction(view *rmq.MessageView) rmq.TransactionResolution {
 	return p.resolve(view.GetTopic(), view.GetKeys())
 }

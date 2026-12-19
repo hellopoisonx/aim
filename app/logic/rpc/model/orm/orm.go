@@ -38,7 +38,6 @@ type ConversationMember struct {
 	Role           sharedconversation.Role `gorm:"column:role;size:16;not null;default:member" json:"role"`
 }
 
-// TableName pins the physical table name.
 func (ConversationMember) TableName() string { return "conversation_members" }
 
 // Friendship maps table friendships (001).
@@ -50,7 +49,6 @@ type Friendship struct {
 	UpdatedAt time.Time `gorm:"column:updated_at;not null" json:"updated_at"`
 }
 
-// TableName pins the physical table name.
 func (Friendship) TableName() string { return "friendships" }
 
 // Message maps table messages (002). Content/Mentions are JSONB columns.
@@ -66,7 +64,6 @@ type Message struct {
 	CreatedAt      time.Time    `gorm:"column:created_at;not null" json:"created_at"`
 }
 
-// TableName pins the physical table name.
 func (Message) TableName() string { return "messages" }
 
 // UserInfo maps table user_info (003, 006).
@@ -92,7 +89,6 @@ type ConversationReadState struct {
 	UpdatedAt         time.Time `gorm:"column:updated_at;not null" json:"updated_at"`
 }
 
-// TableName pins the physical table name.
 func (ConversationReadState) TableName() string { return "conversation_read_states" }
 
 // BotToken maps table bot_tokens (007). Action permissions live in
@@ -107,7 +103,6 @@ type BotToken struct {
 	CreatedAt time.Time  `gorm:"column:created_at;not null" json:"created_at"`
 }
 
-// TableName pins the physical table name.
 func (BotToken) TableName() string { return "bot_tokens" }
 
 // BotWebhook maps table bot_webhooks (008).
@@ -123,7 +118,6 @@ type BotWebhook struct {
 	UpdatedAt time.Time `gorm:"column:updated_at;not null" json:"updated_at"`
 }
 
-// TableName pins the physical table name.
 func (BotWebhook) TableName() string { return "bot_webhooks" }
 
 // BotAction maps table bot_actions (009).
@@ -136,7 +130,6 @@ type BotAction struct {
 	UpdatedAt   time.Time `gorm:"column:updated_at;not null" json:"updated_at"`
 }
 
-// TableName pins the physical table name.
 func (BotAction) TableName() string { return "bot_actions" }
 
 // BotTokenPermission maps table bot_token_permissions (009).
@@ -146,7 +139,6 @@ type BotTokenPermission struct {
 	CreatedAt time.Time `gorm:"column:created_at;not null" json:"created_at"`
 }
 
-// TableName pins the physical table name.
 func (BotTokenPermission) TableName() string { return "bot_token_permissions" }
 
 // BotEventAction maps table bot_event_actions (009).
@@ -159,7 +151,6 @@ type BotEventAction struct {
 	UpdatedAt   time.Time `gorm:"column:updated_at;not null" json:"updated_at"`
 }
 
-// TableName pins the physical table name.
 func (BotEventAction) TableName() string { return "bot_event_actions" }
 
 // FriendTag maps table friend_tags (012).
@@ -171,7 +162,6 @@ type FriendTag struct {
 	UpdatedAt time.Time `gorm:"column:updated_at;not null" json:"updated_at"`
 }
 
-// TableName pins the physical table name.
 func (FriendTag) TableName() string { return "friend_tags" }
 
 // FriendTagAssignment maps table friend_tag_assignments (012).
@@ -182,7 +172,6 @@ type FriendTagAssignment struct {
 	CreatedAt time.Time `gorm:"column:created_at;not null" json:"created_at"`
 }
 
-// TableName pins the physical table name.
 func (FriendTagAssignment) TableName() string { return "friend_tag_assignments" }
 
 // UserBot maps table user_bots (013). deleted_at is a plain nullable column,
@@ -196,7 +185,6 @@ type UserBot struct {
 	UpdatedAt   time.Time  `gorm:"column:updated_at;not null" json:"updated_at"`
 }
 
-// TableName pins the physical table name.
 func (UserBot) TableName() string { return "user_bots" }
 
 // CasbinRule maps table casbin_rule (016).

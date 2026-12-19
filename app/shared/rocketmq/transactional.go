@@ -29,13 +29,8 @@ type TransactionalMessage struct {
 	Body []byte
 }
 
-// journalTx runs localTx together with the event_journal insert inside one
-// database transaction. It is a field on Producer so tests can drive the
-// commit/rollback decision without a live database.
 type journalTx func(ctx context.Context, db *gorm.DB, journal EventJournal, localTx func(ctx context.Context, tx *gorm.DB) error) error
 
-// gormJournalTx is the production journalTx: business rows and the journal row
-// commit or roll back together.
 func gormJournalTx(ctx context.Context, db *gorm.DB, journal EventJournal, localTx func(ctx context.Context, tx *gorm.DB) error) error {
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := InsertJournal(ctx, tx, journal); err != nil {

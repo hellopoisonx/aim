@@ -16,8 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fakeEventTxRunner is a ConversationTxRunner that can also publish
-// transactionally, recording every event it was asked to commit.
 type fakeEventTxRunner struct {
 	store    *servicefakes.ConversationStore
 	messages []rocketmq.TransactionalMessage
@@ -39,8 +37,6 @@ func (r *fakeEventTxRunner) WithEventTx(_ context.Context, message rocketmq.Tran
 	return fn(r.store)
 }
 
-// plainTxRunner only supports plain transactions, i.e. transactional publishing
-// is not configured.
 type plainTxRunner struct {
 	store *servicefakes.ConversationStore
 }
@@ -57,7 +53,6 @@ func newGroupConversation(t *testing.T, store *servicefakes.ConversationStore, r
 	return svc
 }
 
-// formatConversationKey mirrors the key the service sends with each event.
 func formatConversationKey(conversationID int64) string {
 	return strconv.FormatInt(conversationID, 10)
 }
@@ -201,7 +196,6 @@ func TestGroupMutation_WithoutTransactionalRunnerPublishesNothing(t *testing.T) 
 	_, err := svc.AddGroupMembers(context.Background(), conversationID, 1, []int64{4})
 	require.NoError(t, err)
 
-	// The write still commits even though no event can be published.
 	members, err := store.GetConversationMembers(context.Background(), conversationID)
 	require.NoError(t, err)
 	assert.Len(t, members, 4)

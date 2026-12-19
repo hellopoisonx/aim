@@ -84,9 +84,6 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	svcCtx.RedisClient = rds
 	initSharedCaches(svcCtx, c, rds)
 
-	// Fail fast: a half-booted logic service answers every permission check
-	// with DenyAll and cannot serve conversations, so the container should
-	// restart until Postgres is reachable.
 	if c.Postgres.DataSource == "" {
 		logc.Must(errors.New("logic service requires Postgres: Config.Postgres.DataSource is empty"))
 	}
@@ -126,7 +123,6 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	svcCtx.FriendshipService = service.NewFriendshipService(store)
 	svcCtx.SearchService = service.NewSearchService(store)
 
-	// Build ConversationService with optional transactional event publishing.
 	var convOpts []service.ConversationServiceOption
 
 	if c.ConversationEventProducerConf.IsConfigured() {
@@ -164,9 +160,6 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	return svcCtx
 }
 
-// initTimelineCache wires the timeline window that keeps the recent messages of
-// a conversation in Redis. It stays nil without Redis or when it is disabled:
-// the archive step then skips the warm and the timeline read hits PostgreSQL.
 func initTimelineCache(svcCtx *ServiceContext, c config.Config) {
 	if svcCtx.RedisClient == nil || c.TimelineCache.Disabled {
 		return
@@ -182,10 +175,6 @@ func initTimelineCache(svcCtx *ServiceContext, c config.Config) {
 	)
 }
 
-// initMessageService wires the chat message write path. It stays nil when a
-// dependency is missing: ingestion without a publisher or an idempotency store
-// would silently duplicate or drop messages, so the RPC surface reports an
-// internal error instead.
 func initMessageService(svcCtx *ServiceContext, c config.Config) {
 	if !c.TransferProducerConf.IsConfigured() || svcCtx.RedisClient == nil {
 		logc.Alert(context.Background(), "message ingestion disabled: transfer producer or Redis is not configured")
@@ -247,8 +236,6 @@ func (r conversationTxRunner) WithEventTx(ctx context.Context, message rocketmq.
 	})
 }
 
-// botTxRunner adapts *dao.Store.WithTx to the service-level
-// BotManagementQuerier callback contract.
 type botTxRunner struct {
 	store *dao.Store
 }
@@ -259,7 +246,6 @@ func (r botTxRunner) WithTx(ctx context.Context, fn func(tx service.BotManagemen
 	})
 }
 
-// StartEventProducer connects the conversation event producer.
 func (s *ServiceContext) StartEventProducer() {
 	if s == nil {
 		return
@@ -267,7 +253,6 @@ func (s *ServiceContext) StartEventProducer() {
 	rocketmq.StartProducer(context.Background(), s.EventProducer, "rocketmq event producer")
 }
 
-// StopEventProducer flushes and disconnects the conversation event producer.
 func (s *ServiceContext) StopEventProducer() {
 	if s == nil {
 		return
@@ -296,7 +281,6 @@ func initTimelineProducer(svcCtx *ServiceContext, c config.Config) {
 	svcCtx.TimelineProducer = producer
 }
 
-// StartTimelineProducer connects the timeline event producer.
 func (s *ServiceContext) StartTimelineProducer() {
 	if s == nil {
 		return
@@ -304,7 +288,6 @@ func (s *ServiceContext) StartTimelineProducer() {
 	rocketmq.StartProducer(context.Background(), s.TimelineProducer, "rocketmq timeline producer")
 }
 
-// StopTimelineProducer flushes and disconnects the timeline event producer.
 func (s *ServiceContext) StopTimelineProducer() {
 	if s == nil {
 		return

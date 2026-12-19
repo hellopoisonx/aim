@@ -39,7 +39,6 @@ import (
 
 const testDSNEnv = "AIM_TEST_POSTGRES_DSN"
 
-// storeTxRunner adapts *dao.Store.WithTx to the service callback contract.
 type storeTxRunner struct{ store *dao.Store }
 
 func (r storeTxRunner) WithTx(ctx context.Context, fn func(tx service.ConversationStore) error) error {
@@ -55,8 +54,6 @@ func mustSnowflake(t *testing.T) *snowflake.Snowflake {
 	return gen
 }
 
-// startLogic builds the logic ConversationService server on bufconn and returns
-// a generated client connected to it.
 func startLogic(t *testing.T, store *dao.Store) logicpb.ConversationServiceClient {
 	t.Helper()
 
@@ -89,7 +86,6 @@ func startLogic(t *testing.T, store *dao.Store) logicpb.ConversationServiceClien
 	return logicpb.NewConversationServiceClient(conn)
 }
 
-// seedUsers inserts the user_info rows the conversation read paths enrich from.
 func seedUsers(t *testing.T, store *dao.Store, ids ...int64) {
 	t.Helper()
 
@@ -162,8 +158,6 @@ func applyMigrations(t *testing.T, db *gorm.DB) {
 	sort.Strings(names)
 
 	for _, name := range names {
-		// Path is built from a directory listing of the repo's own migrations
-		// folder, so there is no attacker-controlled input here.
 		sqlBytes, readErr := os.ReadFile(filepath.Join(dir, name)) //nolint:gosec // path comes from os.ReadDir of the repo's migrations dir.
 		require.NoError(t, readErr)
 		require.NoError(t, db.Exec(string(sqlBytes)).Error, "migration %s", name)

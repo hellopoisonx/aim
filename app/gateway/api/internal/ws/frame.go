@@ -82,7 +82,6 @@ func DecodePayload(frame *pb.WsFrame) (proto.Message, error) {
 	}
 }
 
-// decodeInto unmarshals the frame payload into target.
 func decodeInto(frame *pb.WsFrame, target proto.Message) (proto.Message, error) {
 	if err := proto.Unmarshal(frame.GetPayload(), target); err != nil {
 		return nil, fmt.Errorf("decode %s: %w", frame.GetType(), err)
@@ -155,7 +154,6 @@ func NewServerAck(ackSeq int64, clientMsgID string, seq int64) (*pb.WsFrame, err
 	return BuildFrame(pb.FrameType_FRAME_TYPE_SERVER_ACK, seq, data), nil
 }
 
-// nowUnixMilli returns the current Unix timestamp in milliseconds.
 func nowUnixMilli() int64 {
 	return time.Now().UnixMilli()
 }

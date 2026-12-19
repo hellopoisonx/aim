@@ -15,19 +15,14 @@ import (
 )
 
 const (
-	// receiveBatchSize is the maximum number of messages pulled per Receive.
 	receiveBatchSize = 16
 	// receiveInvisibleDuration hides an in-flight message from other consumers.
 	// A handler that fails (or dies) leaves the message unacknowledged, so it is
 	// redelivered once this elapses.
 	receiveInvisibleDuration = 30 * time.Second
-	// receiveAwaitDuration is how long a Receive call may block server-side.
-	receiveAwaitDuration = 15 * time.Second
-	// receiveErrorDelay spaces out retries after a transport-level failure.
-	receiveErrorDelay = time.Second
-	// consumerStartRetryDelay spaces out connection attempts while the proxy is
-	// unreachable, so a slow broker never kills the whole service group.
-	consumerStartRetryDelay = 3 * time.Second
+	receiveAwaitDuration     = 15 * time.Second
+	receiveErrorDelay        = time.Second
+	consumerStartRetryDelay  = 3 * time.Second
 	// receiveFailureRestartThreshold is the number of consecutive transport
 	// failures after which the client is rebuilt. A broker or proxy restart can
 	// leave a live simple consumer permanently stuck on stale assignments (the
@@ -52,8 +47,6 @@ type Delivery struct {
 	Ack       func(ctx context.Context) error
 }
 
-// consumerClient is the SDK surface the receive loop depends on, narrowed so
-// tests can substitute a fake.
 type consumerClient interface {
 	Start() error
 	GracefulStop() error
@@ -61,7 +54,6 @@ type consumerClient interface {
 	Ack(ctx context.Context, delivery Delivery) error
 }
 
-// sdkConsumer adapts the RocketMQ simple consumer to consumerClient.
 type sdkConsumer struct {
 	consumer rmq.SimpleConsumer
 }
@@ -95,7 +87,6 @@ func (c sdkConsumer) Receive(ctx context.Context, maxMessageNum int32, invisible
 	return deliveries, nil
 }
 
-// firstKey returns the first message key, or "" when the producer sent none.
 func firstKey(keys []string) string {
 	if len(keys) == 0 {
 		return ""
@@ -111,12 +102,9 @@ type ConsumerService struct {
 	topic       string
 	concurrency int
 	handler     Handler
-	// consumer is swapped when the client has to be rebuilt.
-	consumer atomic.Pointer[consumerClient]
-	// open builds a fresh client for restarts.
-	open func() (consumerClient, error)
-	// restart serialises client rebuilds.
-	restart sync.Mutex
+	consumer    atomic.Pointer[consumerClient]
+	open        func() (consumerClient, error)
+	restart     sync.Mutex
 
 	ctx      context.Context
 	cancel   context.CancelFunc
@@ -181,7 +169,6 @@ func RegisterConsumer(ctx context.Context, services []service.Service, label str
 	return append(services, consumer)
 }
 
-// newConsumerService wires the loop around an arbitrary client.
 func newConsumerService(conf ConsumerConf, concurrency int, handler Handler, consumer consumerClient, open func() (consumerClient, error)) *ConsumerService {
 	ctx, cancel := context.WithCancel(context.Background())
 	service := &ConsumerService{
@@ -198,7 +185,6 @@ func newConsumerService(conf ConsumerConf, concurrency int, handler Handler, con
 	return service
 }
 
-// client is the consumer currently in use.
 func (s *ConsumerService) client() consumerClient {
 	return *s.consumer.Load()
 }
@@ -237,7 +223,6 @@ func (s *ConsumerService) Stop() {
 	}
 }
 
-// connect starts the SDK client, retrying until it succeeds or Stop is called.
 func (s *ConsumerService) connect() bool {
 	for {
 		if s.ctx.Err() != nil {
@@ -329,7 +314,6 @@ func (s *ConsumerService) reconnect() {
 	s.connect()
 }
 
-// dispatch runs the handler and acks on success.
 func (s *ConsumerService) dispatch(delivery Delivery) {
 	if err := s.handle(delivery.Key, string(delivery.Body)); err != nil {
 		logc.Alert(s.ctx, fmt.Sprintf("rocketmq consumer %s failed on message %s (key=%s), leaving it for redelivery: %v", s.group, delivery.MessageID, delivery.Key, err))

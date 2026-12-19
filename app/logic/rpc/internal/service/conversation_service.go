@@ -200,12 +200,6 @@ func (s *ConversationService) withStore(ctx context.Context, fn func(store Conve
 	return s.txRunner.WithTx(ctx, fn)
 }
 
-// inTxWithEvent runs fn inside a database transaction and publishes payload as
-// a transactional event in the same commit. Without a transactional runner it
-// degrades to a plain transaction and no event is published.
-//
-// The payload must therefore be complete before the transaction starts: the
-// half message body is fixed at send time.
 func (s *ConversationService) transactionalEventsEnabled() bool {
 	if s.eventTopic == "" {
 		return false
@@ -250,7 +244,6 @@ func conversationEventUID(messageID int64) string {
 	return "conversation.event:" + strconv.FormatInt(messageID, 10)
 }
 
-// memberUserIDs projects member rows onto their user ids.
 func memberUserIDs(members []orm.ConversationMember) []int64 {
 	ids := make([]int64, 0, len(members))
 	for _, member := range members {

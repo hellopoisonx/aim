@@ -43,8 +43,6 @@ func publishBatch(ctx context.Context, producer pushProducer, topic, conversatio
 	return nil
 }
 
-// publishOffline sends one offline push event per recipient to the offline
-// topic. It never touches the WebSocket gateway path.
 func publishOffline(ctx context.Context, producer pushProducer, event events.OfflinePushEvent) error {
 	body, err := json.Marshal(event)
 	if err != nil {
@@ -62,7 +60,6 @@ func publishOffline(ctx context.Context, producer pushProducer, event events.Off
 	return nil
 }
 
-// offlinePushEvent projects one push event onto a single offline recipient.
 func offlinePushEvent(base events.PushEvent, targetUserID int64) events.OfflinePushEvent {
 	return events.OfflinePushEvent{
 		TraceContextFields: base.TraceContextFields,

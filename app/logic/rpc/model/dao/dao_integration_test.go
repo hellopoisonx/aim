@@ -33,8 +33,9 @@ import (
 
 const testDSNEnv = "AIM_TEST_POSTGRES_DSN"
 
-// openTestStore connects to the test database and applies every migration in
-// app/logic/rpc/model/migrations.
+// casbinFieldDomain is the casbin_rule column index holding the conversation domain.
+const casbinFieldDomain = 2
+
 func openTestStore(t *testing.T) *Store {
 	t.Helper()
 
@@ -73,16 +74,12 @@ func applyMigrations(t *testing.T, db *gorm.DB) {
 	sort.Strings(names)
 
 	for _, name := range names {
-		// Path is built from a directory listing of the repo's own migrations
-		// folder, so there is no attacker-controlled input here.
 		sqlBytes, readErr := os.ReadFile(filepath.Join(dir, name)) //nolint:gosec // path comes from os.ReadDir of the repo's migrations dir.
 		require.NoError(t, readErr)
 		require.NoError(t, db.Exec(string(sqlBytes)).Error, "migration %s", name)
 	}
 }
 
-// migrationsDir resolves the migrations directory relative to this test file so
-// the test works from any working directory.
 func migrationsDir(t *testing.T) string {
 	t.Helper()
 
@@ -93,7 +90,6 @@ func migrationsDir(t *testing.T) string {
 	return dir
 }
 
-// truncate clears the tables touched by the tests below.
 func truncate(t *testing.T, store *Store, tables ...string) {
 	t.Helper()
 
@@ -176,7 +172,6 @@ func TestIntegrationMessageJSONBColumns(t *testing.T) {
 	require.JSONEq(t, `{"text":"hello"}`, string(history[0].Content))
 	require.JSONEq(t, `[200]`, string(history[0].Mentions))
 
-	// Search hits the same column through a raw query.
 	results, err := store.SearchMessagesInConversation(ctx, 100, conv.ID, "hello", nil, 0, 10)
 	require.NoError(t, err)
 	require.Len(t, results, 1)
@@ -193,7 +188,6 @@ func TestIntegrationBotWebhookTextArrayColumns(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 900, profile.ID)
 
-	// Upsert keeps []string→text[] working on the ON CONFLICT path.
 	hook, err := store.UpsertBotWebhook(ctx, 900, "https://example.com/hook", "secret", []string{"message.created"}, true)
 	require.NoError(t, err)
 	require.ElementsMatch(t, []string{"message.created"}, hook.Events)
@@ -270,8 +264,7 @@ m = g(r.sub, p.sub, r.dom)
 	require.NoError(t, err)
 	require.Equal(t, [][]string{{"user:100", "role:owner", "conv:1"}}, remaining)
 
-	// ClearConversation uses the domain column: fieldIndex 2.
-	require.NoError(t, store.RemoveFilteredPolicy("g", "g", 2, "conv:1"))
+	require.NoError(t, store.RemoveFilteredPolicy("g", "g", casbinFieldDomain, "conv:1"))
 
 	var count int64
 	require.NoError(t, store.DB().Model(&orm.CasbinRule{}).Count(&count).Error)
@@ -309,8 +302,6 @@ func TestIntegrationMessageTimelineSeq(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(2), seq)
 
-	// A redelivery returns the seq the message already has and leaves the row
-	// count and the high-water mark alone.
 	seq, _, err = store.ArchiveMessage(ctx, orm.Message{
 		ID:             301,
 		ConversationID: conv.ID,

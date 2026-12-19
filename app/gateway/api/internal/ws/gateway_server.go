@@ -206,7 +206,6 @@ func writeEach(ctx context.Context, op string, connections []*Connection, skip f
 	return written, writeErr
 }
 
-// pushTo fans one payload out to the given connections.
 func (s *GatewayServer) pushTo(ctx context.Context, op string, connections []*Connection, frameType wspb.FrameType, payload proto.Message, skip func(*Connection) bool) (int32, error) {
 	return writeEach(ctx, op, connections, skip, func(ctx context.Context, conn *Connection) error {
 		return conn.WriteFrame(ctx, frameType, payload)
@@ -225,7 +224,6 @@ func deliveryError(written int32, err error) error {
 	return nil
 }
 
-// deliver is the single delivery path behind every GatewayService push RPC.
 func (s *GatewayServer) deliver(ctx context.Context, op string, connections []*Connection, frameType wspb.FrameType, payload proto.Message, skip func(*Connection) bool) (int32, error) {
 	if len(connections) == 0 {
 		logc.Debugf(ctx, "%s: no local connections", op)
@@ -487,12 +485,10 @@ func (s *GatewayServer) KickUser(ctx context.Context, req *pb.KickUserReq) (*pb.
 	var kicked int32
 
 	s.manager.ForEachUser(req.UserId, func(conn *Connection) {
-		// If device_id is specified, only kick matching device.
 		if req.DeviceId != "" && conn.Identity.DeviceID != req.DeviceId {
 			return
 		}
 
-		// Close with PolicyViolation (1008) to indicate forced disconnect.
 		if conn.Conn != nil {
 			reason := req.Reason
 			if reason == "" {
@@ -502,7 +498,6 @@ func (s *GatewayServer) KickUser(ctx context.Context, req *pb.KickUserReq) (*pb.
 			_ = conn.Conn.Close(websocket.StatusPolicyViolation, reason)
 		}
 
-		// Cancel the connection context to stop the read loop.
 		if conn.Cancel != nil {
 			conn.Cancel()
 		}

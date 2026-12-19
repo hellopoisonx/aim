@@ -20,8 +20,6 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// --- Fake pool for testing ---
-
 type fakeArchiveStore struct {
 	err              error
 	calls            []orm.Message
@@ -39,7 +37,6 @@ func (f *fakeArchiveStore) ArchiveMessage(ctx context.Context, message orm.Messa
 	if f.seqByMessageID == nil {
 		f.seqByMessageID = make(map[int64]int64)
 	}
-	// A redelivered message returns the seq it already has, like the real DAO.
 	if seq, ok := f.seqByMessageID[message.ID]; ok {
 		return seq, f.conversationType, nil
 	}
@@ -58,8 +55,6 @@ func (f *fakeTimelinePublisher) Publish(_ context.Context, message rocketmq.Mess
 	return f.err
 }
 
-// --- Test helpers ---
-
 func newTestServiceContextWithDBNil() *svc.ServiceContext {
 	return &svc.ServiceContext{
 		Config: config.Config{
@@ -71,8 +66,6 @@ func newTestServiceContextWithDBNil() *svc.ServiceContext {
 func newTestArchiveConsumer(store *fakeArchiveStore) *ArchiveConsumer {
 	return &ArchiveConsumer{store: store}
 }
-
-// --- Test cases ---
 
 func TestArchiveConsumer_Consume_DBNil_Skips(t *testing.T) {
 	svcCtx := newTestServiceContextWithDBNil()
@@ -95,10 +88,6 @@ func TestArchiveConsumer_Consume_DBNil_Skips(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// When DB is nil, the consumer returns early (skip).
-// This is correct behavior - the consumer gracefully degrades when no DB is configured.
-// The invalid JSON error path requires a non-nil DB, which would be tested
-// in integration tests with a real database connection.
 func TestArchiveConsumer_Consume_InvalidJSON_DBNil(t *testing.T) {
 	svcCtx := newTestServiceContextWithDBNil()
 	consumer := NewArchiveConsumer(context.Background(), svcCtx)
@@ -277,13 +266,10 @@ func TestArchiveConsumer_Consume_InvalidJSON(t *testing.T) {
 	store := &fakeArchiveStore{}
 	consumer := newTestArchiveConsumer(store)
 
-	// Undecodable payloads are dropped so the partition keeps moving.
 	err := consumer.Consume(context.Background(), "200", "invalid json{")
 	require.NoError(t, err)
 }
 
-// TestArchiveConsumer_TransferEventFields verifies the events.TransferEvent struct
-// has all the fields needed by the consumer.
 func TestArchiveConsumer_TransferEventFields(t *testing.T) {
 	event := events.TransferEvent{
 		MessageID:      12345,
@@ -307,8 +293,6 @@ func TestArchiveConsumer_TransferEventFields(t *testing.T) {
 	require.Equal(t, []string{"alice", "bob"}, event.Mentions)
 	require.Equal(t, int64(1700000000000), event.Timestamp)
 }
-
-// --- Consumers registration test ---
 
 func TestConsumers_ReturnsQueueService(t *testing.T) {
 	svcCtx := &svc.ServiceContext{
@@ -337,7 +321,6 @@ func TestConsumers_ReturnsOneQueueWhenUserCreatedNotConfigured(t *testing.T) {
 	svcCtx := &svc.ServiceContext{
 		Config: config.Config{
 			ArchiveConsumerConf: rocketmq.ConsumerConf{EndpointConf: rocketmq.EndpointConf{Endpoint: "127.0.0.1:8081"}, Group: "test-group", Topic: "test-topic", Concurrency: 1},
-			// UserCreatedConsumerConf not set
 		},
 	}
 

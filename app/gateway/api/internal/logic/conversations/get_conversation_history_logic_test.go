@@ -19,7 +19,6 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// mockGetHistoryConversationService implements conversationservice.ConversationService for testing get history.
 type mockGetHistoryConversationService struct {
 	CreateConversationFunc      func(ctx context.Context, in *conversationservice.CreateConversationReq) (*conversationservice.CreateConversationResp, error)
 	GetConversationHistoryFunc  func(ctx context.Context, in *conversationservice.GetConversationHistoryReq) (*conversationservice.GetConversationHistoryResp, error)
@@ -379,7 +378,6 @@ func TestGetConversationHistory(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			mockClient := &mockGetHistoryConversationService{
-				// Caller 42 is a member unless the case overrides the lookup.
 				GetConversationMembersFunc: func(context.Context, *conversationservice.GetConversationMembersReq) (*conversationservice.GetConversationMembersResp, error) {
 					return &conversationservice.GetConversationMembersResp{MemberIds: []int64{42, 7}}, nil
 				},
@@ -390,7 +388,6 @@ func TestGetConversationHistory(t *testing.T) {
 				LogicConversationClient: mockClient,
 			}
 
-			// Use identity context for all tests except the unauthorized test
 			var ctx context.Context
 			if tt.wantErr != nil && tt.wantErr.Code == errorx.CodeAuth {
 				ctx = context.Background() // No identity for unauthorized test

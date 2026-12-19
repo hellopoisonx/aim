@@ -135,7 +135,6 @@ func (c *RedisTimelineCache) Latest(ctx context.Context, conversationID int64) (
 	return c.window.Latest(ctx, conversationID)
 }
 
-// encodeCachedMessage renders a message as the window payload.
 func encodeCachedMessage(msg orm.Message) (string, error) {
 	payload := cachedMessage{
 		ID:             msg.ID,
@@ -159,7 +158,6 @@ func encodeCachedMessage(msg orm.Message) (string, error) {
 	return string(raw), nil
 }
 
-// decodeCachedMessage restores a message from the window payload.
 func decodeCachedMessage(payload string) (orm.Message, error) {
 	var cached cachedMessage
 	if err := json.Unmarshal([]byte(payload), &cached); err != nil {

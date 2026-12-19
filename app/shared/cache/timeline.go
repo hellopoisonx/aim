@@ -11,14 +11,10 @@ import (
 )
 
 const (
-	// DefaultTimelineWindowPrefix namespaces the per-conversation windows.
 	DefaultTimelineWindowPrefix = "msg:timeline"
 
-	// defaultTimelineWindowEntries bounds how many messages one conversation
-	// keeps in its window.
 	defaultTimelineWindowEntries = 200
 
-	// defaultTimelineWindowTTL drops a window nobody wrote to for a while.
 	defaultTimelineWindowTTL = 10 * time.Minute
 
 	// defaultTimelineDirtyTTL keeps a conversation on the database path after
@@ -122,8 +118,6 @@ func (w *TimelineWindow) Put(ctx context.Context, conversationID int64, seq int6
 	index := w.indexKey(conversationID)
 	payloads := w.payloadKey(conversationID)
 
-	// The window keeps maxEntries messages: the oldest entries are dropped
-	// before the new one is added.
 	trimmed, err := w.rds.ZRange(ctx, index, 0, -int64(w.maxEntries)).Result()
 	if err != nil {
 		return err

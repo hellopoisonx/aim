@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fakeTimelineCache is an in-memory timeline window.
 type fakeTimelineCache struct {
 	messages     map[int64][]orm.Message
 	dirty        map[int64]bool
@@ -108,7 +107,6 @@ func TestConversationService_GetConversationTimeline_ServesWindow(t *testing.T) 
 func TestConversationService_GetConversationTimeline_WindowGapFallsBackToStore(t *testing.T) {
 	store := newTimelineStore(3, 3)
 	cache := newFakeTimelineCache()
-	// The window lost the second message.
 	require.NoError(t, cache.Put(context.Background(), store.Messages[1][0]))
 	require.NoError(t, cache.Put(context.Background(), store.Messages[1][2]))
 

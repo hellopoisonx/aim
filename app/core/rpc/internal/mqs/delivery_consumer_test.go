@@ -291,7 +291,6 @@ func TestDeliveryConsumer_PropagatesTraceContext(t *testing.T) {
 	require.NoError(t, consumer.Consume(context.Background(), "200", transferEventValue(t, event)))
 	require.Len(t, producer.messages, 1)
 
-	// The published event carries the incoming trace so gateway spans continue it.
 	batch := decodeBatch(t, producer, 0)
 	require.Len(t, batch.Events, 1)
 	require.Contains(t, batch.Events[0].TraceParent, "4bf92f3577b34da6a3ce929d0e0e4736")

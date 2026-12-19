@@ -1,7 +1,5 @@
 package config
 
-//lint:file-ignore SA5008 go-zero conf uses json tag options for defaults.
-
 import (
 	sharedcache "github.com/hellopoisonx/aim/app/shared/cache"
 	"github.com/hellopoisonx/aim/app/shared/rocketmq"

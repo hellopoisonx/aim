@@ -360,7 +360,6 @@ func TestHandleFrameRejectsInvalidFrame(t *testing.T) {
 	require.Error(t, handler.handleFrame(context.Background(), nil, []byte("not protobuf")))
 }
 
-//nolint:wsl_v5 // 本测试按 trace 初始化、WS 往返、span 断言三段组织，保持步骤紧凑更易读。
 func TestServeWSDetachesFrameSpansFromUpgradeSpan(t *testing.T) {
 	spans := tracetest.NewSpanRecorder()
 	tp := tracesdk.NewTracerProvider(tracesdk.WithSpanProcessor(spans))
@@ -1125,7 +1124,6 @@ func TestMapIngestToAckRetryable(t *testing.T) {
 	}
 }
 
-// mockPresencePublisher implements svc.PresencePublisher for testing.
 type mockPresencePublisher struct {
 	mu    sync.Mutex
 	calls []presenceCall
@@ -1162,7 +1160,6 @@ func (m *mockPresencePublisher) getCalls() []presenceCall {
 	return c
 }
 
-// newTestServiceContextWithRedis creates a ServiceContext with miniredis for presence tests.
 func newTestServiceContextWithRedis(t *testing.T, presencePub *mockPresencePublisher) (*svc.ServiceContext, *miniredis.Miniredis) {
 	t.Helper()
 
@@ -1195,7 +1192,6 @@ func newTestServiceContextWithRedis(t *testing.T, presencePub *mockPresencePubli
 	return sc, mr
 }
 
-// TestHandleHeartbeatWritesPresenceToRedis verifies heartbeat writes "online" to Redis.
 func TestHandleHeartbeatWritesPresenceToRedis(t *testing.T) {
 	t.Parallel()
 
@@ -1218,7 +1214,6 @@ func TestHandleHeartbeatWritesPresenceToRedis(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close(websocket.StatusNormalClosure, "test complete") })
 
-	// Send heartbeat
 	payload, err := wsmanager.EncodePayload(&pb.HeartbeatPayload{LastSeq: 0})
 	require.NoError(t, err)
 
@@ -1227,20 +1222,17 @@ func TestHandleHeartbeatWritesPresenceToRedis(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, conn.Write(ctx, websocket.MessageBinary, data))
 
-	// Read ACK
 	_, ackData, err := conn.Read(ctx)
 	require.NoError(t, err)
 	ackFrame, err := wsmanager.DecodeFrame(ackData)
 	require.NoError(t, err)
 	require.Equal(t, pb.FrameType_FRAME_TYPE_SERVER_ACK, ackFrame.GetType())
 
-	// Verify presence Set key (aim:presence:{uid} with device as member).
 	presenceKey := fmt.Sprintf("aim:presence:%d", userID)
 	members, err := sc.RedisClient.SMembers(ctx, presenceKey).Result()
 	require.NoError(t, err)
 	require.Contains(t, members, deviceID)
 
-	// Verify TTL is set.
 	ttl := mr.TTL(presenceKey)
 	require.True(t, ttl > 0 && ttl <= 45*time.Second, "TTL should be positive and <= 45s, got %v", ttl)
 
@@ -1252,11 +1244,9 @@ func TestHandleHeartbeatWritesPresenceToRedis(t *testing.T) {
 	require.Equal(t, "online", calls[0].Status)
 }
 
-// TestHandleHeartbeatPresenceFailureNonBlocking verifies heartbeat ACK succeeds even when Redis is nil.
 func TestHandleHeartbeatPresenceFailureNonBlocking(t *testing.T) {
 	t.Parallel()
 
-	// ServiceContext with nil RedisClient and nil PresencePub
 	var c config.Config
 
 	c.Auth.AccessSecret = "test-secret"
@@ -1283,7 +1273,6 @@ func TestHandleHeartbeatPresenceFailureNonBlocking(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close(websocket.StatusNormalClosure, "test complete") })
 
-	// Send heartbeat
 	payload, err := wsmanager.EncodePayload(&pb.HeartbeatPayload{LastSeq: 0})
 	require.NoError(t, err)
 
@@ -1292,7 +1281,6 @@ func TestHandleHeartbeatPresenceFailureNonBlocking(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, conn.Write(ctx, websocket.MessageBinary, data))
 
-	// Verify ACK still succeeds
 	_, ackData, err := conn.Read(ctx)
 	require.NoError(t, err)
 	ackFrame, err := wsmanager.DecodeFrame(ackData)
@@ -1300,7 +1288,6 @@ func TestHandleHeartbeatPresenceFailureNonBlocking(t *testing.T) {
 	require.Equal(t, pb.FrameType_FRAME_TYPE_SERVER_ACK, ackFrame.GetType())
 }
 
-// TestServeWSDisconnectWritesOfflinePresence verifies disconnect writes "offline" to Redis.
 func TestServeWSDisconnectWritesOfflinePresence(t *testing.T) {
 	t.Parallel()
 
@@ -1321,7 +1308,6 @@ func TestServeWSDisconnectWritesOfflinePresence(t *testing.T) {
 	conn, _, err := dialTestWebSocket(ctx, server.URL, token)
 	require.NoError(t, err)
 
-	// Send a heartbeat first (renews TTL after initial register)
 	payload, err := wsmanager.EncodePayload(&pb.HeartbeatPayload{LastSeq: 0})
 	require.NoError(t, err)
 
@@ -1333,7 +1319,6 @@ func TestServeWSDisconnectWritesOfflinePresence(t *testing.T) {
 	_, _, err = conn.Read(ctx) // get ACK
 	require.NoError(t, err)
 
-	// Verify presence Set has the device
 	presenceKey := fmt.Sprintf("aim:presence:%d", userID)
 	members, err := sc.RedisClient.SMembers(ctx, presenceKey).Result()
 	require.NoError(t, err)
@@ -1342,10 +1327,8 @@ func TestServeWSDisconnectWritesOfflinePresence(t *testing.T) {
 	// Clear mock publisher calls (register already published online)
 	presencePub.Clear()
 
-	// Close connection - triggers defer block which unregisters and publishes offline.
 	_ = conn.Close(websocket.StatusNormalClosure, "test complete")
 
-	// Wait for server to process close and execute defer block.
 	require.Eventually(t, func() bool {
 		members, err := sc.RedisClient.SMembers(ctx, presenceKey).Result()
 		if err != nil {
@@ -1366,9 +1349,6 @@ func TestServeWSDisconnectWritesOfflinePresence(t *testing.T) {
 	require.Equal(t, "offline", calls[0].Status)
 }
 
-// TestHandleHeartbeatPublishesPresenceEvent verifies heartbeat triggers presence event publishing.
-// TestHandleHeartbeatPublishesPresenceEvent verifies heartbeat does NOT publish;
-// only register/unregister transitions trigger presence events.
 func TestHandleHeartbeatPublishesPresenceEvent(t *testing.T) {
 	t.Parallel()
 
@@ -1390,7 +1370,6 @@ func TestHandleHeartbeatPublishesPresenceEvent(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close(websocket.StatusNormalClosure, "test complete") })
 
-	// Give server goroutine time to complete Register and publish.
 	require.Eventually(t, func() bool {
 		return len(presencePub.getCalls()) >= 1
 	}, 5*time.Second, 5*time.Millisecond, "expected presence online event after register")
@@ -1400,7 +1379,6 @@ func TestHandleHeartbeatPublishesPresenceEvent(t *testing.T) {
 	require.Equal(t, "online", presencePub.getCalls()[0].Status)
 	presencePub.Clear()
 
-	// Send heartbeat
 	payload, err := wsmanager.EncodePayload(&pb.HeartbeatPayload{LastSeq: 0})
 	require.NoError(t, err)
 
@@ -1409,19 +1387,16 @@ func TestHandleHeartbeatPublishesPresenceEvent(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, conn.Write(ctx, websocket.MessageBinary, data))
 
-	// Read ACK
 	_, ackData, err := conn.Read(ctx)
 	require.NoError(t, err)
 	ackFrame, err := wsmanager.DecodeFrame(ackData)
 	require.NoError(t, err)
 	require.Equal(t, pb.FrameType_FRAME_TYPE_SERVER_ACK, ackFrame.GetType())
 
-	// Verify heartbeat did NOT publish a presence event.
 	calls := presencePub.getCalls()
 	require.Empty(t, calls)
 }
 
-// generateShortLivedToken creates a JWT token that expires in the specified duration.
 func generateShortLivedToken(secret string, userID int64, deviceID string, expiresIn time.Duration) (string, time.Time, error) {
 	expiresAt := time.Now().Add(expiresIn)
 	claims := &jwt.Claims{
@@ -1439,7 +1414,6 @@ func generateShortLivedToken(secret string, userID int64, deviceID string, expir
 	return signed, expiresAt, err
 }
 
-// TestTokenExpiryPushesFrame verifies that a short-lived token results in a TOKEN_EXPIRED frame.
 func TestTokenExpiryPushesFrame(t *testing.T) {
 	t.Parallel()
 
@@ -1452,7 +1426,6 @@ func TestTokenExpiryPushesFrame(t *testing.T) {
 	userID := int64(10001)
 	deviceID := "device-expiry"
 
-	// Create token that expires in 3 seconds
 	token, _, err := generateShortLivedToken("test-secret", userID, deviceID, 3*time.Second)
 	require.NoError(t, err)
 
@@ -1460,7 +1433,6 @@ func TestTokenExpiryPushesFrame(t *testing.T) {
 	conn, _, err := dialTestWebSocket(ctx, server.URL, token)
 	require.NoError(t, err)
 
-	// Wait for token expired frame (with 8s timeout to allow timer to fire)
 	readCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 
@@ -1480,7 +1452,6 @@ func TestTokenExpiryPushesFrame(t *testing.T) {
 	require.Equal(t, "access_token_expired", expiredPayload.GetReason())
 }
 
-// TestTokenNotExpiredNormalOperation verifies that a normal-duration token does not trigger expiry.
 func TestTokenNotExpiredNormalOperation(t *testing.T) {
 	t.Parallel()
 
@@ -1499,7 +1470,6 @@ func TestTokenNotExpiredNormalOperation(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close(websocket.StatusNormalClosure, "test complete") })
 
-	// Send heartbeat - should get ACK, no token expired frame
 	payload, err := wsmanager.EncodePayload(&pb.HeartbeatPayload{LastSeq: 0})
 	require.NoError(t, err)
 
@@ -1508,7 +1478,6 @@ func TestTokenNotExpiredNormalOperation(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, conn.Write(ctx, websocket.MessageBinary, data))
 
-	// Read ACK - should not be token expired
 	readCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer cancel()
 
@@ -1521,7 +1490,6 @@ func TestTokenNotExpiredNormalOperation(t *testing.T) {
 	require.Equal(t, pb.FrameType_FRAME_TYPE_SERVER_ACK, ackFrame.GetType())
 }
 
-// TestTokenExpiryCleansUpOnDisconnect verifies that disconnecting stops the expiry timer.
 func TestTokenExpiryCleansUpOnDisconnect(t *testing.T) {
 	t.Parallel()
 
@@ -1534,7 +1502,6 @@ func TestTokenExpiryCleansUpOnDisconnect(t *testing.T) {
 	userID := int64(10003)
 	deviceID := "device-cleanup"
 
-	// Create token that would expire in 10 seconds
 	token, _, err := generateShortLivedToken("test-secret", userID, deviceID, 10*time.Second)
 	require.NoError(t, err)
 
@@ -1542,10 +1509,8 @@ func TestTokenExpiryCleansUpOnDisconnect(t *testing.T) {
 	conn, _, err := dialTestWebSocket(ctx, server.URL, token)
 	require.NoError(t, err)
 
-	// Immediately disconnect - timer should be cleaned up
 	_ = conn.Close(websocket.StatusNormalClosure, "test complete")
 
-	// Wait for server to process close and execute defer block.
 	require.Eventually(t, func() bool {
 		_, err = manager.Get(authctx.Identity{UserID: userID, DeviceID: deviceID})
 		return err != nil

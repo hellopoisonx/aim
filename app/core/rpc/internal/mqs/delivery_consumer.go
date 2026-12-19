@@ -28,8 +28,6 @@ func NewDeliveryConsumer(ctx context.Context, svcCtx *svc.ServiceContext) *Deliv
 		svcCtx: svcCtx,
 		topic:  svcCtx.Config.PushProducerConf.Topic,
 	}
-	// Leave the interface field unset when RocketMQ is disabled: Consume then logs
-	// the drop instead of publishing into a nil producer.
 	if svcCtx.PushProducer != nil {
 		consumer.push = svcCtx.PushProducer
 	}
@@ -37,9 +35,6 @@ func NewDeliveryConsumer(ctx context.Context, svcCtx *svc.ServiceContext) *Deliv
 	return consumer
 }
 
-// Consume resolves the conversation members, keeps only online members on the
-// WebSocket push path, groups them by gateway node, and publishes one packed
-// batch per node. Offline recipients get OfflinePushEvent messages instead.
 func (c *DeliveryConsumer) Consume(ctx context.Context, key string, value string) error {
 	logc.Infof(ctx, "consuming delivery event, key=%s", key)
 
@@ -142,10 +137,6 @@ func (c *DeliveryConsumer) Consume(ctx context.Context, key string, value string
 	return nil
 }
 
-// batchEventsForNode builds the PushEvents carried by one node's batch. A
-// direct conversation writes one copy per online recipient; a group
-// conversation carries one shared event whose MemberIDs are the online members
-// on that node.
 func batchEventsForNode(base events.PushEvent, conversationType string, nodeMembers []int64) []events.PushEvent {
 	if len(nodeMembers) == 0 {
 		return nil

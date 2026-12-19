@@ -65,7 +65,6 @@ func (s *ServiceContext) Close() {
 }
 
 func NewServiceContext(c config.Config) *ServiceContext {
-	// Redis client
 	redisClient := redis.NewClient(&redis.Options{
 		Addr:     c.CacheRedis.Addr,
 		Password: c.CacheRedis.Password,

@@ -160,14 +160,12 @@ func TestReplayStoreClonesOnAppendAndRead(t *testing.T) {
 	frame.Payload = []byte("original")
 	store.Append(identity, frame)
 
-	// 修改原 frame，不应影响 pending 队列。
 	frame.Payload = []byte("mutated")
 
 	pending := store.PendingAfter(identity, 0)
 	require.Len(t, pending, 1)
 	assert.Equal(t, []byte("original"), pending[0].GetPayload())
 
-	// 修改返回的克隆，再次读取仍是原值。
 	pending[0].Payload = []byte("also-mutated")
 	pending2 := store.PendingAfter(identity, 0)
 	require.Len(t, pending2, 1)

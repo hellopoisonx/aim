@@ -19,7 +19,6 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// mockListConversationsService implements conversationservice.ConversationService for testing list conversations.
 type mockListConversationsService struct {
 	CreateConversationFunc     func(ctx context.Context, in *conversationservice.CreateConversationReq) (*conversationservice.CreateConversationResp, error)
 	GetConversationHistoryFunc func(ctx context.Context, in *conversationservice.GetConversationHistoryReq) (*conversationservice.GetConversationHistoryResp, error)

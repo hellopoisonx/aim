@@ -37,8 +37,6 @@ func NewTimelineConsumer(ctx context.Context, svcCtx *svc.ServiceContext) *Timel
 		svcCtx: svcCtx,
 		topic:  svcCtx.Config.PushProducerConf.Topic,
 	}
-	// Leave the interface field unset when RocketMQ is disabled: Consume then logs
-	// the drop instead of publishing into a nil producer.
 	if svcCtx.PushProducer != nil {
 		consumer.push = svcCtx.PushProducer
 	}

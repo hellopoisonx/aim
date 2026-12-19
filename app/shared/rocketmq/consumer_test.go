@@ -12,8 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fakeConsumer replays prepared deliveries, then blocks until the loop's
-// context is cancelled so Stop terminates the receive loop.
 type fakeConsumer struct {
 	mu        sync.Mutex
 	batches   [][]Delivery
@@ -73,8 +71,6 @@ func newTestConsumer(client *fakeConsumer, concurrency int, handler Handler) *Co
 	})
 }
 
-// runConsumer starts the service and returns a stop function that waits for the
-// blocking Start to return.
 func runConsumer(t *testing.T, service *ConsumerService) func() {
 	t.Helper()
 	done := make(chan struct{})

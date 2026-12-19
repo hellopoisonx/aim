@@ -34,8 +34,6 @@ func NewPushConsumer(svcCtx *svc.ServiceContext) *PushConsumer {
 func (c *PushConsumer) Consume(ctx context.Context, key string, value string) error {
 	var batch events.GatewayPushBatch
 	if err := json.Unmarshal([]byte(value), &batch); err != nil {
-		// A malformed payload never decodes on redelivery: dropping it keeps the
-		// queue moving instead of replaying the same poison message forever.
 		logc.Alert(ctx, fmt.Sprintf("dropping undecodable push batch key=%s: %v payload=%q", key, err, value))
 		return nil
 	}
@@ -94,10 +92,8 @@ func deliverPushEvent(ctx context.Context, gateway *ws.GatewayServer, event even
 
 	switch {
 	case event.TimelineCursor != 0 && event.TargetUserID == 0 && len(event.MemberIDs) > 0:
-		// Large group: core sent the cursor only, the body stays on the timeline.
 		return gateway.DeliverLocalCursor(ctx, timelineCursorPayload(event), event.MemberIDs, event.SenderID, event.SourceDeviceID)
 	case event.TimelineCursor == 0 && event.TargetUserID != 0 && len(event.MemberIDs) == 0:
-		// Direct conversation: core already wrote one copy per recipient.
 		req.TargetUserId = event.TargetUserID
 		return gateway.DeliverLocal(ctx, req)
 	case event.TimelineCursor == 0 && event.TargetUserID == 0 && len(event.MemberIDs) > 0:

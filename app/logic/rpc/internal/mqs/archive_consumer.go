@@ -115,7 +115,6 @@ func (c *ArchiveConsumer) Consume(ctx context.Context, key string, value string)
 		}
 	}
 
-	// Build clientMsgID pointer (nullable)
 	var clientMsgID *string
 	if event.ClientMsgID != "" {
 		clientMsgID = &event.ClientMsgID

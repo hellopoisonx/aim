@@ -54,8 +54,6 @@ type ReplayStore struct {
 	capacity int
 	ttl      time.Duration
 
-	// mu 保护对每个 identity 队列的读改写，避免 collection.Cache 的 Get/Set
-	// 之间发生并发竞争。
 	mu sync.Mutex
 }
 
@@ -128,14 +126,12 @@ func (s *ReplayStore) loadLocked(identity authctx.Identity) []ReplayFrame {
 	}
 	frames, ok := val.([]ReplayFrame)
 	if !ok {
-		// 类型不匹配则视为脏数据，主动清理。
 		s.l1.Del(s.key(identity))
 		return nil
 	}
 	return frames
 }
 
-// storeLocked 把切片写回 L1；空切片直接删除条目。
 func (s *ReplayStore) storeLocked(identity authctx.Identity, frames []ReplayFrame) {
 	if len(frames) == 0 {
 		s.l1.Del(s.key(identity))
@@ -150,7 +146,6 @@ func (s *ReplayStore) pruneLocked(frames []ReplayFrame, now time.Time) []ReplayF
 		return frames
 	}
 
-	// 丢弃过期帧（slice 前缀通常先过期，但保守地全量扫描）。
 	cutoff := now.Add(-s.ttl)
 	keep := frames[:0]
 	for _, f := range frames {
@@ -160,7 +155,6 @@ func (s *ReplayStore) pruneLocked(frames []ReplayFrame, now time.Time) []ReplayF
 		keep = append(keep, f)
 	}
 
-	// 容量上限：保留最新的 capacity 帧。
 	if len(keep) > s.capacity {
 		drop := len(keep) - s.capacity
 		keep = keep[drop:]
