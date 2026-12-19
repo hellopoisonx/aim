@@ -67,7 +67,7 @@ shared/proto/
 ### 群变更系统消息
 
 - `PushMessagePayload.is_system`（字段号 9）：`true` 表示群变更系统消息（member_joined, member_left, member_removed, group_renamed, group_dismissed, group_avatar_changed）。前端据此区分展示。
-- `PushMessageReq.is_system`（字段号 11）：core `ConversationEventConsumer` 向 gateway 推送群变更事件时设为 `true`。
+- `PushMessageReq.is_system`（字段号 11）：core `DeliveryConsumer` 消费 `aim-conversation-events` 的系统消息事件并通过 `PushEvent.IsSystem` 透传为 `true`。
 - `sender_id=0`、`message_type="system"` 标识系统消息，与普通用户消息区分。
 
 ### conversation_type 规约

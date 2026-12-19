@@ -48,67 +48,16 @@
 - 配置加载测试：`app/core/rpc/internal/config/config_test.go` 覆盖 `Telemetry`、`CacheRedis`、RocketMQ producer/consumer 和 Etcd client / `LogicRpc.Etcd.Key` / `AttachmentRpc.Etcd.Key` 配置。
 - MQ tracing：`TransferLogic` 发布到 `aim-message-transfer` 的 JSON payload 包含 `traceparent`/`tracestate`；`DeliveryConsumer` 恢复 trace context 并创建 `core.rocketmq.delivery.consume` consumer span，然后用恢复后的 context 调用 GatewayService。
 
-## ConversationEventConsumer
+## 群管理系统消息投递（DeliveryConsumer）
 
-### 概述
+群管理系统消息不再有独立消费者：logic 把 `events.TransferEvent`（`is_system=true`、`target_user_ids`）以事务消息发布到 `aim-conversation-events`，core 用 `DeliveryConsumer` 消费（`ConversationEventConsumerConf` 保留配置名与消费组），与用户消息共用同一个处理器：
 
-`ConversationEventConsumer` 消费 `aim-conversation-events` topic，将 logic 生产的群变更系统消息推送给 Gateway，再由 Gateway 通过 WebSocket 推送给客户端。
+1. 反序列化 `events.TransferEvent`，恢复 trace context，创建 `core.rocketmq.delivery.consume` span。
+2. 会话查询失败时系统消息仍按 `group` 继续推送（事件自带 `target_user_ids`）；成功时同样用 `target_user_ids` 覆盖成员列表。
+3. 系统消息不受 `GroupFanoutThreshold` 限制，始终推送完整正文（被移除/退群成员仍在 `target_user_ids` 中且无法拉时间线）；`PushEvent`/`OfflinePushEvent` 带 `is_system=true`，gateway `PushConsumer` 透传到 `PushMessagePayload`。
+4. `TimelineConsumer` 跳过 `message_type=system` 的时间线事件，避免与完整正文推送重复。
 
-实现位置：`app/core/rpc/internal/mqs/conversation_event_consumer.go`。
-
-### 事件格式
-
-```json
-{
-  "traceparent": "00-...",
-  "tracestate": "",
-  "message_id": 123,
-  "conversation_id": 456,
-  "sender_id": 0,
-  "message_type": "system",
-  "content": "{\"event\":\"member_removed\",...}",
-  "target_user_ids": [101, 102, 103],
-  "timestamp": 1234567890
-}
-```
-
-### 处理流程
-
-1. 反序列化消息体为 `conversationEvent`
-2. 恢复 W3C trace context（`traceparent`/`tracestate`）
-3. 创建 `core.rocketmq.conversation_event.consume` consumer span
-4. 遍历 `target_user_ids`，对每个用户调用 `GatewayClient.PushMessage`（`is_system=true`）
-5. 任一推送失败记录 `span.RecordError` 并返回错误
-
-### 配置
-
-`app/core/rpc/internal/config/config.go` 新增：
-
-```go
-type Config struct {
-    // ... 现有字段 ...
-    ConversationEventConsumerConf rocketmq.ConsumerConf `json:",optional"`
-}
-```
-
-`app/core/rpc/internal/mqs/consumers.go` 条件注册：`rocketmq.NewConsumerService` 在 `Endpoint`/`Topic` 缺失时返回 nil，未配置的 consumer 自动跳过。
-
-`app/core/rpc/etc/core.yaml` 需添加对应 consumer 配置块；当前 docker compose 配置已启用：
-
-```yaml
-ConversationEventConsumerConf:
-  Name: core-conversation-event-consumer
-  Endpoint: rocketmq-proxy:8081
-  Group: aim-core-conversation-events
-  Topic: aim-conversation-events
-  Concurrency: 1
-```
-
-### 关键设计决策
-
-- logic 在事务内预先计算 `target_user_ids`，core 无需再次查询成员列表，避免二次 DB 查询
-- `sender_id=0`、`message_type=system` 标识系统消息，前端可据此区分展示
-- 推送失败不重试，依赖客户端拉取历史时可见（消息已持久化到 DB）
+旧 `ConversationEventConsumer` 已删除。事件格式与 `app/shared/events/transfer.go` 的 `TransferEvent` 一致（额外使用 `is_system` / `target_user_ids`），事务消息与 `event_journal`（`event_uid = conversation.event:<message_id>`）发布逻辑不变。`ConversationEventConsumerConf` 仍指向 `aim-conversation-events`。
 
 ## AttachmentParsedConsumer
 

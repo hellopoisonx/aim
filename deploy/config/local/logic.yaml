@@ -48,7 +48,16 @@ BotWebhookConsumerConf:
   Group: aim-logic-bot-webhook
   Topic: aim-message-transfer
   Concurrency: 1
-# 群管理系统消息生产者：群成员/群信息变更后发布系统消息事件，由 core 消费并推送到 Gateway。
+# 群管理系统消息消费者：复用 ArchiveConsumer 与用户消息走同一条归档路径
+#（系统消息由事务消息发布到独立的 aim-conversation-events，因为事务 topic 不能是 FIFO），
+# 负责落库、预热时间线窗口并发布时间线事件。
+SystemMessageConsumerConf:
+  Name: logic-system-message-consumer
+  Endpoint: rocketmq-proxy:8081
+  Group: aim-logic-system-message
+  Topic: aim-conversation-events
+  Concurrency: 1
+# 群管理系统消息生产者：群成员/群信息变更时与变更同事务发布系统消息 TransferEvent。
 ConversationEventProducerConf:
   Endpoint: rocketmq-proxy:8081
   Group: aim-logic-producer

@@ -8,6 +8,7 @@ import (
 
 	"github.com/hellopoisonx/aim/app/core/rpc/internal/push"
 	"github.com/hellopoisonx/aim/app/core/rpc/internal/svc"
+	sharedconversation "github.com/hellopoisonx/aim/app/shared/conversation"
 	"github.com/hellopoisonx/aim/app/shared/events"
 	"github.com/hellopoisonx/aim/app/shared/tracing"
 
@@ -56,6 +57,13 @@ func (c *TimelineConsumer) Consume(ctx context.Context, key string, value string
 		return nil
 	}
 
+	// System messages are always pushed as full bodies to their explicit targets
+	// by DeliveryConsumer, so a cursor push would duplicate them and could never
+	// reach recipients who already left the group.
+	if event.MessageType == sharedconversation.MessageTypeSystem {
+		logc.Infof(ctx, "timeline event %d is a system message: delivery consumer owns its push", event.MessageID)
+		return nil
+	}
 	ctx = tracing.ExtractTraceContext(ctx, event.TraceContextFields)
 
 	ctx, span := tracing.StartMQConsumerSpan(ctx, "core.rocketmq.timeline.consume")

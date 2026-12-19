@@ -27,6 +27,13 @@ type TimelineCache interface {
 	MarkDirty(ctx context.Context, conversationID int64) error
 	// IsDirty reports whether the window must not be served.
 	IsDirty(ctx context.Context, conversationID int64) (bool, error)
+
+	// SetLatest records the conversation's archived high-water seq so a window
+	// hit can compute has_more without a database round trip.
+	SetLatest(ctx context.Context, conversationID int64, seq int64) error
+	// Latest returns the recorded high-water seq, or sharedcache.ErrNotFound
+	// when the window has no mark yet.
+	Latest(ctx context.Context, conversationID int64) (int64, error)
 }
 
 // cachedMessage is the wire shape of one window entry.
@@ -107,6 +114,25 @@ func (c *RedisTimelineCache) IsDirty(ctx context.Context, conversationID int64) 
 	}
 
 	return c.window.IsDirty(ctx, conversationID)
+}
+
+// SetLatest records the conversation's archived high-water seq.
+func (c *RedisTimelineCache) SetLatest(ctx context.Context, conversationID int64, seq int64) error {
+	if c == nil || c.window == nil {
+		return nil
+	}
+
+	return c.window.SetLatest(ctx, conversationID, seq)
+}
+
+// Latest returns the recorded high-water seq, or sharedcache.ErrNotFound when
+// the window has no mark yet.
+func (c *RedisTimelineCache) Latest(ctx context.Context, conversationID int64) (int64, error) {
+	if c == nil || c.window == nil {
+		return 0, sharedcache.ErrNotFound
+	}
+
+	return c.window.Latest(ctx, conversationID)
 }
 
 // encodeCachedMessage renders a message as the window payload.

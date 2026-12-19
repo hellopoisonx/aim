@@ -236,3 +236,16 @@ func TestTimelineConsumer_PublishFailureRecordsSpanError(t *testing.T) {
 	require.NotEmpty(t, ended)
 	require.NotEmpty(t, ended[0].Events())
 }
+
+func TestTimelineConsumer_SystemMessageIsLeftToDeliveryConsumer(t *testing.T) {
+	producer := &fakePushProducer{}
+	consumer := newTimelineConsumer(producer, &fakeConversationClient{
+		memberIDs:        []int64{100, 200, 300},
+		conversationType: "group",
+	}, 3)
+
+	event := events.TimelineEvent{ConversationID: 900, Seq: 2, MessageID: 555, SenderID: 0, MessageType: "system"}
+
+	require.NoError(t, consumer.Consume(context.Background(), "900", timelineEventValue(t, event)))
+	require.Empty(t, producer.messages, "a system message is already pushed as a full body to its explicit targets")
+}

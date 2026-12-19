@@ -141,3 +141,36 @@ func TestTimelineWindowNilClientIsDisabled(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, dirty)
 }
+
+func TestTimelineWindowHighWaterMark(t *testing.T) {
+	_, window := newTestWindow(t, 10)
+	ctx := context.Background()
+
+	_, err := window.Latest(ctx, 1)
+	require.ErrorIs(t, err, ErrNotFound)
+
+	require.NoError(t, window.SetLatest(ctx, 1, 5))
+	latest, err := window.Latest(ctx, 1)
+	require.NoError(t, err)
+	require.Equal(t, int64(5), latest)
+
+	require.NoError(t, window.SetLatest(ctx, 1, 3))
+	latest, err = window.Latest(ctx, 1)
+	require.NoError(t, err)
+	require.Equal(t, int64(5), latest, "a stale writer never moves the high-water mark backwards")
+
+	require.NoError(t, window.SetLatest(ctx, 1, 7))
+	latest, err = window.Latest(ctx, 1)
+	require.NoError(t, err)
+	require.Equal(t, int64(7), latest)
+}
+
+func TestTimelineWindowNilClientHighWaterIsNotFound(t *testing.T) {
+	window := NewTimelineWindow(nil, "", 0, 0)
+	ctx := context.Background()
+
+	require.NoError(t, window.SetLatest(ctx, 1, 5))
+
+	_, err := window.Latest(ctx, 1)
+	require.ErrorIs(t, err, ErrNotFound)
+}

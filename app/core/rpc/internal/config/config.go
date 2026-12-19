@@ -11,11 +11,14 @@ import (
 
 type Config struct {
 	zrpc.RpcServerConf
-	PushProducerConf              rocketmq.ProducerConf `json:",optional"`
-	DeliveryConsumerConf          rocketmq.ConsumerConf `json:",optional"`
-	PresenceConsumerConf          rocketmq.ConsumerConf `json:",optional"`
-	TypingConsumerConf            rocketmq.ConsumerConf `json:",optional"`
-	ReadReceiptConsumerConf       rocketmq.ConsumerConf `json:",optional"`
+	PushProducerConf        rocketmq.ProducerConf `json:",optional"`
+	DeliveryConsumerConf    rocketmq.ConsumerConf `json:",optional"`
+	PresenceConsumerConf    rocketmq.ConsumerConf `json:",optional"`
+	TypingConsumerConf      rocketmq.ConsumerConf `json:",optional"`
+	ReadReceiptConsumerConf rocketmq.ConsumerConf `json:",optional"`
+	// ConversationEventConsumerConf consumes the transactional system message
+	// topic with the delivery handler, so system messages share the user
+	// message path.
 	ConversationEventConsumerConf rocketmq.ConsumerConf `json:",optional"`
 	AttachmentParsedConsumerConf  rocketmq.ConsumerConf `json:",optional"`
 	FriendApplicationConsumerConf rocketmq.ConsumerConf `json:",optional"`

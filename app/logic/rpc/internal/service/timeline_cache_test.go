@@ -92,3 +92,31 @@ func TestRedisTimelineCacheNilWindowIsDisabled(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, dirty)
 }
+
+func TestRedisTimelineCacheHighWaterMark(t *testing.T) {
+	cache := newTestTimelineCache(t)
+	ctx := context.Background()
+
+	_, err := cache.Latest(ctx, 7)
+	require.ErrorIs(t, err, sharedcache.ErrNotFound)
+
+	require.NoError(t, cache.SetLatest(ctx, 7, 5))
+	latest, err := cache.Latest(ctx, 7)
+	require.NoError(t, err)
+	require.Equal(t, int64(5), latest)
+
+	require.NoError(t, cache.SetLatest(ctx, 7, 2))
+	latest, err = cache.Latest(ctx, 7)
+	require.NoError(t, err)
+	require.Equal(t, int64(5), latest, "the high-water mark only moves forward")
+}
+
+func TestRedisTimelineCacheNilWindowHighWater(t *testing.T) {
+	cache := NewRedisTimelineCache(nil)
+	ctx := context.Background()
+
+	require.NoError(t, cache.SetLatest(ctx, 7, 5))
+
+	_, err := cache.Latest(ctx, 7)
+	require.ErrorIs(t, err, sharedcache.ErrNotFound)
+}

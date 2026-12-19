@@ -89,6 +89,7 @@ aim-core-attachment-parsed
 aim-core-friend-application
 aim-core-timeline
 aim-logic-archive
+aim-logic-system-message
 aim-logic-user-created
 aim-logic-bot-webhook
 aim-data-parsing-uploaded

@@ -31,10 +31,12 @@ type timelinePublisher interface {
 }
 
 // timelineWarmer stores an archived message in the timeline window of its
-// conversation. A large group pulls the message body through the timeline
-// endpoint, so the window answers that pull without touching PostgreSQL.
+// conversation and maintains the window's archived high-water mark. A large
+// group pulls the message body through the timeline endpoint, so the window
+// answers that pull without touching PostgreSQL.
 type timelineWarmer interface {
 	Put(ctx context.Context, msg orm.Message) error
+	SetLatest(ctx context.Context, conversationID int64, seq int64) error
 	MarkDirty(ctx context.Context, conversationID int64) error
 }
 
@@ -102,10 +104,15 @@ func (c *ArchiveConsumer) Consume(ctx context.Context, key string, value string)
 		contentJSON = encoded
 	}
 
-	// Marshal mentions to JSONB ([]byte)
-	mentionsJSON, err := json.Marshal(event.Mentions)
-	if err != nil {
-		mentionsJSON = []byte("[]")
+	// Marshal mentions to JSONB ([]byte). An event without mentions (a system
+	// message) stores an empty array instead of JSON null.
+	mentionsJSON := []byte("[]")
+	if len(event.Mentions) > 0 {
+		var err error
+		mentionsJSON, err = json.Marshal(event.Mentions)
+		if err != nil {
+			mentionsJSON = []byte("[]")
+		}
 	}
 
 	// Build clientMsgID pointer (nullable)
@@ -137,12 +144,10 @@ func (c *ArchiveConsumer) Consume(ctx context.Context, key string, value string)
 
 	logc.Infof(ctx, "archived message %d seq=%d", event.MessageID, seq)
 
-	if sharedconversation.Type(conversationType) != sharedconversation.TypeGroup {
-		return nil
-	}
-
-	// A group of any size reads the body through the timeline endpoint, so the
-	// window is warmed before the cursor push tells the members to pull it.
+	// Every archived message advances the conversation window, so a window hit
+	// can report has_more from the recorded high-water mark without a database
+	// round trip. The warm happens before the cursor push tells members to pull;
+	// direct conversations still keep the full-body write-fan-out push path.
 	c.warmTimelineWindow(ctx, orm.Message{
 		ID:             event.MessageID,
 		ConversationID: event.ConversationID,
@@ -154,7 +159,11 @@ func (c *ArchiveConsumer) Consume(ctx context.Context, key string, value string)
 		Seq:            seq,
 		CreatedAt:      archivedAt,
 	})
+	c.recordTimelineLatest(ctx, event.ConversationID, seq)
 
+	if sharedconversation.Type(conversationType) != sharedconversation.TypeGroup {
+		return nil
+	}
 	if err := c.publishTimeline(ctx, event, seq); err != nil {
 		span.RecordError(err)
 		logc.Errorf(ctx, "failed to publish timeline event for message %d seq=%d: %v", event.MessageID, seq, err)
@@ -164,7 +173,7 @@ func (c *ArchiveConsumer) Consume(ctx context.Context, key string, value string)
 	return nil
 }
 
-// warmTimelineWindow stores an archived group message in the timeline window of
+// warmTimelineWindow stores an archived message in the timeline window of
 // its conversation.
 //
 // The warm is best effort: the archive is already committed, so a failure only
@@ -179,6 +188,22 @@ func (c *ArchiveConsumer) warmTimelineWindow(ctx context.Context, msg orm.Messag
 		logc.Errorf(ctx, "failed to warm timeline window for conversation %d: %v", msg.ConversationID, err)
 		if markErr := c.warmer.MarkDirty(ctx, msg.ConversationID); markErr != nil {
 			logc.Errorf(ctx, "failed to mark conversation %d dirty: %v", msg.ConversationID, markErr)
+		}
+	}
+}
+
+// recordTimelineLatest advances the window high-water mark after the archive
+// commit. A failure marks the conversation dirty so readers fall back to the
+// database instead of trusting a stale mark.
+func (c *ArchiveConsumer) recordTimelineLatest(ctx context.Context, conversationID, seq int64) {
+	if c.warmer == nil {
+		return
+	}
+
+	if err := c.warmer.SetLatest(ctx, conversationID, seq); err != nil {
+		logc.Errorf(ctx, "failed to record timeline high-water for conversation %d: %v", conversationID, err)
+		if markErr := c.warmer.MarkDirty(ctx, conversationID); markErr != nil {
+			logc.Errorf(ctx, "failed to mark conversation %d dirty: %v", conversationID, markErr)
 		}
 	}
 }

@@ -87,17 +87,20 @@ func TestAddGroupMembers_PublishesTransactionalEvent(t *testing.T) {
 	assert.Contains(t, message.EventUID, "conversation.event:")
 	assert.Equal(t, formatConversationKey(conversationID), message.Key)
 
-	var payload events.ConversationEvent
+	var payload events.TransferEvent
 	require.NoError(t, json.Unmarshal(message.Body, &payload))
 	assert.Equal(t, conversationID, payload.ConversationID)
 	assert.ElementsMatch(t, []int64{1, 2, 3, 4}, payload.TargetUserIDs, "recipients include existing and new members")
 	assert.Contains(t, payload.Content, "member_joined")
 
-	// The system message must be part of the same transaction.
-	assert.Len(t, store.Messages[conversationID], 1)
-	assert.Equal(t, payload.MessageID, store.Messages[conversationID][0].ID)
+	// The system message is inserted by the shared archive consumer, not in
+	// the mutation transaction; the event carries the complete message.
+	assert.True(t, payload.IsSystem)
+	assert.Equal(t, "system", payload.MessageType)
+	assert.Zero(t, payload.SenderID)
+	assert.Positive(t, payload.MessageID)
+	assert.Empty(t, store.Messages[conversationID], "the archive consumer inserts the system message on the shared path")
 }
-
 func TestUpdateGroupInfo_PublishesAvatarEvent(t *testing.T) {
 	store := servicefakes.NewConversationStore()
 	runner := &fakeEventTxRunner{store: store}
@@ -110,7 +113,7 @@ func TestUpdateGroupInfo_PublishesAvatarEvent(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Len(t, runner.messages, 1)
-	var payload events.ConversationEvent
+	var payload events.TransferEvent
 	require.NoError(t, json.Unmarshal(runner.messages[0].Body, &payload))
 	assert.Contains(t, payload.Content, "group_avatar_changed")
 	assert.ElementsMatch(t, []int64{1, 2, 3}, payload.TargetUserIDs)
@@ -129,7 +132,7 @@ func TestUpdateGroupInfo_RenameAndAvatarAnnounceRename(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Len(t, runner.messages, 1)
-	var payload events.ConversationEvent
+	var payload events.TransferEvent
 	require.NoError(t, json.Unmarshal(runner.messages[0].Body, &payload))
 	assert.Contains(t, payload.Content, "group_renamed")
 	assert.NotContains(t, payload.Content, "group_avatar_changed")
@@ -183,7 +186,7 @@ func TestDismissGroup_PublishesBeforeDeactivation(t *testing.T) {
 	require.NoError(t, svc.DismissGroup(context.Background(), conversationID, 1))
 
 	require.Len(t, runner.messages, 1)
-	var payload events.ConversationEvent
+	var payload events.TransferEvent
 	require.NoError(t, json.Unmarshal(runner.messages[0].Body, &payload))
 	assert.ElementsMatch(t, []int64{1, 2, 3}, payload.TargetUserIDs)
 	assert.False(t, store.Conversations[conversationID].IsActive)

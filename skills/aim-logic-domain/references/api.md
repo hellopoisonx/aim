@@ -307,7 +307,7 @@ message ListFriendsResp {
 
 ## 群管理 RPC
 
-ConversationService 新增 6 个群管理 RPC，用于群聊成员管理和群信息变更。所有群变更操作遵循统一模式：先按当前成员计算 target_user_ids 并发送 half message → 同一本地事务内完成 DB 操作与 `event_journal` 写入 → 提交后 commit 事务消息到 `aim-conversation-events`。
+ConversationService 新增 6 个群管理 RPC，用于群聊成员管理和群信息变更。所有群变更操作遵循统一模式：先按当前成员计算 target_user_ids 并发送 half message → 同一本地事务内完成 DB 操作与 `event_journal` 写入（系统消息由 `ArchiveConsumer` 在事务外共享归档路径落库） → 提交后 commit 事务消息到 `aim-conversation-events`。
 
 ### AddGroupMembers
 

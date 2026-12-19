@@ -10,10 +10,14 @@ import (
 
 type Config struct {
 	zrpc.RpcServerConf
-	Postgres                      PostgresConf          `json:",optional"`
-	ArchiveConsumerConf           rocketmq.ConsumerConf `json:",optional"`
-	UserCreatedConsumerConf       rocketmq.ConsumerConf `json:",optional"`
-	BotWebhookConsumerConf        rocketmq.ConsumerConf `json:",optional"`
+	Postgres                  PostgresConf          `json:",optional"`
+	ArchiveConsumerConf       rocketmq.ConsumerConf `json:",optional"`
+	UserCreatedConsumerConf   rocketmq.ConsumerConf `json:",optional"`
+	SystemMessageConsumerConf rocketmq.ConsumerConf `json:",optional"`
+	BotWebhookConsumerConf    rocketmq.ConsumerConf `json:",optional"`
+	// ConversationEventProducerConf publishes group system messages as
+	// transactional transfer events; logic's archive consumer and core's
+	// delivery consumer handle them on the same path as user messages.
 	ConversationEventProducerConf rocketmq.ProducerConf `json:",optional"`
 	// TransferProducerConf publishes accepted messages to the FIFO delivery
 	// topic consumed by core.

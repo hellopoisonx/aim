@@ -67,6 +67,7 @@ func offlinePushEvent(base events.PushEvent, targetUserID int64) events.OfflineP
 	return events.OfflinePushEvent{
 		TraceContextFields: base.TraceContextFields,
 		MessageID:          base.MessageID,
+		IsSystem:           base.IsSystem,
 		ConversationID:     base.ConversationID,
 		ConversationType:   base.ConversationType,
 		MessageType:        base.MessageType,

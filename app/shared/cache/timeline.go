@@ -2,6 +2,7 @@ package cache
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -89,6 +90,24 @@ func (w *TimelineWindow) payloadKey(conversationID int64) string {
 func (w *TimelineWindow) dirtyKey(conversationID int64) string {
 	return fmt.Sprintf("%s:%d:dirty", w.prefix, conversationID)
 }
+
+func (w *TimelineWindow) latestKey(conversationID int64) string {
+	return fmt.Sprintf("%s:%d:latest", w.prefix, conversationID)
+}
+
+// setLatestScript advances the high-water mark only when the candidate is
+// newer, so a stale writer (a database read racing an archive) can never move
+// it backwards; the TTL mirrors the window so the mark and the entries expire
+// together.
+var setLatestScript = redis.NewScript(`
+local current = tonumber(redis.call('GET', KEYS[1]) or '0')
+local candidate = tonumber(ARGV[1])
+if candidate > current then
+	redis.call('SET', KEYS[1], ARGV[1])
+end
+redis.call('EXPIRE', KEYS[1], ARGV[2])
+return 1
+`)
 
 // Put appends one message to the conversation window.
 //
@@ -218,4 +237,39 @@ func (w *TimelineWindow) IsDirty(ctx context.Context, conversationID int64) (boo
 	}
 
 	return count > 0, nil
+}
+
+// SetLatest records the conversation's archived high-water seq: the newest
+// timeline position that PostgreSQL has committed. It is monotonic, so a stale
+// writer can never move it backwards, and it expires with the window.
+func (w *TimelineWindow) SetLatest(ctx context.Context, conversationID int64, seq int64) error {
+	if !w.enabled() || seq <= 0 {
+		return nil
+	}
+
+	ttlSeconds := int64(w.ttl / time.Second)
+	if ttlSeconds <= 0 {
+		ttlSeconds = 1
+	}
+
+	return setLatestScript.Run(ctx, w.rds, []string{w.latestKey(conversationID)}, seq, ttlSeconds).Err()
+}
+
+// Latest returns the recorded high-water seq, or ErrNotFound when the window
+// has no mark yet.
+func (w *TimelineWindow) Latest(ctx context.Context, conversationID int64) (int64, error) {
+	if !w.enabled() {
+		return 0, ErrNotFound
+	}
+
+	seq, err := w.rds.Get(ctx, w.latestKey(conversationID)).Int64()
+	if err != nil {
+		if errors.Is(err, redis.Nil) {
+			return 0, ErrNotFound
+		}
+
+		return 0, err
+	}
+
+	return seq, nil
 }

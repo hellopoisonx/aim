@@ -43,6 +43,7 @@ type PushEvent struct {
 	tracing.TraceContextFields
 
 	MessageID        int64       `json:"message_id"`
+	IsSystem         bool        `json:"is_system,omitempty"`
 	ConversationID   int64       `json:"conversation_id"`
 	ConversationType string      `json:"conversation_type"`
 	MessageType      string      `json:"message_type"`
@@ -71,6 +72,7 @@ type OfflinePushEvent struct {
 	tracing.TraceContextFields
 
 	MessageID        int64       `json:"message_id"`
+	IsSystem         bool        `json:"is_system,omitempty"`
 	ConversationID   int64       `json:"conversation_id"`
 	ConversationType string      `json:"conversation_type"`
 	MessageType      string      `json:"message_type"`

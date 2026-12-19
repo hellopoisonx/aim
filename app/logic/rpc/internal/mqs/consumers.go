@@ -15,6 +15,11 @@ func Consumers(ctx context.Context, svcCtx *svc.ServiceContext) []service.Servic
 
 	var services []service.Service
 	services = rocketmq.RegisterConsumer(ctx, services, "archive", cfg.ArchiveConsumerConf, NewArchiveConsumer(ctx, svcCtx).Consume)
+	// Group system messages arrive on their own transactional topic (a
+	// transactional topic cannot be FIFO) but reuse the archive handler, so
+	// they allocate a seq, warm the timeline window and publish the timeline
+	// event exactly like user messages.
+	services = rocketmq.RegisterConsumer(ctx, services, "system message archive", cfg.SystemMessageConsumerConf, NewArchiveConsumer(ctx, svcCtx).Consume)
 	services = rocketmq.RegisterConsumer(ctx, services, "user created", cfg.UserCreatedConsumerConf, NewUserCreatedConsumer(ctx, svcCtx).Consume)
 
 	// The bot-webhook consumer shares the delivery topic with the archive

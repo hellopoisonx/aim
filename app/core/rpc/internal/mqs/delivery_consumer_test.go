@@ -386,3 +386,59 @@ func TestDeliveryConsumer_DirectConversationIgnoresGroupThreshold(t *testing.T) 
 	batch := decodeBatch(t, producer, 0)
 	require.Len(t, batch.Events, 2)
 }
+
+func TestDeliveryConsumer_SystemMessagePushesExplicitTargetsAsFullBody(t *testing.T) {
+	producer := &fakePushProducer{}
+	consumer := newDeliveryConsumerWithThreshold(producer, &fakeConversationClient{
+		memberIDs:        []int64{100, 200, 300},
+		conversationType: "group",
+	}, 3)
+
+	event := events.TransferEvent{
+		MessageID:      600,
+		ConversationID: 900,
+		SenderID:       0,
+		MessageType:    "system",
+		Content:        `{"event":"member_removed"}`,
+		Timestamp:      1700000000000,
+		IsSystem:       true,
+		// The removed member is no longer a conversation member but must still
+		// receive the notification.
+		TargetUserIDs: []int64{100, 200, 400},
+	}
+
+	require.NoError(t, consumer.Consume(context.Background(), "900", transferEventValue(t, event)))
+	require.Len(t, producer.messages, 1, "system messages keep full-body fan-out at every group size")
+
+	batch := decodeBatch(t, producer, 0)
+	require.Len(t, batch.Events, 1)
+	push := batch.Events[0]
+	require.True(t, push.IsSystem)
+	require.Equal(t, "system", push.MessageType)
+	require.Zero(t, push.SenderID)
+	require.Equal(t, `{"event":"member_removed"}`, push.Content)
+	require.Equal(t, []int64{100, 200, 400}, push.MemberIDs, "recipients come from target_user_ids, not the member list")
+	require.Zero(t, push.TimelineCursor)
+	require.NotNil(t, push.SenderInfo)
+}
+
+func TestDeliveryConsumer_SystemMessageSurvivesConversationLookupFailure(t *testing.T) {
+	producer := &fakePushProducer{}
+	consumer := newDeliveryConsumer(producer, &fakeConversationClient{err: errors.New("logic unavailable")})
+
+	event := events.TransferEvent{
+		MessageID:      601,
+		ConversationID: 900,
+		MessageType:    "system",
+		Content:        `{"event":"group_dismissed"}`,
+		IsSystem:       true,
+		TargetUserIDs:  []int64{100, 200},
+	}
+
+	require.NoError(t, consumer.Consume(context.Background(), "900", transferEventValue(t, event)))
+	require.Len(t, producer.messages, 1)
+	batch := decodeBatch(t, producer, 0)
+	require.Len(t, batch.Events, 1)
+	require.Equal(t, []int64{100, 200}, batch.Events[0].MemberIDs)
+	require.Equal(t, "group", batch.Events[0].ConversationType)
+}

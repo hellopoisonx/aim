@@ -328,7 +328,8 @@ core/gateway 镜像与第二轮相同）。结论分两块：
 - `timelinePageFromWindow` 的窗口命中固定返回 `HasMore=true`（为了兜住归档与预热
   之间的毫秒级空窗），客户端因此每次拉取后都要多发一次请求回源确认；
   这让开缓存时 `xact_commit` 只降 17%（查询次数没少，只是不再取回行）。
-  把 `HasMore` 改成按窗口最新 seq 与请求游标比较即可消掉这次额外往返。
+  （2026-12-20 已修复：系统消息并入同一归档路径，窗口新增归档高水位，
+  `HasMore` 改为 `next_cursor < latest`，高水位缺失/落后时回退数据库。）
 - 游标帧到达客户端的比例极低（群 200 并发 16 期望 63,680 帧，实测只到 2,468–3,057 帧），
   开/关缓存都一样，说明网关/客户端侧对游标帧做了合并；消息本身不丢
   （拉取按游标批量取回，可见率 100%），但“帧/s”这个指标在游标模式下已经不可比。
@@ -450,6 +451,7 @@ python dev-tool/fixtures/generate_fixtures.py --count 5000   # 自定义数量
 
 ## 最近变更
 
+- 2026-12-20: 时间线窗口新增归档高水位（`prefix:conv:latest`，单调推进），系统消息并入 `ArchiveConsumer`/`DeliveryConsumer` 同一路径，窗口命中不再固定 `HasMore=true`；高水位缺失或落后时回退数据库。详见 `skills/aim-logic-domain/references/detail.md` §时间线 seq 与游标拉取。
 - 2026-12-19: 新增 `dev-tool/bench/mixed_bench.py` 读写混合压测脚本：模拟大群客户端「收到时间线游标 → 按游标拉时间线」，用统一的「消息可见」口径与纯写扩散 A/B 对照（`--threshold` 需与服务端 `core.GroupFanoutThreshold` 一致）；`ws_pb2.py` 重新生成以支持 `FRAME_TYPE_PUSH_TIMELINE_CURSOR`/`PushTimelineCursorPayload`，`aim_test.py` 新增 `RESTClient.get_timeline()`。实测结论见下方「读写混合压测」小节。
 - 2026-12-19: 复测「时间线正文缓存预热」后的读写混合性能（第三轮）：A/B（每阶段独立进程）显示端到端延迟无改进，但 `aim_logic` 库的 `tup_returned`/`tup_fetched` 下降 72%/85%；同时记录整轮矩阵压测会撞 gateway 用户限流（100 次/60s）与 auth `AccessTTL: 5m` 的方法学坑，以及窗口命中固定 `HasMore=true` 导致每次拉取多一次回源请求的问题。详见「第三轮」小节。
 - 2026-11-06: 新增 `dev-tool/bench/fanout_bench.py` 写扩散压测脚本：阶梯扫描群规模/并发发送者，按投递 P95、送达率、发送错误率判定性能拐点，支持 `group`/`concurrency`/`matrix` 三种模式与 JSON 报告导出。

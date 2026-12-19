@@ -24,4 +24,12 @@ type TransferEvent struct {
 	ClientMsgID    string   `json:"client_msg_id"`
 	Mentions       []string `json:"mentions"`
 	Timestamp      int64    `json:"timestamp"`
+
+	// IsSystem marks a group system message authored by the server. It rides
+	// the same archive and delivery path as a user message; the archive step
+	// allocates its timeline seq and warms the window before any push goes out.
+	IsSystem bool `json:"is_system,omitempty"`
+	// TargetUserIDs names the recipients of a system message when they differ
+	// from the current members (a removed or departed member is still notified).
+	TargetUserIDs []int64 `json:"target_user_ids,omitempty"`
 }

@@ -206,11 +206,28 @@ func (s *ConversationService) withStore(ctx context.Context, fn func(store Conve
 //
 // The payload must therefore be complete before the transaction starts: the
 // half message body is fixed at send time.
-func (s *ConversationService) inTxWithEvent(ctx context.Context, payload events.ConversationEvent, fn func(tx ConversationStore) error) error {
-	runner, ok := s.txRunner.(TransactionalConversationTxRunner)
-	if !ok || s.eventTopic == "" {
+func (s *ConversationService) transactionalEventsEnabled() bool {
+	if s.eventTopic == "" {
+		return false
+	}
+
+	_, ok := s.txRunner.(TransactionalConversationTxRunner)
+	return ok
+}
+
+// inTxWithEvent runs fn inside a database transaction and publishes payload as
+// a transactional event in the same commit. Without a transactional runner it
+// degrades to a plain transaction and no event is published.
+//
+// The payload must therefore be complete before the transaction starts: the
+// half message body is fixed at send time. Both user messages and system
+// messages publish through this path, so the shared archive consumer owns the
+// timeline seq, the window warm and the timeline event.
+func (s *ConversationService) inTxWithEvent(ctx context.Context, payload events.TransferEvent, fn func(tx ConversationStore) error) error {
+	if !s.transactionalEventsEnabled() {
 		return s.InTx(ctx, fn)
 	}
+	runner := s.txRunner.(TransactionalConversationTxRunner)
 
 	payload.TraceContextFields = tracing.InjectTraceContext(ctx)
 	body, err := json.Marshal(payload)
@@ -273,8 +290,14 @@ func (s *ConversationService) buildSystemMessage(event string, operatorID int64,
 }
 
 // insertSystemMessageTx writes the group system message and publishes its
-// conversation event in one transaction. contentTargetIDs are named in the
-// message body, notifyTargetIDs receive the event.
+// transfer event in one transaction. contentTargetIDs are named in the message
+// body, notifyTargetIDs receive the event.
+//
+// With transactional publishing configured, the mutation and the event commit
+// together and the system message travels the same path as a user message:
+// the archive consumer allocates its seq, warms the timeline window and
+// publishes the timeline event. Without transactional publishing the message is
+// inserted inside the mutation transaction so local runs keep a record.
 func (s *ConversationService) insertSystemMessageTx(ctx context.Context, conversationID, operatorID int64, event string, contentTargetIDs, notifyTargetIDs []int64, mutate func(ConversationStore) error) error {
 	messageID, err := s.idGen.NextID()
 	if err != nil {
@@ -282,7 +305,33 @@ func (s *ConversationService) insertSystemMessageTx(ctx context.Context, convers
 	}
 
 	content := s.buildSystemMessage(event, operatorID, contentTargetIDs)
-	return s.inTxWithEvent(ctx, events.ConversationEvent{
+
+	if !s.transactionalEventsEnabled() {
+		var seq int64
+		err = s.InTx(ctx, func(tx ConversationStore) error {
+			if err := mutate(tx); err != nil {
+				return err
+			}
+
+			var insertErr error
+			seq, _, insertErr = tx.InsertMessage(ctx, orm.Message{
+				ID:             messageID,
+				ConversationID: conversationID,
+				SenderID:       0,
+				MessageType:    MessageTypeSystem,
+				Content:        content,
+			})
+			return insertErr
+		})
+		if err != nil {
+			return err
+		}
+
+		s.recordTimelineLatest(ctx, conversationID, seq)
+		return nil
+	}
+
+	return s.inTxWithEvent(ctx, events.TransferEvent{
 		MessageID:      messageID,
 		ConversationID: conversationID,
 		SenderID:       0,
@@ -290,23 +339,8 @@ func (s *ConversationService) insertSystemMessageTx(ctx context.Context, convers
 		Content:        string(content),
 		TargetUserIDs:  notifyTargetIDs,
 		Timestamp:      time.Now().UnixMilli(),
-	}, func(tx ConversationStore) error {
-		if err := mutate(tx); err != nil {
-			return err
-		}
-
-		if _, _, err := tx.InsertMessage(ctx, orm.Message{
-			ID:             messageID,
-			ConversationID: conversationID,
-			SenderID:       0,
-			MessageType:    MessageTypeSystem,
-			Content:        content,
-		}); err != nil {
-			return err
-		}
-
-		return nil
-	})
+		IsSystem:       true,
+	}, mutate)
 }
 
 func (s *ConversationService) memberRole(ctx context.Context, conversationID, userID int64) (sharedconversation.Role, error) {
@@ -649,6 +683,7 @@ func (s *ConversationService) GetConversationTimeline(ctx context.Context, conve
 	// The database read warms the window as well: the next member of the group
 	// then pulls the same rows from Redis.
 	s.warmTimelineWindow(ctx, messages)
+	s.recordTimelineLatest(ctx, conversationID, conv.LastSeq)
 
 	page := TimelinePage{
 		Messages:     messages,
@@ -666,11 +701,11 @@ func (s *ConversationService) GetConversationTimeline(ctx context.Context, conve
 // timelinePageFromWindow serves a timeline read from the warmed window.
 //
 // The window must cover the requested range without a hole: a gap means the
-// window lost a message, and the database is the only safe source then. A
-// window hit reports has_more=true on purpose: the archive commit and the
-// warm that follows it leave a millisecond wide window where the database
-// already holds a message the window does not know yet. One extra pull, which
-// falls back to the database, closes that gap.
+// window lost a message, and the database is the only safe source then.
+// has_more compares the page against the archived high-water mark the archive
+// and database reads record on the window, so a steady-state read answers
+// without a follow-up database round trip. A missing or lagging mark falls back
+// to the database instead of guessing.
 func (s *ConversationService) timelinePageFromWindow(ctx context.Context, conversationID int64, afterSeq int64, limit int32) (TimelinePage, bool) {
 	if s.timelineCache == nil {
 		return TimelinePage{}, false
@@ -685,7 +720,7 @@ func (s *ConversationService) timelinePageFromWindow(ctx context.Context, conver
 		return TimelinePage{}, false
 	}
 
-	messages, newestSeq, err := s.timelineCache.Range(ctx, conversationID, afterSeq, limit)
+	messages, _, err := s.timelineCache.Range(ctx, conversationID, afterSeq, limit)
 	if err != nil {
 		if !errors.Is(err, sharedcache.ErrNotFound) {
 			logc.Alert(ctx, fmt.Sprintf("timeline window read failed for conversation %d: %v", conversationID, err))
@@ -703,11 +738,22 @@ func (s *ConversationService) timelinePageFromWindow(ctx context.Context, conver
 	}
 
 	next := messages[len(messages)-1].Seq
+	latest, err := s.timelineCache.Latest(ctx, conversationID)
+	if err != nil {
+		if !errors.Is(err, sharedcache.ErrNotFound) {
+			logc.Alert(ctx, fmt.Sprintf("timeline window high-water read failed for conversation %d: %v", conversationID, err))
+		}
+		return TimelinePage{}, false
+	}
+	if latest < next {
+		return TimelinePage{}, false
+	}
+
 	return TimelinePage{
 		Messages:     messages,
 		NextCursor:   next,
-		LatestCursor: newestSeq,
-		HasMore:      true,
+		LatestCursor: latest,
+		HasMore:      next < latest,
 	}, true
 }
 
@@ -726,6 +772,22 @@ func (s *ConversationService) warmTimelineWindow(ctx context.Context, messages [
 				logc.Errorf(ctx, "failed to mark conversation %d dirty: %v", msg.ConversationID, markErr)
 			}
 			return
+		}
+	}
+}
+
+// recordTimelineLatest stores the conversation's archived high-water seq on
+// the window. A window hit uses it to answer has_more without a database round
+// trip; a failed write only costs the next read a database fallback.
+func (s *ConversationService) recordTimelineLatest(ctx context.Context, conversationID, seq int64) {
+	if s.timelineCache == nil || seq <= 0 {
+		return
+	}
+
+	if err := s.timelineCache.SetLatest(ctx, conversationID, seq); err != nil {
+		logc.Alert(ctx, fmt.Sprintf("failed to record timeline high-water for conversation %d: %v", conversationID, err))
+		if markErr := s.timelineCache.MarkDirty(ctx, conversationID); markErr != nil {
+			logc.Alert(ctx, fmt.Sprintf("failed to mark conversation %d dirty: %v", conversationID, markErr))
 		}
 	}
 }

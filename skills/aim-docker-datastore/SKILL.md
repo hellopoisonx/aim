@@ -239,7 +239,7 @@ aim_redis({ action: "scan", pattern: "*presence*" })
 
 - topic：`aim-conversation-events`
 - producer：logic `ConversationEventProducerConf`
-- consumer group：`aim-core-conversation-events`
+- consumer group：`aim-core-conversation-events`（DeliveryConsumer 全量推送正文）、`aim-logic-system-message`（复用 ArchiveConsumer 归档/预热/发布时间线事件）
 
 推荐工具顺序：
 

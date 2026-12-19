@@ -17,7 +17,7 @@
 
 ## Push Pipeline（core → gateway）
 
-1. `DeliveryConsumer` 消费 `aim-message-transfer`，查成员快照与 `conversation_type`。
+1. `DeliveryConsumer` 消费 `aim-message-transfer`，查成员快照与 `conversation_type`。同组的 `ConversationEventConsumerConf` 也用同一个 `DeliveryConsumer` 处理器消费 `aim-conversation-events` 的系统消息事件（`is_system=true` + `target_user_ids`，始终全量正文推送，会话查询失败也能推送）。
 2. `push.PartitionMembers` 对每个成员调用 `PresenceStore.IsUserOnline`，把在线成员按 `GatewayNodes` 得到的 node 分组，离线成员单独收集；presence 查询失败直接返回错误让 broker 重投。
 3. 每个 node 生成一个 `events.GatewayPushBatch`：单聊按该 node 的在线成员逐人放入 `PushEvent`（`target_user_id`），群聊放一条共享 `PushEvent`（`member_ids` 为该 node 的在线成员）；批次消息的 RocketMQ tag 为 node id，Key/ShardingKey 仍为 `conversation_id`。
 4. 离线成员（跳过发送者）每个发布一条 `events.OfflinePushEvent` 到 NORMAL topic `aim-offline-push`，Key 为 `target_user_id`，不走 WS 链路。
@@ -46,9 +46,9 @@ go test ./app/gateway/api/internal/mqs/...
 
 成员数 `< GroupFanoutThreshold`（默认 50）的群聊和全部单聊继续由 `DeliveryConsumer` 写扩散完整正文。`group` 成员数 `>= 阈值` 时走游标推送：
 
-1. `DeliveryConsumer` 解析成员后调用 `push.WriteFanout`，结果为 false 直接返回，不查 sender、不发布 `aim-gateway-push`。
+1. `DeliveryConsumer` 解析成员后调用 `push.WriteFanout`，结果为 false 直接返回，不查 sender、不发布 `aim-gateway-push`；系统消息（`is_system=true`）跳过该阈值判定，始终全量推送正文。
 2. logic `ArchiveConsumer` 在归档事务中分配每会话 `seq`（`UPDATE conversations SET last_seq = last_seq + 1 ... RETURNING last_seq`）并写入 `messages.seq`，提交后对 `group` 会话发布 `events.TimelineEvent` 到 NORMAL topic `aim-timeline-events`。
-3. core `TimelineConsumer` 消费该 topic，再次用 `push.WriteFanout` 判定：阈值以下跳过；阈值以上调用 `push.PartitionMembers` 按在线状态与 node 分组，每个 node 发布一个 `GatewayPushBatch`，其中 `PushEvent` 的 `MemberIDs` 为该 node 的在线成员、`TimelineCursor` 为该消息的 `seq`、`Content` 为空，`MessageID/SenderID/MessageType/SentAt/SourceDeviceID` 作为预览元数据；离线成员（跳过发送者）发布 `OfflinePushEvent` 到 `aim-offline-push`。
+3. core `TimelineConsumer` 消费该 topic（跳过 `message_type=system` 的系统消息），再次用 `push.WriteFanout` 判定：阈值以下跳过；阈值以上调用 `push.PartitionMembers` 按在线状态与 node 分组，每个 node 发布一个 `GatewayPushBatch`，其中 `PushEvent` 的 `MemberIDs` 为该 node 的在线成员、`TimelineCursor` 为该消息的 `seq`、`Content` 为空，`MessageID/SenderID/MessageType/SentAt/SourceDeviceID` 作为预览元数据；离线成员（跳过发送者）发布 `OfflinePushEvent` 到 `aim-offline-push`。
 4. gateway `PushConsumer` 按自身 node id tag 只消费本节点批次，再按 `TimelineCursor != 0` 分流到 `DeliverLocalCursor`，单次编码、按 `member_ids` 本地扇出并跳过发送方源设备，发出 `FRAME_TYPE_PUSH_TIMELINE_CURSOR`。
 
 阈值判定在两条链路各执行一次，成员快照来自同一份 5s 缓存；成员数恰在跨越阈值的窗口内变化时，客户端重连后按 `GET /api/conversations` 的 `timeline_cursor` 补拉即可恢复。

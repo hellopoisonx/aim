@@ -53,7 +53,8 @@ ReadReceiptConsumerConf:
   Group: aim-core-read-receipt
   Topic: aim-read-receipt-events
   Concurrency: 1
-# 群管理系统消息消费者：消费 logic 发布的群变更事件并推送到目标用户所在 Gateway。
+# 群管理系统消息消费者：用 DeliveryConsumer 消费系统消息 TransferEvent，按 target_user_ids
+# 全量推送正文（is_system=true），与用户消息共用同一套投递处理器和 PushEvent 模型。
 ConversationEventConsumerConf:
   Name: core-conversation-event-consumer
   Endpoint: rocketmq-proxy:8081

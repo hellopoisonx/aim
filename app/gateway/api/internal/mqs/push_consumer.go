@@ -74,6 +74,7 @@ func (c *PushConsumer) Consume(ctx context.Context, key string, value string) er
 func deliverPushEvent(ctx context.Context, gateway *ws.GatewayServer, event events.PushEvent) error {
 	req := &gwpb.PushMessageReq{
 		MessageId:        event.MessageID,
+		IsSystem:         event.IsSystem,
 		ConversationId:   event.ConversationID,
 		ConversationType: event.ConversationType,
 		MessageType:      event.MessageType,

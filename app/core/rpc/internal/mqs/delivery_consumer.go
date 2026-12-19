@@ -64,13 +64,24 @@ func (c *DeliveryConsumer) Consume(ctx context.Context, key string, value string
 
 	memberIDs, conversationType, err := c.resolveConversation(ctx, event)
 	if err != nil {
-		span.RecordError(err)
-		return err
+		if !event.IsSystem {
+			span.RecordError(err)
+			return err
+		}
+		// A system message carries its own recipients and only exists in groups,
+		// so a failed conversation lookup must not drop the notification.
+		conversationType = string(sharedconversation.TypeGroup)
+	}
+
+	if event.IsSystem && len(event.TargetUserIDs) > 0 {
+		memberIDs = event.TargetUserIDs
 	}
 
 	// A group at or above the threshold gets a cursor from TimelineConsumer
 	// once the message is archived; the sender lookup below would be wasted.
-	if !push.WriteFanout(conversationType, len(memberIDs), c.svcCtx.Config.GroupFanoutThreshold) {
+	// System messages always keep full-body fan-out: their recipients include
+	// members who already left and could not pull the timeline.
+	if !event.IsSystem && !push.WriteFanout(conversationType, len(memberIDs), c.svcCtx.Config.GroupFanoutThreshold) {
 		logc.Infof(ctx, "conversation %d has %d members (threshold %d): delivery consumer skips write fan-out, the timeline consumer pushes a cursor",
 			event.ConversationID, len(memberIDs), c.svcCtx.Config.GroupFanoutThreshold)
 		return nil
@@ -84,6 +95,7 @@ func (c *DeliveryConsumer) Consume(ctx context.Context, key string, value string
 	base := events.PushEvent{
 		TraceContextFields: tracing.InjectTraceContext(ctx),
 		MessageID:          event.MessageID,
+		IsSystem:           event.IsSystem,
 		ConversationID:     event.ConversationID,
 		ConversationType:   conversationType,
 		MessageType:        event.MessageType,

@@ -45,10 +45,10 @@
 ```
 
 - **先发 half message**：事件体（含 `target_user_ids`）在事务开启前就已确定，因此收件人列表来自事务前的成员读取
-- **同一本地事务**：成员变更 + 插入系统消息 + 写 `event_journal`（`event_uid = conversation.event:<message_id>`）
+- **同一本地事务**：成员变更 + 写 `event_journal`（`event_uid = conversation.event:<message_id>`）；事务消息载荷为 `events.TransferEvent`（`is_system=true` + `target_user_ids`），系统消息不再在事务内 `tx.InsertMessage`，而是由 `SystemMessageConsumerConf` 复用 `ArchiveConsumer` 归档（分配 `seq` → 预热时间线窗口 → 发布 `TimelineEvent`）；未配置事务消息时保留事务内直插的降级路径
 - **事务提交后**：commit half message；commit 丢失由 broker 回查 `event_journal` 决定，逻辑侧不再有发件箱轮询
-- **Core 消费**：`ConversationEventConsumer` 消费事件，通过 Gateway PushMessage 推送给每个 target_user_id
-- **is_system**：`PushMessageReq.is_system = true` 区分群变更消息和普通消息
+- **Core 消费**：`DeliveryConsumer` 消费 `aim-conversation-events`（与用户消息同一处理器），按 `target_user_ids` 全量推送正文（不受大群阈值限制），`PushEvent`/`OfflinePushEvent` 携带 `is_system=true`；`TimelineConsumer` 跳过系统消息
+- **is_system**：`PushMessageReq.is_system = true`（经 `PushEvent.IsSystem` 透传）区分群变更消息和普通消息
 
 ### 数据库迁移
 
@@ -133,8 +133,10 @@ ConversationEventProducerConf:
 
 - `messages.seq` 是每会话递增的时间线位置，`conversations.last_seq` 是当前高水位。二者由 `018_conversation_timeline.sql` 创建并按消息 `id`（Snowflake，时间有序）回填。
 - `dao.Store.InsertMessage` 在一个事务内完成：按 `message.ID` 查已有行（命中返回已分配的 `seq` 与 `conversation_type`，保证重投幂等）→ `UPDATE conversations SET last_seq = last_seq + 1 WHERE id = ? RETURNING last_seq, conversation_type`（会话不存在返回 `ErrNotFound` 回滚）→ 写入 `messages.seq`。
-- `dao.Store.ArchiveMessage` 包装 `WithTx` + `InsertMessage`，供 `ArchiveConsumer` 使用；`ConversationService` 在既有事务内直接调用 `tx.InsertMessage`（群系统消息同样获得 `seq`）。
-- `ArchiveConsumer` 归档成功后，仅当会话类型为 `group` 时发布 `events.TimelineEvent{conversation_id, seq, message_id, sender_id, message_type, sent_at, device_id, trace}` 到 `aim-timeline-events`；发布失败返回 error，broker 重投时幂等不重复分配 `seq`。
-- `ConversationService.GetConversationTimeline(ctx, conversationID, afterSeq, limit)` 读取 `seq > afterSeq` 的消息（`ListMessagesAfterSeq`，`seq ASC`），`latest_cursor` 直查 `store.GetConversation` 绕过 `convCache`，避免缓存 TTL 内陈旧 `last_seq` 造成 `has_more` 误判；`next_cursor` 为最后一条 `seq`（空页保持 `afterSeq`），`has_more = next_cursor < latest_cursor`。
+- `dao.Store.ArchiveMessage` 包装 `WithTx` + `InsertMessage`，供 `ArchiveConsumer` 使用（用户消息与系统消息共用）；只有未配置事务消息发布时 `ConversationService` 才在群管理事务内直接 `tx.InsertMessage`，配置事务消息后系统消息同样由 `ArchiveConsumer` 落库并分配 `seq`。
+- `ArchiveConsumer` 归档成功后对所有会话预热时间线窗口并写高水位 `SetLatest(seq)`（仅 `group` 会话发布 `events.TimelineEvent{conversation_id, seq, message_id, sender_id, message_type, sent_at, device_id, trace}` 到 `aim-timeline-events`）；发布失败返回 error，broker 重投时幂等不重复分配 `seq`。预热失败或高水位写失败会 `MarkDirty`。
+- `ConversationService.GetConversationTimeline(ctx, conversationID, afterSeq, limit)` 读取 `seq > afterSeq` 的消息（`ListMessagesAfterSeq`，`seq ASC`）；DB 回源时 `latest_cursor` 直查 `store.GetConversation` 绕过 `convCache`，回填窗口后 `SetLatest(conv.LastSeq)`。窗口命中要求 seq 连续且存在高水位（`Latest`），`has_more = next_cursor < latest`，高水位缺失或落后于页尾时回退 DB；DB 路径仍是 `has_more = next_cursor < latest_cursor`，空页保持 `afterSeq`。
 - `GetConversationTimelineLogic` 填 `sender_info`（复用 `senderInfoForUser`）与 `seq`，不填 `read_details`（大群下 O(成员数×消息数)）；`is_system` 判定与 history 一致。
 - 配置：`TimelineProducerConf`（Group `aim-logic-timeline`，Topic `aim-timeline-events`），`ServiceContext.StartTimelineProducer/StopTimelineProducer` 在 `logic.go` 挂接生命周期，未配置时 producer 为 nil 只记录 alert。
+
+- 配置：`SystemMessageConsumerConf`（Group `aim-logic-system-message`，Topic `aim-conversation-events`）注册同一 `ArchiveConsumer`；`app/logic/rpc/etc/logic.yaml`、`deploy/config/{local,bench,prod.example}/logic.yaml` 与 `bot_sdk/testdata/integration/etc/logic.yaml` 均已配置。

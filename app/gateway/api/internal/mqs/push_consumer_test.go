@@ -218,6 +218,24 @@ func TestPushConsumer_DropsBatchForAnotherNode(t *testing.T) {
 	expectNoFrame(t, client)
 }
 
+func TestPushConsumer_PropagatesIsSystem(t *testing.T) {
+	consumer, manager := newPushFixture(t)
+
+	client := connectLocal(t, manager, 100, "device-a")
+	t.Cleanup(client.close)
+
+	event := directPushEvent(100, 0, "")
+	event.IsSystem = true
+	event.MessageType = "system"
+	event.Content = `{"event":"member_joined"}`
+
+	require.NoError(t, consumer.Consume(context.Background(), "500", batchValue(t, testGatewayNodeID, event)))
+
+	push, _ := readPush(t, client)
+	require.True(t, push.GetIsSystem())
+	require.Equal(t, "system", push.GetMessageType())
+}
+
 func TestPushConsumer_GroupEventFansOutToLocalMembers(t *testing.T) {
 	consumer, manager := newPushFixture(t)
 
