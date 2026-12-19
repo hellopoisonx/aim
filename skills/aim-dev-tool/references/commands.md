@@ -594,3 +594,32 @@ python dev-tool/bench/mixed_bench.py --mode group --group-sizes 200 --senders 8 
 附带问题：拉取是 REST 请求，计入 gateway 用户限流（100 次/60s），
 矩阵里实测出现 193/196 次 `[42900]`（群 50 并发 8/16），并导致可见率掉到 95.6%/96.3%
 （旧矩阵全部阶段都是 100% 送达）。
+
+
+### 第三轮：时间线正文缓存预热后的复测（2026-12-19 晚）
+
+缓存开关在 logic 配置里：`deploy/config/local/logic.yaml` → `TimelineCache.Disabled`
+（改完 `docker compose ... up -d aim-logic` 生效）。开关粒度是整个 logic 实例，
+所以 A/B 要分组跑，不要在同一实例上来回切。
+
+推荐用「每阶段独立进程」做 A/B，避免整轮矩阵撞上限流与 token 过期：
+
+```bash
+# 单个阶段一个进程（全新用户池 → 全新 token 与配额窗口）
+python dev-tool/bench/mixed_bench.py --mode concurrency \
+    --group-size 200 --concurrency 16 --messages 20 --threshold 50 \
+    --settle 25 --output /tmp/ab_on_g200_c16.json
+```
+
+数据库侧收益（群 200 / 16 发送者 / 320 条 / 200 成员，`pg_stat_reset()` 后统计）：
+
+| 指标 | 关缓存 | 开缓存 | 变化 |
+|------|--------|--------|------|
+| `messages` 索引扫描 | 1,996 | 1,574 | −21% |
+| `tup_returned` | 480,819 | 135,766 | −72% |
+| `tup_fetched` | 16,817 | 2,581 | −85% |
+| `xact_commit` | 5,278 | 4,379 | −17% |
+
+端到端延迟无改进：拉取 p95 关/开都是 18–25ms，可见 p95 差异在噪声内
+（群 200 并发 16：1,020ms 关 / 1,135ms 开）。瓶颈在游标推送侧，不在时间线读。
+细节与两个实现问题见 `skills/aim-dev-tool/SKILL.md` 的「第三轮」小节。

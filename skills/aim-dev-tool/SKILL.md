@@ -277,6 +277,62 @@ python dev-tool/bench/mixed_bench.py --mode group --group-sizes 200 --senders 8 
 （旧矩阵全部阶段都是 100% 送达）。
 
 
+### 第三轮：加了「时间线正文缓存预热」之后的复测（2026-12-19 晚）
+
+`feat(logic): 大群读扩散预热消息正文缓存` 之后重跑同一套压测（logic 换成新镜像，
+core/gateway 镜像与第二轮相同）。结论分两块：
+
+**1) 数据库读压力明显下降（这是缓存的真实收益）**
+
+重负载同参数对比（群 200、16 发送者 × 20 条 = 320 条、200 成员在线，
+`pg_stat_reset()` 后单独统计 `aim_logic` 库）：
+
+| 指标 | 关缓存 | 开缓存 | 变化 |
+|------|--------|--------|------|
+| `messages` 表索引扫描次数 | 1,996 | 1,574 | −21% |
+| `tup_returned`（返回行数） | 480,819 | 135,766 | **−72%** |
+| `tup_fetched`（实际取回行数） | 16,817 | 2,581 | **−85%** |
+| `blks_hit`（命中缓冲块） | 102,736 | 28,523 | −72% |
+| `xact_commit` | 5,278 | 4,379 | −17% |
+
+**2) 端到端延迟没有可测量的改进**
+
+每个阶段单独起一个进程（全新用户池、全新 token 与配额窗口）做 A/B：
+
+| 群规模 | 并发 | 关缓存可见 p95 | 开缓存可见 p95 | 关缓存拉取 p95 | 开缓存拉取 p95 | 关/开 拉取次数 |
+|--------|------|---------------|---------------|---------------|---------------|---------------|
+| 50 | 4 | 498ms | 465ms | 21.3ms | 20.8ms | 691 / 734 |
+| 100 | 4 | 609ms | 639ms | 20.4ms | 22.9ms | 934 / 821 |
+| 100 | 16 | 2,644ms | 2,421ms | 25.1ms | 24.4ms | 2,090 / 2,405 |
+| 200 | 4 | 962ms | 891ms | 19.2ms | 18.4ms | 1,248 / 1,465 |
+| 200 | 16 | 1,020ms | 1,135ms | 18.5ms | 19.1ms | 4,802 / 4,522 |
+
+拉取延迟两边都在 18–25ms，说明时间线读并不是瓶颈（DB 读的是几十行，全在 buffer 里），
+瓶颈在「归档 → 时间线事件 → 游标推送 → 客户端拉取」这条链的推送侧
+（群 200 并发 16 时游标帧到达 p95 仍有 4.0–4.4s）。缓存把 DB 读省掉了，
+但省下的时间不在关键路径上。
+
+**矩阵对比（第二轮 vs 第三轮）不能直接用来看缓存**：整轮矩阵跑 20 个阶段、
+同一个 4 个发送者用户连续发消息，会撞上两处服务端约束：
+
+- gateway 用户限流 100 次/60s（REST 拉取和 WS 发消息都算）→ `[42900]`
+  导致可见率掉到 80%–99%，个别阶段整段消息被拒（`ack_errors`=20，可见率 0%）；
+- auth `AccessTTL: 5m` → 长跑后 token 过期，阶段直接失败（`建群失败: token expired`）。
+
+阶段隔离（每阶段独立进程）后，即使**关掉缓存**，群 100 并发 16 的可见 p95 也从
+第二轮矩阵的 3,970ms 降到 2,644ms——说明矩阵里的“大幅提升”主要来自方法学，
+不是缓存。
+
+**顺带发现的两个实现问题**
+
+- `timelinePageFromWindow` 的窗口命中固定返回 `HasMore=true`（为了兜住归档与预热
+  之间的毫秒级空窗），客户端因此每次拉取后都要多发一次请求回源确认；
+  这让开缓存时 `xact_commit` 只降 17%（查询次数没少，只是不再取回行）。
+  把 `HasMore` 改成按窗口最新 seq 与请求游标比较即可消掉这次额外往返。
+- 游标帧到达客户端的比例极低（群 200 并发 16 期望 63,680 帧，实测只到 2,468–3,057 帧），
+  开/关缓存都一样，说明网关/客户端侧对游标帧做了合并；消息本身不丢
+  （拉取按游标批量取回，可见率 100%），但“帧/s”这个指标在游标模式下已经不可比。
+
 ## 架构
 
 ```
@@ -395,6 +451,7 @@ python dev-tool/fixtures/generate_fixtures.py --count 5000   # 自定义数量
 ## 最近变更
 
 - 2026-12-19: 新增 `dev-tool/bench/mixed_bench.py` 读写混合压测脚本：模拟大群客户端「收到时间线游标 → 按游标拉时间线」，用统一的「消息可见」口径与纯写扩散 A/B 对照（`--threshold` 需与服务端 `core.GroupFanoutThreshold` 一致）；`ws_pb2.py` 重新生成以支持 `FRAME_TYPE_PUSH_TIMELINE_CURSOR`/`PushTimelineCursorPayload`，`aim_test.py` 新增 `RESTClient.get_timeline()`。实测结论见下方「读写混合压测」小节。
+- 2026-12-19: 复测「时间线正文缓存预热」后的读写混合性能（第三轮）：A/B（每阶段独立进程）显示端到端延迟无改进，但 `aim_logic` 库的 `tup_returned`/`tup_fetched` 下降 72%/85%；同时记录整轮矩阵压测会撞 gateway 用户限流（100 次/60s）与 auth `AccessTTL: 5m` 的方法学坑，以及窗口命中固定 `HasMore=true` 导致每次拉取多一次回源请求的问题。详见「第三轮」小节。
 - 2026-11-06: 新增 `dev-tool/bench/fanout_bench.py` 写扩散压测脚本：阶梯扫描群规模/并发发送者，按投递 P95、送达率、发送错误率判定性能拐点，支持 `group`/`concurrency`/`matrix` 三种模式与 JSON 报告导出。
 - 2026-11-05: 目录重组：`e2e/`（`aim_test.py`、`rl_smoke.py`）、`bench/`（`benchmark.py`、PowerShell 包装）、`fixtures/`（`generate_fixtures.py`）、`pb/`（唯一一份 protobuf stub，由 `shared/proto/ws/ws.proto` 生成）。删除 `dev-tool/docker-compose.yaml`、`dev-tool/etc/`、`dev-tool/deploy/prometheus.yml` 与两份过期报告：压测环境改为叠加 `deploy/compose/bench.yaml`，端口不再 +10000 偏移。`ws_pb2.py` 重新生成后 `ReadReceiptPayload` 字段名恢复为 `last_read_message_id`。
 - 2026-06-03: 压测环境基础设施从 Nacos 切到 etcd。`dev-tool/docker-compose.yaml` 的 `bench-nacos` 服务改为 `bench-etcd`（`quay.io/coreos/etcd:v3.5.21`，端口 +10000 偏移到 12379/12380）；`dev-tool/etc/*.yaml` 的 `Nacos:` 块改为 `Etcd:` 块。
