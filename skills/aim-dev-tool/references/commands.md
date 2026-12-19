@@ -418,3 +418,64 @@ python dev-tool/bench/benchmark.py ws-message --users 100 --messages-per-user 10
 | `P95` | 95% 请求延迟低于此值 |
 | `P99` | 99% 请求延迟低于此值（长尾） |
 | `Error Types` | 错误细分：`api_40400`、`server_ack_40300`、`recv_timeout`、`ConnectionError` 等 |
+
+## 写扩散压测命令（fanout_bench.py）
+
+```bash
+cd dev-tool
+python dev-tool/bench/fanout_bench.py [--args]
+```
+
+定位「纯写扩散」推送下，群规模 / 并发量到达什么量级时性能明显下降。
+
+### 参数
+
+| 参数 | 类型 | 默认值 | 说明 |
+|------|------|--------|------|
+| `--mode` | str | `group` | `group`（扫群规模）/ `concurrency`（扫并发发送者）/ `matrix`（二维） |
+| `--group-sizes` | str | `10,50,100,200` | 群规模阶梯（group/matrix） |
+| `--group-size` | int | 100 | 固定群规模（concurrency） |
+| `--concurrency` | str | `1,2,4,8,16` | 并发发送者阶梯（concurrency/matrix） |
+| `--senders` | int | 4 | 固定并发发送者数（group） |
+| `--messages` | int | 20 | 每个发送者每阶段发送条数 |
+| `--rps` | float | 0 | 全局发送速率上限（0=不限） |
+| `--payload-bytes` | int | 64 | 消息内容字节数 |
+| `--warmup` | float | 3.0 | 建连后预热秒数 |
+| `--settle` | float | 15.0 | 等待尾随推送的秒数，超时记为丢失 |
+| `--connect-workers` | int | 32 | 并发建连线程数 |
+| `--knee-factor` | float | 2.0 | 投递 P95 超过基线多少倍判为明显下降 |
+| `--min-delivery` | float | 0.99 | 送达率低于该值判为明显下降 |
+| `--max-error` | float | 0.01 | 发送错误率高于该值判为明显下降 |
+| `--sync-wait` | float | 5.0 | 注册后等待用户事件同步到 logic 库的秒数 |
+| `--user-quota` | int | 90 | 每用户每 60s 发送上限（gateway 限流 100，留余量；0=不节流） |
+| `--stage-cooldown` | float | 0 | 阶段间冷却秒数 |
+| `--output` | str | — | JSON 报告路径 |
+| `--gateway` | str | — | gateway HTTP 地址 |
+| `--keep-groups` | flag | — | 保留压测群（默认解散） |
+| `--quiet` | flag | — | 静默模式 |
+
+### 示例
+
+```bash
+# 群规模扫描
+python dev-tool/bench/fanout_bench.py --mode group --group-sizes 10,50,100,200,500 --senders 4
+
+# 并发量扫描
+python dev-tool/bench/fanout_bench.py --mode concurrency --group-size 100 --concurrency 1,2,4,8,16
+
+# 二维矩阵 + JSON 报告
+python dev-tool/bench/fanout_bench.py --mode matrix --group-sizes 50,100,200 --concurrency 1,4,16 \
+    --messages 20 --quiet --output fanout_report.json
+```
+
+### 指标与拐点
+
+| 指标 | 含义 |
+|------|------|
+| `delivery_ratio` | 送达率 = 实收推送数 /（成功发送数 ×（在线成员数-1）） |
+| `latency_ms` | 单条投递延迟（send → 接收方收到 PUSH_MESSAGE） |
+| `fanout_ms` | 整条消息扇出延迟（send → 最后一个接收方收到） |
+| `msg_per_s` / `deliveries_per_s` | 发送吞吐 / 投递帧吞吐 |
+
+每个序列以负载最低的阶段为基线；投递 P95 超基线 `--knee-factor` 倍、送达率低于 `--min-delivery`、
+或发送错误率高于 `--max-error` 即判为“明显下降”。`matrix` 模式按群规模分组独立判定。

@@ -10,7 +10,7 @@ description: AIM 开发测试工具（dev-tool）。Python CLI，覆盖 gateway 
 |------|------|------|
 | 功能测试 | `dev-tool/e2e/aim_test.py` | 单端点调试、冒烟测试、交互探索 |
 | 压力测试 | `dev-tool/bench/benchmark.py` | 并发压测、QPS/延迟分布、容量评估 |
-
+| 写扩散压测 | `dev-tool/bench/fanout_bench.py` | 群规模/并发量阶梯扫描，定位写扩散推送的性能拐点 |
 两个工具共享 `RESTClient` / `WSClient` / `TokenManager` 和 Protobuf 编解码层。
 
 ## 使用顺序
@@ -121,6 +121,68 @@ python dev-tool/bench/benchmark.py mixed --users 100 --duration 60 --rps 200 --o
   }
 }
 ```
+## 写扩散压测（fanout_bench.py）
+
+`dev-tool/bench/fanout_bench.py` —— 专门测量**纯写扩散推送**下，群规模与并发量到达什么量级时性能明显下降。
+
+被测链路（单网关节点）：
+
+```
+发送方 WS SEND_MESSAGE
+  → gateway → core（落库 + aim-message-transfer）
+  → core DeliveryConsumer (Concurrency=1) → 查会话成员 → 发 1 条 aim-gateway-push
+  → gateway PushConsumer  (Concurrency=1) → DeliverLocalMembers 逐成员串行写 WS 帧
+```
+
+即一条群消息的写放大 ≈ 在线群成员数，且扇出在节点内串行。
+
+### 扫描模式
+
+| 模式 | 说明 | 示例 |
+|------|------|------|
+| `group` | 固定并发发送者，阶梯放大群规模 | `--mode group --group-sizes 10,50,100,200 --senders 4` |
+| `concurrency` | 固定群规模，阶梯放大并发发送者 | `--mode concurrency --group-size 100 --concurrency 1,2,4,8,16` |
+| `matrix` | 群规模 × 并发二维扫描 | `--mode matrix --group-sizes 50,100,200 --concurrency 1,4,16` |
+
+### 指标
+
+| 指标 | 含义 |
+|------|------|
+| `delivery_ratio` | 送达率 = 实收推送数 /（成功发送数 ×（在线成员数-1）） |
+| `latency_ms` | 单条投递延迟：send → 某接收方收到 PUSH_MESSAGE |
+| `fanout_ms` | 整条消息扇出延迟：send → 最后一个接收方收到 |
+| `msg_per_s` / `deliveries_per_s` | 发送吞吐 / 投递帧吞吐 |
+
+### 拐点判定
+
+每个序列以**负载最低的阶段为基线**，任一条件命中即判为“明显下降”：
+
+- 投递 P95 > 基线 P95 × `--knee-factor`（默认 2.0）
+- 送达率 < `--min-delivery`（默认 0.99）
+- 发送错误率 > `--max-error`（默认 0.01）
+
+`matrix` 模式按群规模分组，各自独立判定；结论与逐阶段明细可用 `--output` 导出 JSON。
+
+### 注意事项
+
+- 全部群成员都会建立 WS 连接（扇出满负荷），单进程 Python 客户端在线连接数 >1000 时自身会成为瓶颈。
+- 发送前先登记 `client_msg_id` 再发帧，避免极快推送先于登记到达而被误判为丢失。
+- 发送失败会撤销登记，不计入期望投递数；服务端 `SERVER_ACK` 非 ACCEPTED 计入 `ack_errors`。
+- `--settle`（默认 15s）超时未到齐的推送计为丢失；`--warmup`（默认 3s）等待 presence 注册。
+- 压测结束后默认解散群，`--keep-groups` 可保留。
+- `--sync-wait`（默认 5s）等待注册用户事件同步到 logic 库，否则首次建群会 `user not found`。
+
+### gateway 限流对压测的影响（重要）
+
+gateway 的 `RateLimitQuota`（默认 100 次/60s，按 `(device_id, user_id)` 滑动窗口）
+**同时计入 WS `SEND_MESSAGE` 帧**，而不只是 REST 请求（实测：5 条消息 + 1 次建群 = 计数 6，
+WS 建连与注册/登录不计数）。因此：
+
+- 单用户发送上限约 100 条/分钟，跨阶段复用同一批用户会很快把配额打满，
+  表现为 `POST /api/conversations/group` 返回 `[42900] rate limit`。
+- 脚本对策：owner 只建群/解散不发送；发送者按剩余配额排序轮换；
+  `--user-quota`（默认 90）在客户端按用户节流；建群遇 42900 自动等待重试；
+  `--stage-cooldown` 可在阶段间留冷却。
 
 ## 架构
 
@@ -239,6 +301,7 @@ python dev-tool/fixtures/generate_fixtures.py --count 5000   # 自定义数量
 
 ## 最近变更
 
+- 2026-11-06: 新增 `dev-tool/bench/fanout_bench.py` 写扩散压测脚本：阶梯扫描群规模/并发发送者，按投递 P95、送达率、发送错误率判定性能拐点，支持 `group`/`concurrency`/`matrix` 三种模式与 JSON 报告导出。
 - 2026-11-05: 目录重组：`e2e/`（`aim_test.py`、`rl_smoke.py`）、`bench/`（`benchmark.py`、PowerShell 包装）、`fixtures/`（`generate_fixtures.py`）、`pb/`（唯一一份 protobuf stub，由 `shared/proto/ws/ws.proto` 生成）。删除 `dev-tool/docker-compose.yaml`、`dev-tool/etc/`、`dev-tool/deploy/prometheus.yml` 与两份过期报告：压测环境改为叠加 `deploy/compose/bench.yaml`，端口不再 +10000 偏移。`ws_pb2.py` 重新生成后 `ReadReceiptPayload` 字段名恢复为 `last_read_message_id`。
 - 2026-06-03: 压测环境基础设施从 Nacos 切到 etcd。`dev-tool/docker-compose.yaml` 的 `bench-nacos` 服务改为 `bench-etcd`（`quay.io/coreos/etcd:v3.5.21`，端口 +10000 偏移到 12379/12380）；`dev-tool/etc/*.yaml` 的 `Nacos:` 块改为 `Etcd:` 块。
 
