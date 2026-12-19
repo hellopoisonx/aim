@@ -10,15 +10,10 @@ import (
 	"github.com/hellopoisonx/aim/app/core/rpc/internal/svc"
 	sharedconversation "github.com/hellopoisonx/aim/app/shared/conversation"
 	"github.com/hellopoisonx/aim/app/shared/events"
-	"github.com/hellopoisonx/aim/app/shared/rocketmq"
 	"github.com/hellopoisonx/aim/app/shared/tracing"
 
 	"github.com/zeromicro/go-zero/core/logc"
 )
-
-type pushProducer interface {
-	Publish(ctx context.Context, message rocketmq.Message) error
-}
 
 type DeliveryConsumer struct {
 	ctx    context.Context
@@ -42,8 +37,9 @@ func NewDeliveryConsumer(ctx context.Context, svcCtx *svc.ServiceContext) *Deliv
 	return consumer
 }
 
-// Consume resolves the conversation members and publishes the push events the
-// gateway nodes consume.
+// Consume resolves the conversation members, keeps only online members on the
+// WebSocket push path, groups them by gateway node, and publishes one packed
+// batch per node. Offline recipients get OfflinePushEvent messages instead.
 func (c *DeliveryConsumer) Consume(ctx context.Context, key string, value string) error {
 	logc.Infof(ctx, "consuming delivery event, key=%s", key)
 
@@ -103,39 +99,60 @@ func (c *DeliveryConsumer) Consume(ctx context.Context, key string, value string
 		SourceDeviceID: event.DeviceID,
 	}
 
-	outbound := make([]events.PushEvent, 0, len(memberIDs))
-	if conversationType == string(sharedconversation.TypeDirect) {
-		for _, targetUserID := range memberIDs {
-			push := base
-			push.TargetUserID = targetUserID
-			outbound = append(outbound, push)
-		}
-	} else {
-		push := base
-		push.MemberIDs = memberIDs
-		outbound = append(outbound, push)
+	onlineByNode, offline, err := push.PartitionMembers(ctx, c.svcCtx, memberIDs)
+	if err != nil {
+		span.RecordError(err)
+		return err
 	}
 
 	conversationKey := strconv.FormatInt(event.ConversationID, 10)
-	for _, push := range outbound {
-		body, err := json.Marshal(push)
-		if err != nil {
+	for _, nodeID := range push.SortedNodeIDs(onlineByNode) {
+		nodeMembers := onlineByNode[nodeID]
+		batchEvents := batchEventsForNode(base, conversationType, nodeMembers)
+
+		if err := publishBatch(ctx, c.push, c.topic, conversationKey, nodeID, batchEvents); err != nil {
 			span.RecordError(err)
 			return err
 		}
+	}
 
-		if err := c.push.Publish(ctx, rocketmq.Message{
-			Topic:       c.topic,
-			Key:         conversationKey,
-			ShardingKey: conversationKey,
-			Body:        body,
-		}); err != nil {
+	for _, targetUserID := range offline {
+		if targetUserID == event.SenderID {
+			continue
+		}
+
+		if err := publishOffline(ctx, c.push, offlinePushEvent(base, targetUserID)); err != nil {
 			span.RecordError(err)
 			return err
 		}
 	}
 
 	return nil
+}
+
+// batchEventsForNode builds the PushEvents carried by one node's batch. A
+// direct conversation writes one copy per online recipient; a group
+// conversation carries one shared event whose MemberIDs are the online members
+// on that node.
+func batchEventsForNode(base events.PushEvent, conversationType string, nodeMembers []int64) []events.PushEvent {
+	if len(nodeMembers) == 0 {
+		return nil
+	}
+
+	if conversationType != string(sharedconversation.TypeDirect) {
+		shared := base
+		shared.MemberIDs = nodeMembers
+		return []events.PushEvent{shared}
+	}
+
+	outbound := make([]events.PushEvent, 0, len(nodeMembers))
+	for _, targetUserID := range nodeMembers {
+		eventCopy := base
+		eventCopy.TargetUserID = targetUserID
+		outbound = append(outbound, eventCopy)
+	}
+
+	return outbound
 }
 
 func (c *DeliveryConsumer) resolveConversation(ctx context.Context, event events.TransferEvent) ([]int64, string, error) {

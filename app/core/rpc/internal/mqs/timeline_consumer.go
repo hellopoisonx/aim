@@ -9,7 +9,6 @@ import (
 	"github.com/hellopoisonx/aim/app/core/rpc/internal/push"
 	"github.com/hellopoisonx/aim/app/core/rpc/internal/svc"
 	"github.com/hellopoisonx/aim/app/shared/events"
-	"github.com/hellopoisonx/aim/app/shared/rocketmq"
 	"github.com/hellopoisonx/aim/app/shared/tracing"
 
 	"github.com/zeromicro/go-zero/core/logc"
@@ -20,9 +19,10 @@ import (
 // logic publishes a TimelineEvent after the archive transaction commits, so the
 // seq it names is already readable through the timeline endpoint. Groups below
 // GroupFanoutThreshold already received the full body from DeliveryConsumer and
-// are skipped here. Groups at or above it get one PushEvent whose
-// TimelineCursor names the archived seq and whose Content is empty: recipients
-// pull the body themselves.
+// are skipped here. Groups at or above it get one packed batch per gateway node
+// whose PushEvents carry the online members on that node and TimelineCursor as
+// the archived seq; recipients pull the body themselves. Offline members get
+// OfflinePushEvent messages.
 type TimelineConsumer struct {
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
@@ -45,7 +45,8 @@ func NewTimelineConsumer(ctx context.Context, svcCtx *svc.ServiceContext) *Timel
 	return consumer
 }
 
-// Consume publishes a cursor-only PushEvent for a large group.
+// Consume publishes cursor-only pushes for a large group, one packed batch per
+// gateway node and one offline event per offline member.
 func (c *TimelineConsumer) Consume(ctx context.Context, key string, value string) error {
 	logc.Infof(ctx, "consuming timeline event, key=%s", key)
 
@@ -80,7 +81,13 @@ func (c *TimelineConsumer) Consume(ctx context.Context, key string, value string
 		return nil
 	}
 
-	outbound := events.PushEvent{
+	onlineByNode, offline, err := push.PartitionMembers(ctx, c.svcCtx, memberIDs)
+	if err != nil {
+		span.RecordError(err)
+		return err
+	}
+
+	base := events.PushEvent{
 		TraceContextFields: tracing.InjectTraceContext(ctx),
 		MessageID:          event.MessageID,
 		ConversationID:     event.ConversationID,
@@ -90,25 +97,29 @@ func (c *TimelineConsumer) Consume(ctx context.Context, key string, value string
 		SenderID:           event.SenderID,
 		SentAt:             event.SentAt,
 		SourceDeviceID:     event.DeviceID,
-		MemberIDs:          memberIDs,
 		TimelineCursor:     event.Seq,
 	}
 
-	body, err := json.Marshal(outbound)
-	if err != nil {
-		span.RecordError(err)
-		return err
+	conversationKey := strconv.FormatInt(event.ConversationID, 10)
+	for _, nodeID := range push.SortedNodeIDs(onlineByNode) {
+		shared := base
+		shared.MemberIDs = onlineByNode[nodeID]
+
+		if err := publishBatch(ctx, c.push, c.topic, conversationKey, nodeID, []events.PushEvent{shared}); err != nil {
+			span.RecordError(err)
+			return err
+		}
 	}
 
-	conversationKey := strconv.FormatInt(event.ConversationID, 10)
-	if err := c.push.Publish(ctx, rocketmq.Message{
-		Topic:       c.topic,
-		Key:         conversationKey,
-		ShardingKey: conversationKey,
-		Body:        body,
-	}); err != nil {
-		span.RecordError(err)
-		return err
+	for _, targetUserID := range offline {
+		if targetUserID == event.SenderID {
+			continue
+		}
+
+		if err := publishOffline(ctx, c.push, offlinePushEvent(base, targetUserID)); err != nil {
+			span.RecordError(err)
+			return err
+		}
 	}
 
 	return nil

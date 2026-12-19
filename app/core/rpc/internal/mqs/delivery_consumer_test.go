@@ -30,15 +30,26 @@ func (f *fakePushProducer) Publish(_ context.Context, message rocketmq.Message) 
 	return nil
 }
 
-func decodePush(t *testing.T, producer *fakePushProducer, i int) events.PushEvent {
+func decodeBatch(t *testing.T, producer *fakePushProducer, i int) events.GatewayPushBatch {
 	t.Helper()
 
 	require.Greater(t, len(producer.messages), i)
 
-	var event events.PushEvent
-	require.NoError(t, json.Unmarshal(producer.messages[i].Body, &event))
+	var batch events.GatewayPushBatch
+	require.NoError(t, json.Unmarshal(producer.messages[i].Body, &batch))
 
-	return event
+	return batch
+}
+
+func decodeOffline(t *testing.T, producer *fakePushProducer, i int) events.OfflinePushEvent {
+	t.Helper()
+
+	require.Greater(t, len(producer.messages), i)
+
+	var offline events.OfflinePushEvent
+	require.NoError(t, json.Unmarshal(producer.messages[i].Body, &offline))
+
+	return offline
 }
 
 func newDeliveryConsumer(producer *fakePushProducer, conversation *fakeConversationClient) *DeliveryConsumer {
@@ -63,7 +74,7 @@ func transferEventValue(t *testing.T, event events.TransferEvent) string {
 	return string(value)
 }
 
-func TestDeliveryConsumer_DirectConversationWritesOneEventPerRecipient(t *testing.T) {
+func TestDeliveryConsumer_DirectConversationPacksRecipientsIntoOneBatch(t *testing.T) {
 	producer := &fakePushProducer{}
 	consumer := newDeliveryConsumer(producer, &fakeConversationClient{
 		memberIDs:        []int64{100, 200, 200},
@@ -84,17 +95,25 @@ func TestDeliveryConsumer_DirectConversationWritesOneEventPerRecipient(t *testin
 
 	require.NoError(t, consumer.Consume(context.Background(), "200", transferEventValue(t, event)))
 
-	require.Len(t, producer.messages, 2, "a direct conversation writes one copy per recipient")
+	require.Len(t, producer.messages, 1, "both default-node recipients are packed into one message")
+	message := producer.messages[0]
+	require.Equal(t, events.TopicGatewayPush, message.Topic)
+	require.Equal(t, "200", message.Key)
+	require.Equal(t, "200", message.ShardingKey, "the conversation id keeps the topic ordered")
 
-	first := decodePush(t, producer, 0)
-	second := decodePush(t, producer, 1)
+	batch := decodeBatch(t, producer, 0)
+	require.Empty(t, batch.GatewayNodeID)
+	require.Empty(t, message.Tag)
+	require.Len(t, batch.Events, 2, "a direct conversation writes one copy per recipient")
 
+	first := batch.Events[0]
+	second := batch.Events[1]
 	require.Equal(t, int64(100), first.TargetUserID)
 	require.Equal(t, int64(200), second.TargetUserID)
 	require.Empty(t, first.MemberIDs, "a write-fan-out copy carries no member snapshot")
 	require.Empty(t, second.MemberIDs)
 
-	for _, push := range []events.PushEvent{first, second} {
+	for _, push := range batch.Events {
 		require.Equal(t, int64(12345), push.MessageID)
 		require.Equal(t, int64(200), push.ConversationID)
 		require.Equal(t, "direct", push.ConversationType)
@@ -106,11 +125,6 @@ func TestDeliveryConsumer_DirectConversationWritesOneEventPerRecipient(t *testin
 		require.Equal(t, int64(1700000000000), push.SentAt)
 		require.Equal(t, "sender-device", push.SourceDeviceID)
 		require.NotNil(t, push.SenderInfo)
-	}
-
-	for _, message := range producer.messages {
-		require.Equal(t, "200", message.Key)
-		require.Equal(t, "200", message.ShardingKey, "the conversation id keeps the topic ordered")
 	}
 }
 
@@ -134,13 +148,95 @@ func TestDeliveryConsumer_GroupConversationPublishesOneSharedEvent(t *testing.T)
 
 	require.NoError(t, consumer.Consume(context.Background(), "900", transferEventValue(t, event)))
 
-	require.Len(t, producer.messages, 1, "a group conversation publishes one conversation event")
+	require.Len(t, producer.messages, 1, "a group conversation publishes one packed batch")
 
-	push := decodePush(t, producer, 0)
+	batch := decodeBatch(t, producer, 0)
+	require.Len(t, batch.Events, 1)
+	push := batch.Events[0]
 	require.Zero(t, push.TargetUserID, "a read-fan-out event has no single recipient")
 	require.Equal(t, []int64{100, 200, 300}, push.MemberIDs)
 	require.Equal(t, "group", push.ConversationType)
 	require.Equal(t, "900", producer.messages[0].ShardingKey)
+	require.Empty(t, producer.messages[0].Tag)
+}
+
+func TestDeliveryConsumer_PacksSameNodeAndSplitsOtherNodes(t *testing.T) {
+	producer := &fakePushProducer{}
+	consumer := newDeliveryConsumer(producer, &fakeConversationClient{
+		memberIDs:        []int64{100, 200, 300},
+		conversationType: "group",
+	})
+	consumer.svcCtx.PresenceStore = fakePresenceStore{
+		online: map[int64]bool{100: true, 200: true, 300: false},
+		nodes: map[int64][]string{
+			100: {"node-a"},
+			200: {"node-a"},
+			300: {"node-b"},
+		},
+	}
+
+	event := events.TransferEvent{MessageID: 558, SenderID: 100, ConversationID: 902, MessageType: "text", Content: "split", ClientMsgID: "c-split"}
+
+	require.NoError(t, consumer.Consume(context.Background(), "902", transferEventValue(t, event)))
+
+	require.Len(t, producer.messages, 2, "one push batch for the online node and one offline event")
+	require.Equal(t, events.TopicGatewayPush, producer.messages[0].Topic)
+	require.Equal(t, "node-a", producer.messages[0].Tag)
+	require.Equal(t, events.TopicOfflinePush, producer.messages[1].Topic)
+	require.Empty(t, producer.messages[1].Tag)
+
+	batch := decodeBatch(t, producer, 0)
+	require.Equal(t, "node-a", batch.GatewayNodeID)
+	require.Len(t, batch.Events, 1)
+	require.Equal(t, []int64{100, 200}, batch.Events[0].MemberIDs)
+
+	offline := decodeOffline(t, producer, 1)
+	require.Equal(t, int64(300), offline.TargetUserID)
+	require.Equal(t, int64(558), offline.MessageID)
+	require.Equal(t, "split", offline.Content)
+	require.Equal(t, "300", producer.messages[1].Key, "offline events are keyed by target user")
+}
+
+func TestDeliveryConsumer_RoutesEachNodeAndSkipsOfflineSender(t *testing.T) {
+	producer := &fakePushProducer{}
+	consumer := newDeliveryConsumer(producer, &fakeConversationClient{
+		memberIDs:        []int64{100, 200},
+		conversationType: "direct",
+	})
+	consumer.svcCtx.PresenceStore = fakePresenceStore{
+		online: map[int64]bool{100: false, 200: true},
+		nodes: map[int64][]string{
+			100: {"node-a"},
+			200: {"node-b"},
+		},
+	}
+
+	event := events.TransferEvent{MessageID: 559, SenderID: 100, ConversationID: 903, MessageType: "text", Content: "direct split", ClientMsgID: "c-direct-split"}
+
+	require.NoError(t, consumer.Consume(context.Background(), "903", transferEventValue(t, event)))
+	require.Len(t, producer.messages, 1, "the offline sender gets no offline push for its own message")
+
+	require.Equal(t, events.TopicGatewayPush, producer.messages[0].Topic)
+	require.Equal(t, "node-b", producer.messages[0].Tag)
+	batch := decodeBatch(t, producer, 0)
+	require.Equal(t, "node-b", batch.GatewayNodeID)
+	require.Len(t, batch.Events, 1)
+	require.Equal(t, int64(200), batch.Events[0].TargetUserID)
+}
+
+func TestDeliveryConsumer_PresenceLookupFailureReturnsError(t *testing.T) {
+	producer := &fakePushProducer{}
+	consumer := newDeliveryConsumer(producer, &fakeConversationClient{
+		memberIDs:        []int64{100, 200},
+		conversationType: "direct",
+	})
+	consumer.svcCtx.PresenceStore = fakePresenceStore{err: errors.New("redis down")}
+
+	event := events.TransferEvent{MessageID: 560, SenderID: 100, ConversationID: 904, MessageType: "text", Content: "hello", ClientMsgID: "c-presence"}
+
+	err := consumer.Consume(context.Background(), "904", transferEventValue(t, event))
+	require.Error(t, err)
+	require.Empty(t, producer.messages)
 }
 
 func TestDeliveryConsumer_DropsUndecodablePayload(t *testing.T) {
@@ -196,8 +292,9 @@ func TestDeliveryConsumer_PropagatesTraceContext(t *testing.T) {
 	require.Len(t, producer.messages, 1)
 
 	// The published event carries the incoming trace so gateway spans continue it.
-	push := decodePush(t, producer, 0)
-	require.Contains(t, push.TraceParent, "4bf92f3577b34da6a3ce929d0e0e4736")
+	batch := decodeBatch(t, producer, 0)
+	require.Len(t, batch.Events, 1)
+	require.Contains(t, batch.Events[0].TraceParent, "4bf92f3577b34da6a3ce929d0e0e4736")
 }
 
 func TestDeliveryConsumer_PublishFailureRecordsSpanError(t *testing.T) {
@@ -268,7 +365,9 @@ func TestDeliveryConsumer_GroupBelowThresholdStillWritesFanout(t *testing.T) {
 
 	require.NoError(t, consumer.Consume(context.Background(), "900", transferEventValue(t, event)))
 	require.Len(t, producer.messages, 1)
-	push := decodePush(t, producer, 0)
+	batch := decodeBatch(t, producer, 0)
+	require.Len(t, batch.Events, 1)
+	push := batch.Events[0]
 	require.Equal(t, "hi small group", push.Content)
 	require.Zero(t, push.TimelineCursor)
 }
@@ -283,5 +382,7 @@ func TestDeliveryConsumer_DirectConversationIgnoresGroupThreshold(t *testing.T) 
 	event := events.TransferEvent{MessageID: 557, SenderID: 100, ConversationID: 901, MessageType: "text", Content: "hi direct", ClientMsgID: "client-direct-1"}
 
 	require.NoError(t, consumer.Consume(context.Background(), "901", transferEventValue(t, event)))
-	require.Len(t, producer.messages, 2, "a direct conversation always writes one copy per recipient")
+	require.Len(t, producer.messages, 1, "both direct recipients on the default node share one batch")
+	batch := decodeBatch(t, producer, 0)
+	require.Len(t, batch.Events, 2)
 }

@@ -147,7 +147,7 @@ func NewConsumerService(conf ConsumerConf, handler Handler) (*ConsumerService, e
 			Credentials:   conf.sessionCredentials(),
 		},
 			rmq.WithSimpleAwaitDuration(receiveAwaitDuration),
-			rmq.WithSimpleSubscriptionExpressions(map[string]*rmq.FilterExpression{conf.Topic: rmq.SUB_ALL}),
+			rmq.WithSimpleSubscriptionExpressions(map[string]*rmq.FilterExpression{conf.Topic: consumerFilterExpression(conf)}),
 		)
 		if err != nil {
 			return nil, fmt.Errorf("rocketmq: create consumer %s: %w", conf.Group, err)

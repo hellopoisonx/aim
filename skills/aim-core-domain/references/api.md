@@ -5,7 +5,7 @@
 `core.proto` 不再定义 `TransferService`：WS / Bot OpenAPI 发消息由 gateway 直接调用 logic 的 `MessageService.IngestMessage`。core 只保留消费侧：
 
 - 消费 `aim-message-transfer`（FIFO，Key/MessageGroup = `conversation_id`）
-- 发布 `aim-gateway-push`（FIFO，同上），payload 见 `app/shared/events/push.go` 的 `PushEvent`
+- 发布 `aim-gateway-push`（FIFO，同上，tag = gateway node id），消息体为 `app/shared/events/push.go` 的 `GatewayPushBatch`（含若干 `PushEvent`）；离线成员发布 `aim-offline-push`（NORMAL）的 `OfflinePushEvent`
 
 `app/core/rpc/pb` 当前只有文件描述符，没有服务；core 仍启动 zrpc server 以保持端口/etcd 注册稳定。
 
@@ -20,6 +20,8 @@
 | `traceparent` / `tracestate` | 链路追踪透传 |
 
 两个寻址字段互斥，gateway 对同时为空或同时非空的事件记日志后丢弃。
+
+`aim-gateway-push` 实际消息体是 `GatewayPushBatch{GatewayNodeID, Events []PushEvent}`，RocketMQ tag 为 `GatewayNodeID`；gateway 只订阅与自身 `GatewayNodeID` 匹配的 tag，并再次校验批次内 `gateway_node_id`。离线接收者对应 NORMAL topic `aim-offline-push` 上的 `OfflinePushEvent`（字段与 `PushEvent` 对齐并增加 `target_user_id`，保留 `timeline_cursor`），当前没有消费者。
 
 ## GatewayService（调用方）
 

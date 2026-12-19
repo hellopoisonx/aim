@@ -58,7 +58,9 @@ func TestTimelineConsumer_LargeGroupPublishesCursorOnly(t *testing.T) {
 	require.NoError(t, consumer.Consume(context.Background(), "900", timelineEventValue(t, event)))
 	require.Len(t, producer.messages, 1)
 
-	push := decodePush(t, producer, 0)
+	batch := decodeBatch(t, producer, 0)
+	require.Len(t, batch.Events, 1)
+	push := batch.Events[0]
 	require.Equal(t, int64(42), push.TimelineCursor)
 	require.Empty(t, push.Content, "a cursor push never carries the message body")
 	require.Zero(t, push.TargetUserID)
@@ -73,6 +75,49 @@ func TestTimelineConsumer_LargeGroupPublishesCursorOnly(t *testing.T) {
 	require.Equal(t, "900", producer.messages[0].Key)
 	require.Equal(t, "900", producer.messages[0].ShardingKey, "the conversation id keeps the topic ordered")
 	require.Equal(t, events.TopicGatewayPush, producer.messages[0].Topic)
+}
+
+func TestTimelineConsumer_SplitsNodesAndPublishesOffline(t *testing.T) {
+	producer := &fakePushProducer{}
+	consumer := newTimelineConsumer(producer, &fakeConversationClient{
+		memberIDs:        []int64{100, 200, 300},
+		conversationType: "group",
+	}, 3)
+	consumer.svcCtx.PresenceStore = fakePresenceStore{
+		online: map[int64]bool{100: true, 200: true, 300: false},
+		nodes: map[int64][]string{
+			100: {"node-a"},
+			200: {"node-b"},
+			300: {"node-a"},
+		},
+	}
+
+	event := events.TimelineEvent{ConversationID: 901, Seq: 7, MessageID: 560, SenderID: 100, MessageType: "text", SentAt: 1700000000001}
+
+	require.NoError(t, consumer.Consume(context.Background(), "901", timelineEventValue(t, event)))
+	require.Len(t, producer.messages, 3, "two node batches plus one offline event")
+
+	require.Equal(t, "node-a", producer.messages[0].Tag)
+	require.Equal(t, events.TopicGatewayPush, producer.messages[0].Topic)
+	require.Equal(t, events.TopicGatewayPush, producer.messages[1].Topic)
+	require.Equal(t, "node-b", producer.messages[1].Tag)
+	require.Equal(t, events.TopicOfflinePush, producer.messages[2].Topic)
+
+	batchA := decodeBatch(t, producer, 0)
+	require.Equal(t, "node-a", batchA.GatewayNodeID)
+	require.Len(t, batchA.Events, 1)
+	require.Equal(t, []int64{100}, batchA.Events[0].MemberIDs)
+	require.Equal(t, int64(7), batchA.Events[0].TimelineCursor)
+
+	batchB := decodeBatch(t, producer, 1)
+	require.Equal(t, "node-b", batchB.GatewayNodeID)
+	require.Equal(t, []int64{200}, batchB.Events[0].MemberIDs)
+
+	offline := decodeOffline(t, producer, 2)
+	require.Equal(t, int64(300), offline.TargetUserID)
+	require.Equal(t, int64(7), offline.TimelineCursor)
+	require.Equal(t, int64(560), offline.MessageID)
+	require.Empty(t, offline.Content)
 }
 
 func TestTimelineConsumer_SmallGroupSkipsCursorPush(t *testing.T) {
@@ -166,8 +211,9 @@ func TestTimelineConsumer_PropagatesTraceContext(t *testing.T) {
 	require.NoError(t, consumer.Consume(context.Background(), "900", timelineEventValue(t, event)))
 	require.Len(t, producer.messages, 1)
 
-	push := decodePush(t, producer, 0)
-	require.Contains(t, push.TraceParent, "4bf92f3577b34da6a3ce929d0e0e4736")
+	batch := decodeBatch(t, producer, 0)
+	require.Len(t, batch.Events, 1)
+	require.Contains(t, batch.Events[0].TraceParent, "4bf92f3577b34da6a3ce929d0e0e4736")
 }
 
 func TestTimelineConsumer_PublishFailureRecordsSpanError(t *testing.T) {

@@ -48,6 +48,9 @@ type Message struct {
 	// ShardingKey is the FIFO message group. Messages sharing a sharding key
 	// are delivered in order; leave empty for NORMAL topics.
 	ShardingKey string
+	// Tag is the RocketMQ tag used for broker-side filtering. Empty leaves the
+	// message untagged.
+	Tag string
 	// Body is the JSON payload.
 	Body []byte
 }
@@ -174,14 +177,14 @@ func (p *Producer) Publish(ctx context.Context, m Message) error {
 	if m.Topic == "" {
 		return errors.New("rocketmq: publish requires a topic")
 	}
-	if _, err := p.producer.Send(ctx, newSDKMessage(m.Topic, m.Body, m.Key, m.ShardingKey)); err != nil {
+	if _, err := p.producer.Send(ctx, newSDKMessage(m.Topic, m.Body, m.Key, m.ShardingKey, m.Tag)); err != nil {
 		return fmt.Errorf("rocketmq: publish to %s: %w", m.Topic, err)
 	}
 	return nil
 }
 
 // newSDKMessage maps AIM's message shape onto the SDK's.
-func newSDKMessage(topic string, body []byte, key, shardingKey string) *rmq.Message {
+func newSDKMessage(topic string, body []byte, key, shardingKey, tag string) *rmq.Message {
 	msg := &rmq.Message{Topic: topic, Body: body}
 	if key != "" {
 		msg.SetKeys(key)
@@ -189,7 +192,18 @@ func newSDKMessage(topic string, body []byte, key, shardingKey string) *rmq.Mess
 	if shardingKey != "" {
 		msg.SetMessageGroup(shardingKey)
 	}
+	if tag != "" {
+		msg.SetTag(tag)
+	}
 	return msg
+}
+
+// consumerFilterExpression maps ConsumerConf.Expression onto the SDK filter.
+func consumerFilterExpression(conf ConsumerConf) *rmq.FilterExpression {
+	if conf.Expression == "" {
+		return rmq.SUB_ALL
+	}
+	return rmq.NewFilterExpression(conf.Expression)
 }
 
 // checkTransaction adapts the broker callback to resolve.

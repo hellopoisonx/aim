@@ -24,7 +24,7 @@ LogicRpc:
     Hosts:
       - etcd:2379
     Key: logic.rpc
-# 推送生产者：消费投递事件后发布 aim-gateway-push，各网关节点按消费组订阅并本地扇出。
+# 推送生产者：消费投递事件后按 gateway node 打包发布 aim-gateway-push（tag=node id），离线成员发布 aim-offline-push。
 PushProducerConf:
   Endpoint: rocketmq-proxy:8081
   Group: aim-core-push

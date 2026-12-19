@@ -160,12 +160,13 @@ Bot OpenAPI（`bot_send_message_logic.go`）走同一个 RPC，`device_id` 固�
 
 ## 推送订阅：PushConsumer
 
-`app/gateway/api/internal/mqs/push_consumer.go` 消费 `aim-gateway-push`：
+`app/gateway/api/internal/mqs/push_consumer.go` 消费 `aim-gateway-push` 的 `events.GatewayPushBatch`：
 
-- `TargetUserId != 0`（单聊写扩散）：`GatewayServer.DeliverLocal` 投递给该用户在本节点的所有连接，跳过源设备。
-- `MemberIDs` 非空（群聊读扩散）：`GatewayServer.DeliverLocalMembers` 只编码一次 payload，然后按成员找本节点连接逐个入队，同一节点上的多个成员共享同一份消息数据。
-- 两者同时为空或同时非空视为脏数据：记日志后 Ack 丢弃。
-- 消费组每个节点独立（`aim-gateway-push-<GatewayNodeID>`），因此 topic 广播到所有节点，各节点只投递本地连接；`rocketmq-init` 的 `autoCreateSubscriptionGroup=true` 负责动态建组。
+- 每条消息带目标 node id 作为 RocketMQ tag，消费组按节点派生 `aim-gateway-push-<GatewayNodeID>`，同时 `PushConsumer.Expression = GatewayNodeID` 做 broker 侧 tag 过滤；每个节点只收到发往自己的批次。
+- 消费时先校验 `gateway_node_id == GatewayNodeID`，不一致记日志后丢弃；批次为空或 `Events` 为空同样丢弃。
+- 批次内逐事件按寻址字段分流：`TargetUserId != 0`（单聊写扩散）走 `GatewayServer.DeliverLocal`，`MemberIDs` 非空（群聊读扩散）走 `GatewayServer.DeliverLocalMembers`，`TimelineCursor != 0` 走 `GatewayServer.DeliverLocalCursor`；寻址字段非法的事件记日志后跳过。
+- 任一事件投递失败返回错误，整条批次由 broker 重投（at-least-once，可能重复投递已成功事件）。
+- `rocketmq-init` 的 `autoCreateSubscriptionGroup=true` 负责动态建组。
 
 ## ACK 映射表
 

@@ -2,7 +2,7 @@
 
 只负责一件事：把消息送到对的人。
 
-- Delivery Consumer（投递消费者）：从 `aim-message-transfer` 消费消息，按单聊/群聊发布 `aim-gateway-push`（写扩散 / 读扩散）
+- Delivery Consumer（投递消费者）：从 `aim-message-transfer` 消费消息，调用 `IsUserOnline` 只对在线成员按 gateway node 打包发布 `aim-gateway-push`（单聊写扩散 / 群聊读扩散），离线成员发布 `aim-offline-push`
 - Presence Consumer：消费 `aim-presence-events`，查好友列表 → 查 `aim:user_gateway:{friend_id}` → 调 `gateway.PushPresence`
 - Typing Consumer：消费 `aim-typing-events`，查会话成员 → 查 `aim:user_gateway:{member_id}` → 调 `gateway.PushTyping`
 - GatewayRouter：按 `node_id` 路由 gRPC 请求到目标网关实例。节点来源有两条：静态配置（`GatewayRpcConf.Target` / `GatewayRpcConf.Nodes`）与 etcd 节点注册表（`GatewayNodeRegistry`，watch `aim/gateway/nodes/` 前缀，`node_id` → advertise addr）。注册表条目优先于同名静态条目；注册表未配置时行为与静态配置完全一致。
@@ -27,10 +27,11 @@
 1. `DeliveryConsumer` 消费 `aim-message-transfer`（FIFO，Key/MessageGroup = `conversation_id`）。
 2. 调 logic `ConversationService.GetConversationMembers` 取成员快照与 `conversation_type`（logic 不可达时退回只投递 sender）。
 3. 补 `SenderInfo`（logic `UserService.GetUserInfo`）。
-4. 按会话类型发布 `aim-gateway-push`（`PushProducerConf`，group `aim-core-push`）：
-   - `direct`：每个成员各发一条 `PushEvent`，`target_user_id` 为该成员（写扩散，每人一份拷贝）。
-   - 其它（`group`）：只发一条，`member_ids` 填成员快照（读扩散，接收侧各节点本地扇出）。
-5. 是否在线不再判断：各 gateway 节点只投递本地连接，离线用户靠历史拉取兜底。
+4. `push.PartitionMembers` 调用 `PresenceStore.IsUserOnline`：在线成员按 `GatewayNodes` 分组，离线成员收集为单独列表（presence 错误导致消费返回错误并重投）。
+5. 按目标 node 发布 `aim-gateway-push`（`PushProducerConf`，group `aim-core-push`，tag = node id），每条消息体为 `events.GatewayPushBatch{GatewayNodeID, Events}`：
+   - `direct`：batch 内每个在线成员一条 `PushEvent`，`target_user_id` 为该成员（写扩散，每人一份拷贝）。
+   - 其它（`group`）：batch 内一条共享 `PushEvent`，`member_ids` 填该 node 上的在线成员（读扩散，接收侧本地扇出）。
+6. 离线成员（跳过发送者本人）每个发布一条 `events.OfflinePushEvent` 到 `aim-offline-push`（NORMAL，Key = `target_user_id`），等待后续推送服务接入。
 
 `PushMessageReq.source_device_id` 仍透传发送设备，gateway 只跳过发送者本人的源设备，其余设备照常收到（多端同步）。
 

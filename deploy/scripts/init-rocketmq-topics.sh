@@ -57,8 +57,8 @@ update_topic() {
 
 # ── Ordered topics: chat delivery, gateway push and read receipts ───────────
 update_topic aim-message-transfer "-a +message.type=FIFO"
-# Gateway 推送：core 发布，每个网关节点用独立消费组（aim-gateway-push-<node id>）
-# 订阅，由 broker 的 autoCreateSubscriptionGroup=true 动态创建，无需在此登记。
+# Gateway 推送：core 按目标节点打包并带 node id tag 发布；每个网关节点用独立消费组
+# （aim-gateway-push-<node id>）并按自己的 tag 过滤，broker 只投递目标节点。
 update_topic aim-gateway-push "-a +message.type=FIFO"
 update_topic aim-read-receipt-events "-a +message.type=FIFO"
 
@@ -75,6 +75,8 @@ update_topic aim-attachment-parsed "-a +message.type=TRANSACTION"
 # 时间线事件：logic 归档群消息后发布，core 对成员数 >= GroupFanoutThreshold 的群推游标。
 # 每条事件自带已归档的 seq，消费者不需要保序，用 NORMAL 类型。
 update_topic aim-timeline-events ""
+# 离线推送：core 对无在线连接的成员发布，不走 WS 链路，等待推送服务接入。
+update_topic aim-offline-push ""
 
 # ── Consumer groups ─────────────────────────────────────────────────────────
 CONSUMER_GROUPS="

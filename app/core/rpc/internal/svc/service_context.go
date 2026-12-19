@@ -10,6 +10,7 @@ import (
 	"github.com/hellopoisonx/aim/app/core/rpc/internal/config"
 	"github.com/hellopoisonx/aim/app/core/rpc/internal/rpc"
 	logicpb "github.com/hellopoisonx/aim/app/logic/rpc/pb"
+	"github.com/hellopoisonx/aim/app/shared/events"
 	"github.com/hellopoisonx/aim/app/shared/rocketmq"
 	sharedrpc "github.com/hellopoisonx/aim/app/shared/rpc"
 	"github.com/hellopoisonx/aim/app/shared/snowflake"
@@ -23,7 +24,7 @@ type ServiceContext struct {
 	Config      config.Config
 	RedisClient *redis.Client
 	Snowflake   *snowflake.Snowflake
-	// PushProducer publishes gateway push events to the FIFO push topic.
+	// PushProducer publishes gateway push batches and offline push events.
 	// Nil when RocketMQ is not configured.
 	PushProducer            *rocketmq.Producer
 	LogicConversationClient logicpb.ConversationServiceClient
@@ -82,7 +83,7 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	var pushProducer *rocketmq.Producer
 
 	if c.PushProducerConf.IsConfigured() {
-		producer, err := rocketmq.NewProducer(c.PushProducerConf)
+		producer, err := rocketmq.NewProducer(c.PushProducerConf, rocketmq.WithExtraTopics(events.TopicOfflinePush))
 		if err != nil {
 			logc.Errorf(context.Background(), "failed to create push producer: %v", err)
 		} else {

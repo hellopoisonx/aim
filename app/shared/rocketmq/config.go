@@ -77,6 +77,9 @@ type ConsumerConf struct {
 	Group string `json:",optional"`
 	// Topic is the subscribed topic.
 	Topic string `json:",optional"`
+	// Expression is the RocketMQ tag filter for the subscription. Empty means
+	// SUB_ALL.
+	Expression string `json:",optional"`
 	// Concurrency is the number of receive loops. FIFO topics MUST stay at 1:
 	// a queue is only ordered while one goroutine acks it sequentially.
 	Concurrency int `json:",default=1"`

@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/svc"
+	"github.com/hellopoisonx/aim/app/gateway/api/internal/ws"
 	"github.com/hellopoisonx/aim/app/shared/events"
 	"github.com/hellopoisonx/aim/app/shared/rocketmq"
 	"github.com/hellopoisonx/aim/app/shared/tracing"
@@ -17,11 +18,11 @@ import (
 	"github.com/zeromicro/go-zero/core/service"
 )
 
-// Every node subscribes with a distinct group, so the topic broadcasts to all of them
-// and each node delivers only to its local connections.
+// Every node subscribes with a distinct group and filters the topic by its own
+// node id tag, so core addresses each batch to exactly one node.
 const pushConsumerGroupPrefix = "aim-gateway-push-"
 
-// PushConsumer turns push events into local WebSocket writes.
+// PushConsumer turns packed gateway push batches into local WebSocket writes.
 type PushConsumer struct {
 	svcCtx *svc.ServiceContext
 }
@@ -31,25 +32,46 @@ func NewPushConsumer(svcCtx *svc.ServiceContext) *PushConsumer {
 }
 
 func (c *PushConsumer) Consume(ctx context.Context, key string, value string) error {
-	var event events.PushEvent
-	if err := json.Unmarshal([]byte(value), &event); err != nil {
+	var batch events.GatewayPushBatch
+	if err := json.Unmarshal([]byte(value), &batch); err != nil {
 		// A malformed payload never decodes on redelivery: dropping it keeps the
 		// queue moving instead of replaying the same poison message forever.
-		logc.Alert(ctx, fmt.Sprintf("dropping undecodable push event key=%s: %v payload=%q", key, err, value))
+		logc.Alert(ctx, fmt.Sprintf("dropping undecodable push batch key=%s: %v payload=%q", key, err, value))
 		return nil
 	}
 
-	ctx = tracing.ExtractTraceContext(ctx, event.TraceContextFields)
+	if batch.GatewayNodeID != c.svcCtx.Config.GatewayNodeID {
+		logc.Alert(ctx, fmt.Sprintf("dropping push batch addressed to node %q on node %q (key=%s)", batch.GatewayNodeID, c.svcCtx.Config.GatewayNodeID, key))
+		return nil
+	}
+
+	if len(batch.Events) == 0 {
+		logc.Alert(ctx, fmt.Sprintf("dropping empty push batch for node %q (key=%s)", batch.GatewayNodeID, key))
+		return nil
+	}
+
+	ctx = tracing.ExtractTraceContext(ctx, batch.Events[0].TraceContextFields)
 
 	ctx, span := tracing.StartMQConsumerSpan(ctx, "gateway.rocketmq.push.consume")
 	defer span.End()
 
 	gateway := c.svcCtx.Gateway()
 	if gateway == nil {
-		logc.Alert(ctx, fmt.Sprintf("dropping push event %d for conversation %d: gateway is not configured", event.MessageID, event.ConversationID))
+		logc.Alert(ctx, fmt.Sprintf("dropping push batch for node %q: gateway is not configured", batch.GatewayNodeID))
 		return nil
 	}
 
+	for _, event := range batch.Events {
+		if err := deliverPushEvent(ctx, gateway, event); err != nil {
+			span.RecordError(err)
+			return err
+		}
+	}
+
+	return nil
+}
+
+func deliverPushEvent(ctx context.Context, gateway *ws.GatewayServer, event events.PushEvent) error {
 	req := &gwpb.PushMessageReq{
 		MessageId:        event.MessageID,
 		ConversationId:   event.ConversationID,
@@ -69,29 +91,20 @@ func (c *PushConsumer) Consume(ctx context.Context, key string, value string) er
 		}
 	}
 
-	var err error
-
 	switch {
 	case event.TimelineCursor != 0 && event.TargetUserID == 0 && len(event.MemberIDs) > 0:
 		// Large group: core sent the cursor only, the body stays on the timeline.
-		err = gateway.DeliverLocalCursor(ctx, timelineCursorPayload(event), event.MemberIDs, event.SenderID, event.SourceDeviceID)
+		return gateway.DeliverLocalCursor(ctx, timelineCursorPayload(event), event.MemberIDs, event.SenderID, event.SourceDeviceID)
 	case event.TimelineCursor == 0 && event.TargetUserID != 0 && len(event.MemberIDs) == 0:
 		// Direct conversation: core already wrote one copy per recipient.
 		req.TargetUserId = event.TargetUserID
-		err = gateway.DeliverLocal(ctx, req)
+		return gateway.DeliverLocal(ctx, req)
 	case event.TimelineCursor == 0 && event.TargetUserID == 0 && len(event.MemberIDs) > 0:
-		err = gateway.DeliverLocalMembers(ctx, req, event.MemberIDs)
+		return gateway.DeliverLocalMembers(ctx, req, event.MemberIDs)
 	default:
 		logc.Alert(ctx, fmt.Sprintf("dropping push event %d: exactly one of target_user_id, member_ids without timeline_cursor, or member_ids with timeline_cursor must be set (target=%d members=%d timeline_cursor=%d)", event.MessageID, event.TargetUserID, len(event.MemberIDs), event.TimelineCursor))
 		return nil
 	}
-
-	if err != nil {
-		span.RecordError(err)
-		return err
-	}
-
-	return nil
 }
 
 // Consumers builds the RocketMQ consumer services of the gateway. The result is
@@ -99,6 +112,10 @@ func (c *PushConsumer) Consume(ctx context.Context, key string, value string) er
 func Consumers(ctx context.Context, svcCtx *svc.ServiceContext) []service.Service {
 	conf := svcCtx.Config.PushConsumer
 	conf.Group = pushConsumerGroupPrefix + svcCtx.Config.GatewayNodeID
+	if svcCtx.Config.GatewayNodeID != "" {
+		// Broker-side tag filter: only batches addressed to this node arrive.
+		conf.Expression = svcCtx.Config.GatewayNodeID
+	}
 
 	return rocketmq.RegisterConsumer(ctx, nil, "push", conf, NewPushConsumer(svcCtx).Consume)
 }

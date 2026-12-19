@@ -79,7 +79,7 @@ func (p *Producer) SendTransactional(ctx context.Context, db *gorm.DB, m Transac
 	if m.Key != "" && m.Key != m.EventUID {
 		keys = append(keys, m.Key)
 	}
-	msg := newSDKMessage(m.Topic, m.Body, "", m.ShardingKey)
+	msg := newSDKMessage(m.Topic, m.Body, "", m.ShardingKey, "")
 	msg.SetKeys(keys...)
 
 	transaction := p.producer.BeginTransaction()

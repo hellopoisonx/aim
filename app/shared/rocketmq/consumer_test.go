@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	rmq "github.com/apache/rocketmq-clients/golang/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -229,4 +230,13 @@ func TestConsumerKeepsClientWhenRebuildFails(t *testing.T) {
 	service.reconnect()
 
 	assert.Same(t, first, service.client(), "a failed rebuild must keep the running client")
+}
+
+func TestConsumerFilterExpression(t *testing.T) {
+	all := consumerFilterExpression(ConsumerConf{})
+	assert.Same(t, rmq.SUB_ALL, all)
+
+	filtered := consumerFilterExpression(ConsumerConf{Expression: "node-a"})
+	assert.NotNil(t, filtered)
+	assert.NotSame(t, rmq.SUB_ALL, filtered)
 }

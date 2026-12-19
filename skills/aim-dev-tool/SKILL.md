@@ -131,7 +131,7 @@ python dev-tool/bench/benchmark.py mixed --users 100 --duration 60 --rps 200 --o
 ```
 发送方 WS SEND_MESSAGE
   → gateway → core（落库 + aim-message-transfer）
-  → core DeliveryConsumer (Concurrency=1) → 查会话成员 → 发 1 条 aim-gateway-push
+  → core DeliveryConsumer (Concurrency=1) → 查会话成员 → 按在线成员所在 node 打包发布 aim-gateway-push
   → gateway PushConsumer  (Concurrency=1) → DeliverLocalMembers 逐成员串行写 WS 帧
 ```
 

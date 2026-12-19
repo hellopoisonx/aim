@@ -113,10 +113,22 @@ func newPushFixture(t *testing.T) (*PushConsumer, *ws.Manager) {
 	return NewPushConsumer(svcCtx), manager
 }
 
-func directPushValue(t *testing.T, targetUserID, senderID int64, sourceDevice string) string {
+const testGatewayNodeID = "node-test"
+
+func batchValue(t *testing.T, nodeID string, pushEvents ...events.PushEvent) string {
 	t.Helper()
 
-	value, err := json.Marshal(events.PushEvent{
+	value, err := json.Marshal(events.GatewayPushBatch{
+		GatewayNodeID: nodeID,
+		Events:        pushEvents,
+	})
+	require.NoError(t, err)
+
+	return string(value)
+}
+
+func directPushEvent(targetUserID, senderID int64, sourceDevice string) events.PushEvent {
+	return events.PushEvent{
 		MessageID:        77,
 		ConversationID:   500,
 		ConversationType: "direct",
@@ -129,10 +141,13 @@ func directPushValue(t *testing.T, targetUserID, senderID int64, sourceDevice st
 		SenderInfo:       &events.SenderInfo{Name: "alice", Email: "alice@example.com"},
 		SourceDeviceID:   sourceDevice,
 		TargetUserID:     targetUserID,
-	})
-	require.NoError(t, err)
+	}
+}
 
-	return string(value)
+func directPushValue(t *testing.T, targetUserID, senderID int64, sourceDevice string) string {
+	t.Helper()
+
+	return batchValue(t, testGatewayNodeID, directPushEvent(targetUserID, senderID, sourceDevice))
 }
 
 func TestPushConsumer_DirectEventReachesLocalUser(t *testing.T) {
@@ -174,6 +189,35 @@ func TestPushConsumer_SkipsSourceDevice(t *testing.T) {
 	expectNoFrame(t, client)
 }
 
+func TestPushConsumer_BatchDeliversEventsInOrder(t *testing.T) {
+	consumer, manager := newPushFixture(t)
+
+	client := connectLocal(t, manager, 100, "device-a")
+	t.Cleanup(client.close)
+
+	first := directPushEvent(100, 900, "")
+	first.MessageID = 1
+	second := directPushEvent(100, 900, "")
+	second.MessageID = 2
+
+	require.NoError(t, consumer.Consume(context.Background(), "500", batchValue(t, testGatewayNodeID, first, second)))
+
+	push1, _ := readPush(t, client)
+	push2, _ := readPush(t, client)
+	require.Equal(t, int64(1), push1.GetMessageId())
+	require.Equal(t, int64(2), push2.GetMessageId())
+}
+
+func TestPushConsumer_DropsBatchForAnotherNode(t *testing.T) {
+	consumer, manager := newPushFixture(t)
+
+	client := connectLocal(t, manager, 100, "device-a")
+	t.Cleanup(client.close)
+
+	require.NoError(t, consumer.Consume(context.Background(), "500", batchValue(t, "node-other", directPushEvent(100, 900, ""))))
+	expectNoFrame(t, client)
+}
+
 func TestPushConsumer_GroupEventFansOutToLocalMembers(t *testing.T) {
 	consumer, manager := newPushFixture(t)
 
@@ -182,7 +226,7 @@ func TestPushConsumer_GroupEventFansOutToLocalMembers(t *testing.T) {
 	second := connectLocal(t, manager, 200, "device-b")
 	t.Cleanup(second.close)
 
-	value, err := json.Marshal(events.PushEvent{
+	value := batchValue(t, testGatewayNodeID, events.PushEvent{
 		MessageID:        88,
 		ConversationID:   600,
 		ConversationType: "group",
@@ -193,9 +237,8 @@ func TestPushConsumer_GroupEventFansOutToLocalMembers(t *testing.T) {
 		ClientMsgID:      "client-group",
 		MemberIDs:        []int64{100, 200, 300},
 	})
-	require.NoError(t, err)
 
-	require.NoError(t, consumer.Consume(context.Background(), "600", string(value)))
+	require.NoError(t, consumer.Consume(context.Background(), "600", value))
 
 	firstPush, firstBytes := readPush(t, first)
 	secondPush, secondBytes := readPush(t, second)
@@ -215,7 +258,7 @@ func TestPushConsumer_GroupEventSkipsSenderSourceDevice(t *testing.T) {
 	recipient := connectLocal(t, manager, 200, "device-b")
 	t.Cleanup(recipient.close)
 
-	value, err := json.Marshal(events.PushEvent{
+	value := batchValue(t, testGatewayNodeID, events.PushEvent{
 		MessageID:        92,
 		ConversationID:   605,
 		ConversationType: "group",
@@ -225,9 +268,8 @@ func TestPushConsumer_GroupEventSkipsSenderSourceDevice(t *testing.T) {
 		SourceDeviceID:   "sender-device",
 		MemberIDs:        []int64{100, 200},
 	})
-	require.NoError(t, err)
 
-	require.NoError(t, consumer.Consume(context.Background(), "605", string(value)))
+	require.NoError(t, consumer.Consume(context.Background(), "605", value))
 
 	expectNoFrame(t, sender)
 	push, _ := readPush(t, recipient)
@@ -240,7 +282,7 @@ func TestPushConsumer_GroupEventWithoutLocalMembersIsDropped(t *testing.T) {
 	client := connectLocal(t, manager, 100, "device-a")
 	t.Cleanup(client.close)
 
-	value, err := json.Marshal(events.PushEvent{
+	value := batchValue(t, testGatewayNodeID, events.PushEvent{
 		MessageID:        89,
 		ConversationID:   601,
 		ConversationType: "group",
@@ -249,9 +291,8 @@ func TestPushConsumer_GroupEventWithoutLocalMembersIsDropped(t *testing.T) {
 		SenderID:         900,
 		MemberIDs:        []int64{200, 300},
 	})
-	require.NoError(t, err)
 
-	require.NoError(t, consumer.Consume(context.Background(), "601", string(value)))
+	require.NoError(t, consumer.Consume(context.Background(), "601", value))
 	expectNoFrame(t, client)
 }
 
@@ -261,7 +302,7 @@ func TestPushConsumer_DropsAmbiguousEvent(t *testing.T) {
 	client := connectLocal(t, manager, 100, "device-a")
 	t.Cleanup(client.close)
 
-	value, err := json.Marshal(events.PushEvent{
+	value := batchValue(t, testGatewayNodeID, events.PushEvent{
 		MessageID:      90,
 		ConversationID: 602,
 		MessageType:    "text",
@@ -269,14 +310,22 @@ func TestPushConsumer_DropsAmbiguousEvent(t *testing.T) {
 		TargetUserID:   100,
 		MemberIDs:      []int64{100},
 	})
-	require.NoError(t, err)
 
-	require.NoError(t, consumer.Consume(context.Background(), "602", string(value)))
+	require.NoError(t, consumer.Consume(context.Background(), "602", value))
 	expectNoFrame(t, client)
 
-	value, err = json.Marshal(events.PushEvent{MessageID: 91, ConversationID: 603, MessageType: "text", Content: "empty"})
-	require.NoError(t, err)
-	require.NoError(t, consumer.Consume(context.Background(), "603", string(value)))
+	value = batchValue(t, testGatewayNodeID, events.PushEvent{MessageID: 91, ConversationID: 603, MessageType: "text", Content: "empty"})
+	require.NoError(t, consumer.Consume(context.Background(), "603", value))
+	expectNoFrame(t, client)
+}
+
+func TestPushConsumer_DropsEmptyBatch(t *testing.T) {
+	consumer, manager := newPushFixture(t)
+
+	client := connectLocal(t, manager, 100, "device-a")
+	t.Cleanup(client.close)
+
+	require.NoError(t, consumer.Consume(context.Background(), "603", batchValue(t, testGatewayNodeID)))
 	expectNoFrame(t, client)
 }
 
@@ -322,7 +371,7 @@ func TestPushConsumer_CursorEventFansOutToLocalMembers(t *testing.T) {
 	second := connectLocal(t, manager, 200, "device-b")
 	t.Cleanup(second.close)
 
-	value, err := json.Marshal(events.PushEvent{
+	value := batchValue(t, testGatewayNodeID, events.PushEvent{
 		MessageID:        88,
 		ConversationID:   600,
 		ConversationType: "group",
@@ -332,9 +381,8 @@ func TestPushConsumer_CursorEventFansOutToLocalMembers(t *testing.T) {
 		MemberIDs:        []int64{100, 200, 300},
 		TimelineCursor:   7,
 	})
-	require.NoError(t, err)
 
-	require.NoError(t, consumer.Consume(context.Background(), "600", string(value)))
+	require.NoError(t, consumer.Consume(context.Background(), "600", value))
 
 	firstCursor, firstBytes := readTimelineCursor(t, first)
 	secondCursor, secondBytes := readTimelineCursor(t, second)
@@ -357,7 +405,7 @@ func TestPushConsumer_CursorEventSkipsSenderSourceDevice(t *testing.T) {
 	recipient := connectLocal(t, manager, 200, "device-b")
 	t.Cleanup(recipient.close)
 
-	value, err := json.Marshal(events.PushEvent{
+	value := batchValue(t, testGatewayNodeID, events.PushEvent{
 		MessageID:        92,
 		ConversationID:   605,
 		ConversationType: "group",
@@ -367,9 +415,8 @@ func TestPushConsumer_CursorEventSkipsSenderSourceDevice(t *testing.T) {
 		MemberIDs:        []int64{100, 200},
 		TimelineCursor:   8,
 	})
-	require.NoError(t, err)
 
-	require.NoError(t, consumer.Consume(context.Background(), "605", string(value)))
+	require.NoError(t, consumer.Consume(context.Background(), "605", value))
 
 	expectNoFrame(t, sender)
 	cursor, _ := readTimelineCursor(t, recipient)
@@ -388,9 +435,7 @@ func TestPushConsumer_DropsMalformedCursorEvents(t *testing.T) {
 		{MessageID: 93, ConversationID: 605, MessageType: "text", MemberIDs: []int64{100}, TimelineCursor: 1, TargetUserID: 100},
 	}
 	for _, event := range malformed {
-		value, err := json.Marshal(event)
-		require.NoError(t, err)
-		require.NoError(t, consumer.Consume(context.Background(), "603", string(value)))
+		require.NoError(t, consumer.Consume(context.Background(), "603", batchValue(t, testGatewayNodeID, event)))
 		expectNoFrame(t, client)
 	}
 }

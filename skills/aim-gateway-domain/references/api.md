@@ -306,13 +306,14 @@ gateway 不再直连 core：WS 帧与 Bot OpenAPI 的发消息请求统一投递
 
 ## 推送订阅配置（PushConsumer）
 
-聊天消息不再由 core 逐节点 gRPC `PushMessage` 推送，改由 gateway 订阅 `aim-gateway-push`（FIFO，Key/MessageGroup = `conversation_id`）：
+聊天消息不再由 core 逐节点 gRPC `PushMessage` 推送，改由 gateway 订阅 `aim-gateway-push`（FIFO，Key/MessageGroup = `conversation_id`，消息体为 `events.GatewayPushBatch`，tag = gateway node id）：
 
 | 字段 | 说明 |
 | --- | --- |
 | `RocketMQ.PushTopic` | 订阅的推送 topic，默认 `aim-gateway-push` |
 | `PushConsumer.Endpoint/Topic/Concurrency` | 消费者连接与 topic；`Group` 由配置派生 |
-| `PushConsumer.Group` | 不配置：运行时取 `aim-gateway-push-<GatewayNodeID>`，每个节点独立消费组 ⇒ 广播语义 |
+| `PushConsumer.Expression` | 运行时设为 `GatewayNodeID`，broker 只投递本节点 tag 的批次 |
+| `PushConsumer.Group` | 不配置：运行时取 `aim-gateway-push-<GatewayNodeID>`，每个节点独立消费组，配合 tag 过滤只接收本节点批次 |
 
 `GatewayService.PushMessage` 仍保留，供 core 的 conversation-event / attachment-parsed 等系统消息路径使用。
 

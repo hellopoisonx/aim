@@ -165,3 +165,27 @@ func newTestServiceContext(t *testing.T, gwClient rpc.GatewayPusher) *svc.Servic
 		GatewayClient: gwClient,
 	}
 }
+
+type fakePresenceStore struct {
+	online map[int64]bool
+	nodes  map[int64][]string
+	err    error
+}
+
+func (f fakePresenceStore) SetUserOnline(context.Context, int64, string, string) error {
+	return nil
+}
+
+func (f fakePresenceStore) GetUserGatewayNodes(_ context.Context, userID int64) ([]string, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.nodes[userID], nil
+}
+
+func (f fakePresenceStore) IsUserOnline(_ context.Context, userID int64) (bool, error) {
+	if f.err != nil {
+		return false, f.err
+	}
+	return f.online[userID], nil
+}

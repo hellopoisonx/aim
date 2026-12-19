@@ -307,3 +307,12 @@ func TestProducerConfIsConfiguredMatchesConstructorRequirement(t *testing.T) {
 	conf.Topic = ""
 	assert.False(t, conf.IsConfigured())
 }
+
+func TestNewSDKMessageSetsTag(t *testing.T) {
+	msg := newSDKMessage("aim-gateway-push", []byte("{}"), "900", "900", "node-a")
+	require.NotNil(t, msg.GetTag())
+	assert.Equal(t, "node-a", *msg.GetTag())
+
+	untagged := newSDKMessage("aim-gateway-push", []byte("{}"), "", "", "")
+	assert.Nil(t, untagged.GetTag())
+}
