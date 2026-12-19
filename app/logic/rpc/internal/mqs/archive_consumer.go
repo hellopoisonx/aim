@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/hellopoisonx/aim/app/logic/rpc/internal/svc"
 	"github.com/hellopoisonx/aim/app/logic/rpc/model/orm"
@@ -29,11 +30,20 @@ type timelinePublisher interface {
 	Publish(ctx context.Context, message rocketmq.Message) error
 }
 
+// timelineWarmer stores an archived message in the timeline window of its
+// conversation. A large group pulls the message body through the timeline
+// endpoint, so the window answers that pull without touching PostgreSQL.
+type timelineWarmer interface {
+	Put(ctx context.Context, msg orm.Message) error
+	MarkDirty(ctx context.Context, conversationID int64) error
+}
+
 type ArchiveConsumer struct {
 	ctx     context.Context
 	store   archiveStore
 	topic   string
 	publish timelinePublisher
+	warmer  timelineWarmer
 }
 
 func NewArchiveConsumer(ctx context.Context, svcCtx *svc.ServiceContext) *ArchiveConsumer {
@@ -41,17 +51,21 @@ func NewArchiveConsumer(ctx context.Context, svcCtx *svc.ServiceContext) *Archiv
 	if svcCtx.DAO != nil {
 		store = svcCtx.DAO
 	}
-
 	var publish timelinePublisher
 	if svcCtx.TimelineProducer != nil {
 		publish = svcCtx.TimelineProducer
 	}
 
+	var warmer timelineWarmer
+	if svcCtx.TimelineCache != nil {
+		warmer = svcCtx.TimelineCache
+	}
 	return &ArchiveConsumer{
 		ctx:     ctx,
 		store:   store,
 		topic:   svcCtx.Config.TimelineProducerConf.Topic,
 		publish: publish,
+		warmer:  warmer,
 	}
 }
 
@@ -100,6 +114,11 @@ func (c *ArchiveConsumer) Consume(ctx context.Context, key string, value string)
 		clientMsgID = &event.ClientMsgID
 	}
 
+	// The archive timestamp is set here so the row in PostgreSQL and the copy in
+	// the timeline window carry the same created_at. The window keeps
+	// milliseconds, so the timestamp is truncated to match.
+	archivedAt := time.Now().UTC().Truncate(time.Millisecond)
+
 	seq, conversationType, err := c.store.ArchiveMessage(ctx, orm.Message{
 		ID:             event.MessageID,
 		ConversationID: event.ConversationID,
@@ -108,6 +127,7 @@ func (c *ArchiveConsumer) Consume(ctx context.Context, key string, value string)
 		Content:        pgtypes.JSON(contentJSON),
 		ClientMsgID:    clientMsgID,
 		Mentions:       pgtypes.JSON(mentionsJSON),
+		CreatedAt:      archivedAt,
 	})
 	if err != nil {
 		span.RecordError(err)
@@ -121,6 +141,20 @@ func (c *ArchiveConsumer) Consume(ctx context.Context, key string, value string)
 		return nil
 	}
 
+	// A group of any size reads the body through the timeline endpoint, so the
+	// window is warmed before the cursor push tells the members to pull it.
+	c.warmTimelineWindow(ctx, orm.Message{
+		ID:             event.MessageID,
+		ConversationID: event.ConversationID,
+		SenderID:       event.SenderID,
+		MessageType:    event.MessageType,
+		Content:        pgtypes.JSON(contentJSON),
+		ClientMsgID:    clientMsgID,
+		Mentions:       pgtypes.JSON(mentionsJSON),
+		Seq:            seq,
+		CreatedAt:      archivedAt,
+	})
+
 	if err := c.publishTimeline(ctx, event, seq); err != nil {
 		span.RecordError(err)
 		logc.Errorf(ctx, "failed to publish timeline event for message %d seq=%d: %v", event.MessageID, seq, err)
@@ -128,6 +162,25 @@ func (c *ArchiveConsumer) Consume(ctx context.Context, key string, value string)
 	}
 
 	return nil
+}
+
+// warmTimelineWindow stores an archived group message in the timeline window of
+// its conversation.
+//
+// The warm is best effort: the archive is already committed, so a failure only
+// costs the next pull a database round trip. The conversation is marked dirty
+// so the reader does not serve a window that may be missing this message.
+func (c *ArchiveConsumer) warmTimelineWindow(ctx context.Context, msg orm.Message) {
+	if c.warmer == nil {
+		return
+	}
+
+	if err := c.warmer.Put(ctx, msg); err != nil {
+		logc.Errorf(ctx, "failed to warm timeline window for conversation %d: %v", msg.ConversationID, err)
+		if markErr := c.warmer.MarkDirty(ctx, msg.ConversationID); markErr != nil {
+			logc.Errorf(ctx, "failed to mark conversation %d dirty: %v", msg.ConversationID, markErr)
+		}
+	}
 }
 
 func (c *ArchiveConsumer) publishTimeline(ctx context.Context, event events.TransferEvent, seq int64) error {

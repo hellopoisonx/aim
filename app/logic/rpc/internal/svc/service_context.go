@@ -43,6 +43,9 @@ type ServiceContext struct {
 	UserTypeCache    *sharedcache.TypedCache[string]
 	FriendshipCache  *sharedcache.TypedCache[[]orm.Friendship]
 	BotTokenCache    *sharedcache.TypedCache[dao.BotTokenWithUser]
+	// TimelineCache keeps the recent messages of a conversation in Redis. Nil
+	// without Redis: the timeline read then falls back to PostgreSQL.
+	TimelineCache service.TimelineCache
 	// EventProducer publishes conversation events as transactional messages.
 	// Nil when RocketMQ is not configured.
 	EventProducer *rocketmq.Producer
@@ -139,7 +142,10 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		)
 	}
 
+	initTimelineCache(svcCtx, c)
+
 	convOpts = append(convOpts, service.WithConversationCaches(svcCtx.ConvCache, svcCtx.ConvMembersCache))
+	convOpts = append(convOpts, service.WithTimelineCache(svcCtx.TimelineCache))
 	svcCtx.ConversationService = service.NewConversationService(
 		store, authz, idGen,
 		conversationTxRunner{store: store, producer: svcCtx.EventProducer},
@@ -156,6 +162,24 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	initTimelineProducer(svcCtx, c)
 
 	return svcCtx
+}
+
+// initTimelineCache wires the timeline window that keeps the recent messages of
+// a conversation in Redis. It stays nil without Redis or when it is disabled:
+// the archive step then skips the warm and the timeline read hits PostgreSQL.
+func initTimelineCache(svcCtx *ServiceContext, c config.Config) {
+	if svcCtx.RedisClient == nil || c.TimelineCache.Disabled {
+		return
+	}
+
+	ttl := time.Duration(c.TimelineCache.TTLSeconds) * time.Second
+	window := sharedcache.NewTimelineWindow(svcCtx.RedisClient, c.TimelineCache.Prefix, c.TimelineCache.MaxEntries, ttl)
+	svcCtx.TimelineCache = service.NewRedisTimelineCache(window)
+
+	logc.Infof(context.Background(),
+		"timeline window: prefix=%s max_entries=%d ttl=%s",
+		c.TimelineCache.Prefix, c.TimelineCache.MaxEntries, ttl,
+	)
 }
 
 // initMessageService wires the chat message write path. It stays nil when a

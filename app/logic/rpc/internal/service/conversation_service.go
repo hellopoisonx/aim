@@ -138,13 +138,14 @@ type systemMessageContent struct {
 }
 
 type ConversationService struct {
-	store        ConversationStore
-	txRunner     ConversationTxRunner
-	idGen        *snowflake.Snowflake
-	eventTopic   string
-	convCache    *sharedcache.TypedCache[orm.Conversation]
-	membersCache *sharedcache.TypedCache[[]orm.ConversationMember]
-	authz        rbac.Authorizer
+	store         ConversationStore
+	txRunner      ConversationTxRunner
+	idGen         *snowflake.Snowflake
+	eventTopic    string
+	convCache     *sharedcache.TypedCache[orm.Conversation]
+	membersCache  *sharedcache.TypedCache[[]orm.ConversationMember]
+	timelineCache TimelineCache
+	authz         rbac.Authorizer
 }
 
 type ConversationServiceOption func(*ConversationService)
@@ -153,6 +154,14 @@ func WithConversationCaches(convCache *sharedcache.TypedCache[orm.Conversation],
 	return func(s *ConversationService) {
 		s.convCache = convCache
 		s.membersCache = membersCache
+	}
+}
+
+// WithTimelineCache installs the cache that keeps the recent messages of a
+// conversation in Redis. Without it the timeline read always hits PostgreSQL.
+func WithTimelineCache(cache TimelineCache) ConversationServiceOption {
+	return func(s *ConversationService) {
+		s.timelineCache = cache
 	}
 }
 
@@ -604,6 +613,10 @@ type TimelinePage struct {
 
 // GetConversationTimeline lists messages archived after afterSeq, oldest first.
 //
+// A large group receives a cursor instead of the message body, so every member
+// of such a group pulls the same rows. The archive step warms the timeline
+// window with the message it just stored, and this read serves it from there.
+//
 // latest_cursor is read straight from the store instead of the conversation
 // cache: a stale last_seq inside the cache TTL would report has_more=false
 // while newer messages exist, and a large-group client would stop pulling.
@@ -615,6 +628,10 @@ func (s *ConversationService) GetConversationTimeline(ctx context.Context, conve
 		return TimelinePage{}, errorx.NewCodeError(errorx.CodeBadInput, "after_cursor must not be negative")
 	}
 	limit = NormalizeHistoryLimit(limit)
+
+	if page, ok := s.timelinePageFromWindow(ctx, conversationID, afterSeq, limit); ok {
+		return page, nil
+	}
 
 	conv, err := s.store.GetConversation(ctx, conversationID)
 	if err != nil {
@@ -629,6 +646,10 @@ func (s *ConversationService) GetConversationTimeline(ctx context.Context, conve
 		return TimelinePage{}, err
 	}
 
+	// The database read warms the window as well: the next member of the group
+	// then pulls the same rows from Redis.
+	s.warmTimelineWindow(ctx, messages)
+
 	page := TimelinePage{
 		Messages:     messages,
 		NextCursor:   afterSeq,
@@ -640,6 +661,73 @@ func (s *ConversationService) GetConversationTimeline(ctx context.Context, conve
 	page.HasMore = page.NextCursor < page.LatestCursor
 
 	return page, nil
+}
+
+// timelinePageFromWindow serves a timeline read from the warmed window.
+//
+// The window must cover the requested range without a hole: a gap means the
+// window lost a message, and the database is the only safe source then. A
+// window hit reports has_more=true on purpose: the archive commit and the
+// warm that follows it leave a millisecond wide window where the database
+// already holds a message the window does not know yet. One extra pull, which
+// falls back to the database, closes that gap.
+func (s *ConversationService) timelinePageFromWindow(ctx context.Context, conversationID int64, afterSeq int64, limit int32) (TimelinePage, bool) {
+	if s.timelineCache == nil {
+		return TimelinePage{}, false
+	}
+
+	dirty, err := s.timelineCache.IsDirty(ctx, conversationID)
+	if err != nil {
+		logc.Alert(ctx, fmt.Sprintf("timeline window dirty check failed for conversation %d: %v", conversationID, err))
+		return TimelinePage{}, false
+	}
+	if dirty {
+		return TimelinePage{}, false
+	}
+
+	messages, newestSeq, err := s.timelineCache.Range(ctx, conversationID, afterSeq, limit)
+	if err != nil {
+		if !errors.Is(err, sharedcache.ErrNotFound) {
+			logc.Alert(ctx, fmt.Sprintf("timeline window read failed for conversation %d: %v", conversationID, err))
+		}
+		return TimelinePage{}, false
+	}
+	if len(messages) == 0 {
+		return TimelinePage{}, false
+	}
+
+	for i, msg := range messages {
+		if msg.Seq != afterSeq+int64(i)+1 {
+			return TimelinePage{}, false
+		}
+	}
+
+	next := messages[len(messages)-1].Seq
+	return TimelinePage{
+		Messages:     messages,
+		NextCursor:   next,
+		LatestCursor: newestSeq,
+		HasMore:      true,
+	}, true
+}
+
+// warmTimelineWindow stores the messages of a database read back into the
+// window. It is best effort: a failed warm only costs the next read a
+// database round trip.
+func (s *ConversationService) warmTimelineWindow(ctx context.Context, messages []orm.Message) {
+	if s.timelineCache == nil || len(messages) == 0 {
+		return
+	}
+
+	for _, msg := range messages {
+		if err := s.timelineCache.Put(ctx, msg); err != nil {
+			logc.Errorf(ctx, "failed to warm timeline window for conversation %d: %v", msg.ConversationID, err)
+			if markErr := s.timelineCache.MarkDirty(ctx, msg.ConversationID); markErr != nil {
+				logc.Errorf(ctx, "failed to mark conversation %d dirty: %v", msg.ConversationID, markErr)
+			}
+			return
+		}
+	}
 }
 
 func (s *ConversationService) GetConversationMembers(ctx context.Context, conversationID int64) ([]orm.ConversationMember, error) {

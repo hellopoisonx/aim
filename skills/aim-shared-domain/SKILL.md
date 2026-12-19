@@ -13,6 +13,7 @@ description: aim 的进程内共享包域。对应 `app/shared` 模块。
 - `references/package-rules.md`
 
 ## 最近变更
+- 2026-12-20: `app/shared/cache` 新增 `TimelineWindow`（会话近期消息窗口）：每会话一对 Redis 结构 —— ZSET（member=消息 ID，score=时间线 seq）+ HASH（消息正文），`Put` 写入并裁剪到 `maxEntries` 条、正文用 `HSETNX` 保证重投递不覆盖首写；`Range` 按 seq 区间返回条目与窗口最新 seq，payload 缺失返回 `ErrNotFound`（调用方回源数据库）；`MarkDirty`/`IsDirty` 标记写入失败的会话，读路径据此回源数据库。
 - 2026-12-18: 日志统一到 go-zero `core/logc`（ctx 优先）。`errorx.SanitizeGRPCError` 第一个参数由 `ErrorLogger` 改为 `context.Context`，`ErrorLogger` 接口删除；`SanitizeGRPCErrorNoLog` 保持不变。日志级别与 Alert/Error 判定见 `skills/aim-logging`。
 - 2026-12-17: 新增 `app/shared/gatewaydir`（网关节点 etcd 注册表）：`Conf`（Hosts/Prefix/LeaseSeconds，默认前缀 `aim/gateway/nodes`）、`Register`（网关侧发布 node_id → advertise addr，lease keepalive，租约丢失自动重发，`Close` 撤销租约）、`Watch`（core 侧先回放现有条目再跟随前缀，dial/list/watch 失败自动重试，`onPut` 幂等）。
 - 2026-11-05: 构造器统一为函数式选项：`rocketmq.NewProducer(conf, opts...)`（`WithJournalChecker(db)`、`WithExtraTopics(...)`，删除 `Producer.WithJournalChecker` 就地变更方法）、`jwt.NewManager(secret, opts...)`（`WithAccessTTL`）、`snowflake.NewSnowflake(machineID, opts...)`（`WithEpoch`）；删除对应的 `New…With…` 兄弟构造器。

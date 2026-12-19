@@ -20,6 +20,14 @@ CacheRedis:
   Addr: redis:6379
   Password: ""
   DB: 0
+# 大群读扩散的消息正文缓存：归档后把会话近期消息写入 Redis 时间线窗口，
+# 客户端按游标拉取正文时命中窗口，不再回源 PostgreSQL。
+TimelineCache:
+  Disabled: false
+  MaxEntries: 200
+  TTLSeconds: 600
+  Prefix: msg:timeline
+
 ArchiveConsumerConf:
   Name: logic-archive-consumer
   Endpoint: rocketmq-proxy:8081

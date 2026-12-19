@@ -25,8 +25,12 @@ type Config struct {
 	AttachmentRpc zrpc.RpcClientConf `json:",optional"`
 	CacheRedis    RedisConf          `json:",optional"`
 	Cache         sharedcache.Config `json:",optional"`
-	Dev           DevConf            `json:",optional"`
-	MachineID     int64              `json:",default=1"`
+	// TimelineCache warms the recent messages of a conversation in Redis so a
+	// large-group client can pull the bodies it was told to pull without
+	// hitting PostgreSQL.
+	TimelineCache TimelineCacheConf `json:",optional"`
+	Dev           DevConf           `json:",optional"`
+	MachineID     int64             `json:",default=1"`
 }
 
 type PostgresConf struct {
@@ -37,6 +41,18 @@ type RedisConf struct {
 	Addr     string `json:",default=127.0.0.1:6379"`
 	Password string `json:",optional"`
 	DB       int    `json:",default=0"`
+}
+
+// TimelineCacheConf 配置大群读扩散时的消息正文缓存（Redis 时间线窗口）。
+type TimelineCacheConf struct {
+	// Disabled 关闭时间线窗口缓存，默认启用。
+	Disabled bool `json:",default=false"`
+	// MaxEntries 单个会话窗口保留的最新消息条数。
+	MaxEntries int `json:",default=200"`
+	// TTLSeconds 窗口空闲多久后过期（秒）。
+	TTLSeconds int `json:",default=600"`
+	// Prefix Redis key 前缀。
+	Prefix string `json:",optional"`
 }
 
 // DevConf 用于开发/压测场景下的可调旋钮，生产配置请保持默认值。
