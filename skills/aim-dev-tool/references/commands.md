@@ -479,3 +479,82 @@ python dev-tool/bench/fanout_bench.py --mode matrix --group-sizes 50,100,200 --c
 
 每个序列以负载最低的阶段为基线；投递 P95 超基线 `--knee-factor` 倍、送达率低于 `--min-delivery`、
 或发送错误率高于 `--max-error` 即判为“明显下降”。`matrix` 模式按群规模分组独立判定。
+
+## 读写混合压测命令（mixed_bench.py）
+
+```bash
+cd dev-tool
+python dev-tool/bench/mixed_bench.py [--args]
+```
+
+测量「群聊读写混合投递」：大群（成员数 ≥ `core.GroupFanoutThreshold`，默认 50）
+只推时间线游标，客户端按游标拉时间线取正文；脚本模拟客户端行为，用统一的
+「消息可见」口径与纯写扩散对照。
+
+### 参数
+
+| 参数 | 类型 | 默认值 | 说明 |
+|------|------|--------|------|
+| `--mode` | str | `group` | `group` / `concurrency` / `matrix`，同 fanout_bench |
+| `--group-sizes` | str | `10,49,50,100,200` | 群规模阶梯 |
+| `--group-size` | int | 100 | 固定群规模（concurrency） |
+| `--concurrency` | str | `1,4,8` | 并发发送者阶梯 |
+| `--senders` | int | 4 | 固定并发发送者数 |
+| `--messages` | int | 20 | 每个发送者每阶段发送条数 |
+| `--threshold` | int | 50 | 服务端 `core.GroupFanoutThreshold`；群规模达到该值走游标模式 |
+| `--rps` | float | 0 | 全局发送速率上限 |
+| `--payload-bytes` | int | 64 | 消息内容字节数 |
+| `--warmup` | float | 3.0 | 建连后预热秒数 |
+| `--settle` | float | 20.0 | 等待消息全部可见的秒数 |
+| `--pull-workers` | int | 16 | 客户端并发拉取线程数 |
+| `--pull-limit` | int | 50 | 单次拉取的消息条数上限 |
+| `--pull-debounce` | float | 0.02 | 收到游标后的合并等待秒数（客户端防抖） |
+| `--rate-limit-backoff` | float | 2.0 | 拉取被限流（42900）后的退避秒数 |
+| `--connect-workers` | int | 32 | 并发建连线程数 |
+| `--user-quota` | int | 90 | 每用户每 60s 发送上限（0=不节流） |
+| `--sync-wait` | float | 5.0 | 注册后等待用户事件同步到 logic 库的秒数 |
+| `--output` | str | — | JSON 报告路径 |
+| `--gateway` | str | — | gateway HTTP 地址 |
+| `--keep-groups` | flag | — | 保留压测群 |
+| `--quiet` | flag | — | 静默模式 |
+
+### 示例
+
+```bash
+# 群规模扫描（自动按阈值区分模式）
+python dev-tool/bench/mixed_bench.py --mode group --group-sizes 10,49,50,100,200 --senders 4
+
+# A/B：先跑纯写扩散基线（服务端阈值调高到 100000），再跑读写混合（阈值 50）
+python dev-tool/bench/mixed_bench.py --mode group --group-sizes 200 --senders 8 \
+    --messages 50 --threshold 100000 --output fanout_baseline.json
+python dev-tool/bench/mixed_bench.py --mode group --group-sizes 200 --senders 8 \
+    --messages 50 --threshold 50 --output mixed_report.json
+```
+
+### 指标
+
+| 指标 | 含义 |
+|------|------|
+| `visible_ratio` | 可见率 = 成员看到消息次数 /（成功发送数 ×（在线成员数 − 发送者数)） |
+| `visible_ms` | 可见延迟：send → 成员侧拿到正文 |
+| `push_ms` | 推送延迟：send → 成员侧收到推送帧（游标帧或正文帧） |
+| `pull_ms` | 时间线拉取延迟 |
+| `pull_per_member_msg` | 每个「成员·消息」引发的拉取次数（<1 说明拉取被合并） |
+| `bytes_per_member_msg` | 传到成员侧的正文字节 |
+| `pull_errors` | 拉取错误细分（如 `api_42900` 限流） |
+
+### 本地实测（单网关，4 发送者 × 20 条，payload 64B）
+
+| 群规模 | 写扩散可见 p50/p95 | 读写混合可见 p50/p95 | 可见率 |
+|--------|-------------------|---------------------|--------|
+| 49 | 63ms / 91ms | —（阈值以下仍写扩散） | 100% |
+| 50 | 166ms / 279ms | 351ms / 576ms | 100% |
+| 100 | 198ms / 360ms | 533ms / 638ms | 100% |
+| 200 | 391ms / 724ms | 939ms / 1141ms | 100% |
+
+重载（200 成员、8 发送者 × 50 条 = 400 条）：写扩散可见 p50 1.60s / p95 3.22s，
+读写混合 p50 11.25s / p95 16.49s，可见率都是 100%。
+
+结论：读写混合目前**延迟变差**（多一跳归档+游标事件+一次 REST 拉取），
+扇出帧数与带宽基本不变；收益在"客户端不拉就不传正文"和"一次拉取批量取回"。
+时间线拉取是 REST 请求，计入 gateway 用户限流（100 次/60s），重载时会返回 `[42900]`。

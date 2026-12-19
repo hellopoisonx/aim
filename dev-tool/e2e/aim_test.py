@@ -131,6 +131,7 @@ FRAME_TYPES = {
     "TOKEN_EXPIRED": ws_pb2.FRAME_TYPE_TOKEN_EXPIRED,
     "PUSH_FRIEND_APPLICATION": ws_pb2.FRAME_TYPE_PUSH_FRIEND_APPLICATION,
     "PUSH_READ_RECEIPT": ws_pb2.FRAME_TYPE_PUSH_READ_RECEIPT,
+    "PUSH_TIMELINE_CURSOR": ws_pb2.FRAME_TYPE_PUSH_TIMELINE_CURSOR,
 }
 
 FRAME_TYPE_NAMES = {v: k for k, v in FRAME_TYPES.items()}
@@ -140,6 +141,7 @@ REPLAYABLE_PUSH_TYPES = {
     ws_pb2.FRAME_TYPE_PUSH_NOTIFICATION,
     ws_pb2.FRAME_TYPE_PUSH_FRIEND_APPLICATION,
     ws_pb2.FRAME_TYPE_PUSH_READ_RECEIPT,
+    ws_pb2.FRAME_TYPE_PUSH_TIMELINE_CURSOR,
 }
 
 
@@ -372,6 +374,17 @@ class RESTClient:
             params.append(f"limit={limit}")
         query = "?" + "&".join(params) if params else ""
         return self._get(f"/api/conversations/history/{conversation_id}{query}")
+
+    def get_timeline(self, conversation_id: int, after_cursor: int = 0,
+                     limit: int = 50) -> dict:
+        """按时间线游标前向拉取消息（大群游标推送后客户端调用）。"""
+        params = []
+        if after_cursor:
+            params.append(f"after_cursor={after_cursor}")
+        if limit:
+            params.append(f"limit={limit}")
+        query = "?" + "&".join(params) if params else ""
+        return self._get(f"/api/conversations/timeline/{conversation_id}{query}")
 
     def list_conversations(self) -> list:
         return self._get("/api/conversations")["conversations"]
@@ -780,6 +793,7 @@ class WSClient:
             ws_pb2.FRAME_TYPE_TOKEN_EXPIRED: ws_pb2.TokenExpiredPayload,
             ws_pb2.FRAME_TYPE_PUSH_FRIEND_APPLICATION: ws_pb2.PushFriendApplicationPayload,
             ws_pb2.FRAME_TYPE_PUSH_READ_RECEIPT: ws_pb2.PushReadReceiptPayload,
+            ws_pb2.FRAME_TYPE_PUSH_TIMELINE_CURSOR: ws_pb2.PushTimelineCursorPayload,
         }
         cls = mapping.get(frame.type)
         if cls is None or not frame.payload:

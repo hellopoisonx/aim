@@ -11,6 +11,7 @@ description: AIM 开发测试工具（dev-tool）。Python CLI，覆盖 gateway 
 | 功能测试 | `dev-tool/e2e/aim_test.py` | 单端点调试、冒烟测试、交互探索 |
 | 压力测试 | `dev-tool/bench/benchmark.py` | 并发压测、QPS/延迟分布、容量评估 |
 | 写扩散压测 | `dev-tool/bench/fanout_bench.py` | 群规模/并发量阶梯扫描，定位写扩散推送的性能拐点 |
+| 读写混合压测 | `dev-tool/bench/mixed_bench.py` | 大群游标推送 + 时间线拉取的端到端表现，与纯写扩散 A/B 对照 |
 两个工具共享 `RESTClient` / `WSClient` / `TokenManager` 和 Protobuf 编解码层。
 
 ## 使用顺序
@@ -184,6 +185,62 @@ WS 建连与注册/登录不计数）。因此：
   `--user-quota`（默认 90）在客户端按用户节流；建群遇 42900 自动等待重试；
   `--stage-cooldown` 可在阶段间留冷却。
 
+## 读写混合压测（mixed_bench.py）
+
+`dev-tool/bench/mixed_bench.py` —— 测量 core 改成「群聊读写混合投递」之后的性能：
+大群（成员数 ≥ `core.GroupFanoutThreshold`，默认 50）只推时间线游标，客户端按游标
+拉时间线取正文；小群与单聊仍是纯写扩散。脚本为每个成员模拟真实客户端
+（收到游标 → 按本地游标拉时间线），用**「消息可见」**作为两种模式统一口径的端到端指标。
+
+### 用法
+
+```bash
+# 群规模扫描（自动按阈值区分写扩散 / 游标模式）
+python dev-tool/bench/mixed_bench.py --mode group --group-sizes 10,49,50,100,200 --senders 4
+
+# A/B 对照：服务端阈值调高 = 纯写扩散基线，阈值 50 = 读写混合
+python dev-tool/bench/mixed_bench.py --mode group --group-sizes 200 --senders 8 \
+    --messages 50 --threshold 100000 --output fanout_baseline.json
+```
+
+`--threshold` 必须与服务端 `core.GroupFanoutThreshold` 一致，否则模式判定会错。
+
+### 指标
+
+| 指标 | 含义 |
+|------|------|
+| `visible_ratio` | 可见率 = 成员看到消息的次数 /（成功发送数 ×（在线成员数 − 发送者数)） |
+| `visible_ms` | 可见延迟：send → 成员侧拿到正文（写扩散=收到推送；游标模式=拉取返回） |
+| `push_ms` | 推送延迟：send → 成员侧收到推送帧 |
+| `pull_ms` / `pull_per_member_msg` | 时间线拉取延迟 / 每个「成员·消息」引发的拉取次数（<1 说明拉取被合并） |
+| `bytes_per_member_msg` | 传到成员侧的正文字节（写扩散=推送正文，游标模式=拉取返回） |
+
+发送方自己的连接不会收到回显（gateway `skipsSource`），因此可见期望里不含发送者自身。
+
+### 实测结论（本地单网关，4 发送者 × 20 条，payload 64B）
+
+| 群规模 | 写扩散可见 p50/p95 | 读写混合可见 p50/p95 | 可见率 |
+|--------|-------------------|---------------------|--------|
+| 49 | 63ms / 91ms | —（阈值以下仍写扩散） | 100% |
+| 50 | 166ms / 279ms | 351ms / 576ms | 100% |
+| 100 | 198ms / 360ms | 533ms / 638ms | 100% |
+| 200 | 391ms / 724ms | 939ms / 1141ms | 100% |
+
+重载（200 成员、8 发送者 × 50 条 = 400 条）：写扩散可见 p50 1.60s / p95 3.22s，
+读写混合 p50 11.25s / p95 16.49s，两者可见率都是 100%。
+
+要点：
+
+- **延迟变差**：游标链路多一跳——logic 归档并分配 seq → 发 `aim-timeline-events` →
+  core `TimelineConsumer` → 推游标 → 客户端再发一次 REST 拉取；可见延迟约为写扩散的 2–4 倍。
+- **扇出帧数没变**：游标仍按成员逐个推帧（`DeliverLocalCursor`），只是帧体更小；
+  客户端最终仍要拉走同样的正文，所以**带宽基本持平**（实测 65–70B/成员·消息，两种模式一致）。
+- **收益点在"不拉就不传"**：客户端不拉取时只消耗游标帧的带宽，正文留在 DB；
+  且一次拉取可批量取回多条消息（实测 0.04–0.17 次拉取/成员·消息）。
+- **拉取会吃用户限流配额**：时间线拉取是 REST 请求，计入 gateway
+  `RateLimitQuota`（100 次/60s 每用户），重载时实测出现 `[42900]`，客户端必须退避重试。
+
+
 ## 架构
 
 ```
@@ -301,6 +358,7 @@ python dev-tool/fixtures/generate_fixtures.py --count 5000   # 自定义数量
 
 ## 最近变更
 
+- 2026-12-19: 新增 `dev-tool/bench/mixed_bench.py` 读写混合压测脚本：模拟大群客户端「收到时间线游标 → 按游标拉时间线」，用统一的「消息可见」口径与纯写扩散 A/B 对照（`--threshold` 需与服务端 `core.GroupFanoutThreshold` 一致）；`ws_pb2.py` 重新生成以支持 `FRAME_TYPE_PUSH_TIMELINE_CURSOR`/`PushTimelineCursorPayload`，`aim_test.py` 新增 `RESTClient.get_timeline()`。实测结论见下方「读写混合压测」小节。
 - 2026-11-06: 新增 `dev-tool/bench/fanout_bench.py` 写扩散压测脚本：阶梯扫描群规模/并发发送者，按投递 P95、送达率、发送错误率判定性能拐点，支持 `group`/`concurrency`/`matrix` 三种模式与 JSON 报告导出。
 - 2026-11-05: 目录重组：`e2e/`（`aim_test.py`、`rl_smoke.py`）、`bench/`（`benchmark.py`、PowerShell 包装）、`fixtures/`（`generate_fixtures.py`）、`pb/`（唯一一份 protobuf stub，由 `shared/proto/ws/ws.proto` 生成）。删除 `dev-tool/docker-compose.yaml`、`dev-tool/etc/`、`dev-tool/deploy/prometheus.yml` 与两份过期报告：压测环境改为叠加 `deploy/compose/bench.yaml`，端口不再 +10000 偏移。`ws_pb2.py` 重新生成后 `ReadReceiptPayload` 字段名恢复为 `last_read_message_id`。
 - 2026-06-03: 压测环境基础设施从 Nacos 切到 etcd。`dev-tool/docker-compose.yaml` 的 `bench-nacos` 服务改为 `bench-etcd`（`quay.io/coreos/etcd:v3.5.21`，端口 +10000 偏移到 12379/12380）；`dev-tool/etc/*.yaml` 的 `Nacos:` 块改为 `Etcd:` 块。

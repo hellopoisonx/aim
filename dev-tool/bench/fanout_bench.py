@@ -393,7 +393,7 @@ class UserSendPacer:
                 self.waited_s += min(wait, 5.0)
 
 
-def _create_group_with_retry(owner: UserCred, member_ids: List[int], name: str,
+def create_group_with_retry(owner: UserCred, member_ids: List[int], name: str,
                              retries: int = 3, wait: float = 20.0) -> int:
     """建群遇到 42900 限流时等待重试，而不是让整个阶段失败。"""
     last: Optional[Exception] = None
@@ -443,7 +443,7 @@ def run_stage(pool: List[UserCred], group_size: int, senders: int,
 
     # 1) 建群（写扩散的对象：一条消息扇出到全部成员）
     try:
-        conv_id = _create_group_with_retry(
+        conv_id = create_group_with_retry(
             owner,
             [m.user_id for m in members],
             f"fanout_{group_size}_{int(time.time())}",
