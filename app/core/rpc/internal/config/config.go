@@ -19,13 +19,19 @@ type Config struct {
 	ConversationEventConsumerConf rocketmq.ConsumerConf `json:",optional"`
 	AttachmentParsedConsumerConf  rocketmq.ConsumerConf `json:",optional"`
 	FriendApplicationConsumerConf rocketmq.ConsumerConf `json:",optional"`
-	LogicRpc                      zrpc.RpcClientConf    `json:",optional"`
-	GatewayRpc                    GatewayRpcConf        `json:",optional"`
-	GatewayNodeRegistry           gatewaydir.Conf       `json:",optional"`
-	AttachmentRpc                 zrpc.RpcClientConf    `json:",optional"`
-	CacheRedis                    RedisConf             `json:",optional"`
-	SnowflakeMachineID            int64                 `json:",default=1"`
-	Presence                      PresenceConf          `json:",optional"`
+	TimelineConsumerConf          rocketmq.ConsumerConf `json:",optional"`
+	// GroupFanoutThreshold is the member count at which a group stops receiving
+	// the full message body. Below it core writes fan-out; at or above it core
+	// pushes a timeline cursor and clients pull. Direct conversations always
+	// write fan out regardless of this value.
+	GroupFanoutThreshold int                `json:",default=50"`
+	LogicRpc             zrpc.RpcClientConf `json:",optional"`
+	GatewayRpc           GatewayRpcConf     `json:",optional"`
+	GatewayNodeRegistry  gatewaydir.Conf    `json:",optional"`
+	AttachmentRpc        zrpc.RpcClientConf `json:",optional"`
+	CacheRedis           RedisConf          `json:",optional"`
+	SnowflakeMachineID   int64              `json:",default=1"`
+	Presence             PresenceConf       `json:",optional"`
 }
 
 type RedisConf struct {

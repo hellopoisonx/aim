@@ -21,10 +21,11 @@ import (
 
 // mockGetHistoryConversationService implements conversationservice.ConversationService for testing get history.
 type mockGetHistoryConversationService struct {
-	CreateConversationFunc     func(ctx context.Context, in *conversationservice.CreateConversationReq) (*conversationservice.CreateConversationResp, error)
-	GetConversationHistoryFunc func(ctx context.Context, in *conversationservice.GetConversationHistoryReq) (*conversationservice.GetConversationHistoryResp, error)
-	GetConversationMembersFunc func(ctx context.Context, in *conversationservice.GetConversationMembersReq) (*conversationservice.GetConversationMembersResp, error)
-	GetUserConversationsFunc   func(ctx context.Context, in *conversationservice.GetUserConversationsReq) (*conversationservice.GetUserConversationsResp, error)
+	CreateConversationFunc      func(ctx context.Context, in *conversationservice.CreateConversationReq) (*conversationservice.CreateConversationResp, error)
+	GetConversationHistoryFunc  func(ctx context.Context, in *conversationservice.GetConversationHistoryReq) (*conversationservice.GetConversationHistoryResp, error)
+	GetConversationMembersFunc  func(ctx context.Context, in *conversationservice.GetConversationMembersReq) (*conversationservice.GetConversationMembersResp, error)
+	GetConversationTimelineFunc func(ctx context.Context, in *conversationservice.GetConversationTimelineReq) (*conversationservice.GetConversationTimelineResp, error)
+	GetUserConversationsFunc    func(ctx context.Context, in *conversationservice.GetUserConversationsReq) (*conversationservice.GetUserConversationsResp, error)
 }
 
 func (m *mockGetHistoryConversationService) CreateConversation(ctx context.Context, in *conversationservice.CreateConversationReq, opts ...grpc.CallOption) (*conversationservice.CreateConversationResp, error) {
@@ -39,6 +40,13 @@ func (m *mockGetHistoryConversationService) GetConversationHistory(ctx context.C
 		return m.GetConversationHistoryFunc(ctx, in)
 	}
 	return nil, errors.New("GetConversationHistory not implemented")
+}
+
+func (m *mockGetHistoryConversationService) GetConversationTimeline(ctx context.Context, in *conversationservice.GetConversationTimelineReq, opts ...grpc.CallOption) (*conversationservice.GetConversationTimelineResp, error) {
+	if m.GetConversationTimelineFunc != nil {
+		return m.GetConversationTimelineFunc(ctx, in)
+	}
+	return nil, errors.New("GetConversationTimeline not implemented")
 }
 
 func (m *mockGetHistoryConversationService) GetConversationMembers(ctx context.Context, in *conversationservice.GetConversationMembersReq, opts ...grpc.CallOption) (*conversationservice.GetConversationMembersResp, error) {

@@ -149,6 +149,7 @@ type SenderInfo {
 
 type MessageItem {
 	Id             int64                   `json:"id"`
+	Seq            int64                   `json:"seq"`
 	ConversationId int64                   `json:"conversation_id"`
 	SenderId       int64                   `json:"sender_id"`
 	SenderInfo     SenderInfo              `json:"sender_info"`
@@ -188,6 +189,23 @@ type GetConversationHistoryResponse {
 	ReadStates          []ReadStateItem `json:"read_states"`
 }
 
+// GetConversationTimelineRequest 按时间线游标前向拉取消息。
+// after_cursor 是每会话 seq（messages.seq），不是已读游标 last_read_message_id。
+type GetConversationTimelineRequest {
+	Id          int64 `path:"id" validate:"required"`
+	AfterCursor int64 `form:"after_cursor,optional"`
+	Limit       int32 `form:"limit,default=50,optional"`
+}
+
+// GetConversationTimelineResponse 中 messages 按 seq 升序；read_details 为空，
+// 已读状态走 PUSH_READ_RECEIPT 与历史接口的 read_states。
+type GetConversationTimelineResponse {
+	Messages     []MessageItem `json:"messages"`
+	NextCursor   int64         `json:"next_cursor"`
+	LatestCursor int64         `json:"latest_cursor"`
+	HasMore      bool          `json:"has_more"`
+}
+
 type ConversationItem {
 	ConversationId   int64   `json:"conversation_id"`
 	ConversationType string  `json:"conversation_type"`
@@ -197,6 +215,7 @@ type ConversationItem {
 	Name             string  `json:"name"`
 	Avatar           string  `json:"avatar"`
 	CreatorId        int64   `json:"creator_id"`
+	TimelineCursor   int64   `json:"timeline_cursor"`
 }
 
 type ListConversationsResponse {
@@ -391,6 +410,9 @@ service gateway-api {
 
 	@handler GetConversationHistory
 	get /history/:id (GetConversationHistoryRequest) returns (GetConversationHistoryResponse)
+
+	@handler GetConversationTimeline
+	get /timeline/:id (GetConversationTimelineRequest) returns (GetConversationTimelineResponse)
 
 	@handler ListConversations
 	get / returns (ListConversationsResponse)

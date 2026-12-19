@@ -185,6 +185,7 @@ func TestIsReplayableWhitelist(t *testing.T) {
 		{wspb.FrameType_FRAME_TYPE_PUSH_NOTIFICATION, true},
 		{wspb.FrameType_FRAME_TYPE_PUSH_FRIEND_APPLICATION, true},
 		{wspb.FrameType_FRAME_TYPE_PUSH_READ_RECEIPT, true},
+		{wspb.FrameType_FRAME_TYPE_PUSH_TIMELINE_CURSOR, true},
 		{wspb.FrameType_FRAME_TYPE_PUSH_TYPING, false},
 		{wspb.FrameType_FRAME_TYPE_PUSH_PRESENCE, false},
 		{wspb.FrameType_FRAME_TYPE_RECONNECT, false},

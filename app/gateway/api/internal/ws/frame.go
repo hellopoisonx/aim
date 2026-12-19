@@ -69,6 +69,8 @@ func DecodePayload(frame *pb.WsFrame) (proto.Message, error) {
 		return decodeInto(frame, &pb.PushTypingPayload{})
 	case pb.FrameType_FRAME_TYPE_PUSH_READ_RECEIPT:
 		return decodeInto(frame, &pb.PushReadReceiptPayload{})
+	case pb.FrameType_FRAME_TYPE_PUSH_TIMELINE_CURSOR:
+		return decodeInto(frame, &pb.PushTimelineCursorPayload{})
 	case pb.FrameType_FRAME_TYPE_RECONNECT:
 		return decodeInto(frame, &pb.ReconnectPayload{})
 	case pb.FrameType_FRAME_TYPE_TOKEN_EXPIRED:

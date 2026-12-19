@@ -29,6 +29,7 @@ func Conversation(conv *pb.ConversationResponse) types.ConversationItem {
 		Name:             conv.GetName(),
 		Avatar:           conv.GetAvatar(),
 		CreatorId:        conv.GetCreatorId(),
+		TimelineCursor:   conv.GetTimelineCursor(),
 	}
 }
 
@@ -102,6 +103,7 @@ func Message(m *pb.MessageItem) types.MessageItem {
 		IsSystem:    m.GetIsSystem(),
 		Mentions:    m.GetMentions(),
 		ReadDetails: readDetails,
+		Seq:         m.GetSeq(),
 	}
 }
 

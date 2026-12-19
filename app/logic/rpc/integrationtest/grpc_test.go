@@ -183,13 +183,14 @@ func TestConversationHistoryOverGRPC(t *testing.T) {
 	_, err = store.AddConversationMembers(ctx, conv.ID, 200)
 	require.NoError(t, err)
 
-	require.NoError(t, store.InsertMessage(ctx, orm.Message{
+	_, _, err = store.InsertMessage(ctx, orm.Message{
 		ID:             10,
 		ConversationID: conv.ID,
 		SenderID:       200,
 		MessageType:    "text",
 		Content:        pgtypes.JSON(`{"text":"over the wire"}`),
-	}))
+	})
+	require.NoError(t, err)
 
 	client := startLogic(t, store)
 

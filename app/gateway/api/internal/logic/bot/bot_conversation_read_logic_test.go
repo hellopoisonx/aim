@@ -50,6 +50,10 @@ func (f *fakeBotConversationClient) GetConversationHistory(_ context.Context, in
 	return &conversationservice.GetConversationHistoryResp{}, nil
 }
 
+func (f *fakeBotConversationClient) GetConversationTimeline(_ context.Context, _ *conversationservice.GetConversationTimelineReq, _ ...grpc.CallOption) (*conversationservice.GetConversationTimelineResp, error) {
+	return nil, errors.New("GetConversationTimeline not implemented")
+}
+
 func (f *fakeBotConversationClient) GetConversationMembers(_ context.Context, in *conversationservice.GetConversationMembersReq, _ ...grpc.CallOption) (*conversationservice.GetConversationMembersResp, error) {
 	f.membersReq = in
 	if f.membersErr != nil {

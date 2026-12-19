@@ -72,6 +72,13 @@ func (c *DeliveryConsumer) Consume(ctx context.Context, key string, value string
 		return err
 	}
 
+	// A group at or above the threshold gets a cursor from TimelineConsumer
+	// once the message is archived; the sender lookup below would be wasted.
+	if !push.WriteFanout(conversationType, len(memberIDs), c.svcCtx.Config.GroupFanoutThreshold) {
+		logc.Infof(ctx, "conversation %d has %d members (threshold %d): delivery consumer skips write fan-out, the timeline consumer pushes a cursor",
+			event.ConversationID, len(memberIDs), c.svcCtx.Config.GroupFanoutThreshold)
+		return nil
+	}
 	senderInfo, err := push.SenderInfoForUser(ctx, c.svcCtx, event.SenderID)
 	if err != nil {
 		span.RecordError(err)

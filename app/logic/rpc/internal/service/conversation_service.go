@@ -56,6 +56,7 @@ type ConversationQuerier interface {
 	CreateConversation(ctx context.Context, conversationType sharedconversation.Type, creatorID int64, memberIDs []int64, name string, avatar string) (orm.Conversation, error)
 	GetConversationByID(ctx context.Context, id int64) (orm.Conversation, error)
 	GetConversationHistory(ctx context.Context, conversationID int64, cursor sharedconversation.MessageCursor, limit int32) ([]orm.Message, error)
+	GetConversationTimeline(ctx context.Context, conversationID int64, afterSeq int64, limit int32) (TimelinePage, error)
 	GetConversationMembers(ctx context.Context, conversationID int64) ([]orm.ConversationMember, error)
 	GetUserConversations(ctx context.Context, userID int64) ([]orm.Conversation, error)
 	AddGroupMembers(ctx context.Context, conversationID, operatorID int64, newMemberIDs []int64) (orm.Conversation, error)
@@ -96,6 +97,7 @@ type ConversationStore interface {
 	GetConversationMembers(ctx context.Context, conversationID int64) ([]orm.ConversationMember, error)
 	GetConversationsByUserID(ctx context.Context, userID int64) ([]orm.Conversation, error)
 	ListMessagesByConversation(ctx context.Context, conversationID int64, cursor sharedconversation.MessageCursor, limit int32) ([]orm.Message, error)
+	ListMessagesAfterSeq(ctx context.Context, conversationID, afterSeq int64, limit int32) ([]orm.Message, error)
 	CountMessagesByConversation(ctx context.Context, conversationID int64) (int64, error)
 	GetDirectConversationByMembers(ctx context.Context, userID, peerID int64) (orm.Conversation, error)
 	RemoveConversationMembers(ctx context.Context, conversationID int64, userIDs []int64) (int64, error)
@@ -106,7 +108,7 @@ type ConversationStore interface {
 	GetConversationCreator(ctx context.Context, id int64) (int64, error)
 	IsConversationMember(ctx context.Context, conversationID, userID int64) (bool, error)
 	GetConversationMembersDetail(ctx context.Context, conversationID int64) ([]dao.ConversationMemberDetail, error)
-	InsertMessage(ctx context.Context, message orm.Message) error
+	InsertMessage(ctx context.Context, message orm.Message) (seq int64, conversationType string, err error)
 	UpsertConversationReadState(ctx context.Context, conversationID, userID, lastReadMessageID int64) (orm.ConversationReadState, error)
 	ListConversationReadStates(ctx context.Context, conversationID int64) ([]orm.ConversationReadState, error)
 	// GetUserType resolves the principal type (human/bot) that prefixes an RBAC
@@ -284,13 +286,17 @@ func (s *ConversationService) insertSystemMessageTx(ctx context.Context, convers
 			return err
 		}
 
-		return tx.InsertMessage(ctx, orm.Message{
+		if _, _, err := tx.InsertMessage(ctx, orm.Message{
 			ID:             messageID,
 			ConversationID: conversationID,
 			SenderID:       0,
 			MessageType:    MessageTypeSystem,
 			Content:        content,
-		})
+		}); err != nil {
+			return err
+		}
+
+		return nil
 	})
 }
 
@@ -586,6 +592,54 @@ func (s *ConversationService) GetConversationHistory(ctx context.Context, conver
 	}
 
 	return messages, nil
+}
+
+// TimelinePage is one forward read of a conversation timeline.
+type TimelinePage struct {
+	Messages     []orm.Message
+	NextCursor   int64
+	LatestCursor int64
+	HasMore      bool
+}
+
+// GetConversationTimeline lists messages archived after afterSeq, oldest first.
+//
+// latest_cursor is read straight from the store instead of the conversation
+// cache: a stale last_seq inside the cache TTL would report has_more=false
+// while newer messages exist, and a large-group client would stop pulling.
+func (s *ConversationService) GetConversationTimeline(ctx context.Context, conversationID int64, afterSeq int64, limit int32) (TimelinePage, error) {
+	if conversationID <= 0 {
+		return TimelinePage{}, errorx.NewCodeError(errorx.CodeBadInput, "conversation_id is required and must be positive")
+	}
+	if afterSeq < 0 {
+		return TimelinePage{}, errorx.NewCodeError(errorx.CodeBadInput, "after_cursor must not be negative")
+	}
+	limit = NormalizeHistoryLimit(limit)
+
+	conv, err := s.store.GetConversation(ctx, conversationID)
+	if err != nil {
+		if errors.Is(err, dao.ErrNotFound) {
+			return TimelinePage{}, ErrConversationNotFound
+		}
+		return TimelinePage{}, err
+	}
+
+	messages, err := s.store.ListMessagesAfterSeq(ctx, conversationID, afterSeq, limit)
+	if err != nil {
+		return TimelinePage{}, err
+	}
+
+	page := TimelinePage{
+		Messages:     messages,
+		NextCursor:   afterSeq,
+		LatestCursor: conv.LastSeq,
+	}
+	if len(messages) > 0 {
+		page.NextCursor = messages[len(messages)-1].Seq
+	}
+	page.HasMore = page.NextCursor < page.LatestCursor
+
+	return page, nil
 }
 
 func (s *ConversationService) GetConversationMembers(ctx context.Context, conversationID int64) ([]orm.ConversationMember, error) {

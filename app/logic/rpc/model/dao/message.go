@@ -14,14 +14,89 @@ type MessageSearchRow struct {
 	Snippet string
 }
 
-// InsertMessage persists an archived message. CreatedAt is filled by GORM when
-// the caller leaves it zero.
-func (s *Store) InsertMessage(ctx context.Context, message orm.Message) error {
-	if err := s.db.WithContext(ctx).Create(&message).Error; err != nil {
-		return err
+// InsertMessage persists an archived message and allocates its per-conversation
+// timeline seq. Callers run it inside a transaction so the seq bump and the
+// INSERT commit or roll back together. CreatedAt is filled by GORM when the
+// caller leaves it zero.
+//
+// A message whose id already exists returns the seq it was archived with, so a
+// broker redelivery never allocates a second seq. The returned conversation type
+// lets the archive consumer decide whether to publish a timeline event without
+// another query.
+func (s *Store) InsertMessage(ctx context.Context, message orm.Message) (int64, string, error) {
+	db := s.db.WithContext(ctx)
+
+	if message.ID > 0 {
+		var existing struct {
+			Seq              int64
+			ConversationType string
+		}
+		err := db.Raw(`SELECT m.seq, c.conversation_type
+			FROM messages m
+			JOIN conversations c ON c.id = m.conversation_id
+			WHERE m.id = ?`, message.ID).Scan(&existing).Error
+		if err != nil {
+			return 0, "", err
+		}
+		if existing.Seq > 0 {
+			return existing.Seq, existing.ConversationType, nil
+		}
 	}
 
-	return nil
+	var allocated struct {
+		LastSeq          int64
+		ConversationType string
+	}
+	err := db.Raw(`UPDATE conversations SET last_seq = last_seq + 1
+		WHERE id = ?
+		RETURNING last_seq, conversation_type`, message.ConversationID).Scan(&allocated).Error
+	if err != nil {
+		return 0, "", err
+	}
+	if allocated.LastSeq == 0 {
+		return 0, "", ErrNotFound
+	}
+
+	message.Seq = allocated.LastSeq
+	if err := db.Create(&message).Error; err != nil {
+		return 0, "", err
+	}
+
+	return allocated.LastSeq, allocated.ConversationType, nil
+}
+
+// ArchiveMessage inserts a message inside its own transaction so the seq bump
+// and the INSERT commit together. It is the archive consumer's entry point;
+// callers that already run inside a transaction call InsertMessage on the
+// tx-bound store instead.
+func (s *Store) ArchiveMessage(ctx context.Context, message orm.Message) (int64, string, error) {
+	var (
+		seq              int64
+		conversationType string
+	)
+
+	err := s.WithTx(ctx, func(tx *Store) error {
+		var err error
+		seq, conversationType, err = tx.InsertMessage(ctx, message)
+		return err
+	})
+
+	return seq, conversationType, err
+}
+
+// ListMessagesAfterSeq lists messages with seq greater than afterSeq, oldest
+// first. It backs the forward timeline read behind the large-group cursor push.
+func (s *Store) ListMessagesAfterSeq(ctx context.Context, conversationID, afterSeq int64, limit int32) ([]orm.Message, error) {
+	var messages []orm.Message
+	if err := s.db.WithContext(ctx).
+		Where("conversation_id = ? AND seq > ?", conversationID, afterSeq).
+		Order("seq ASC").
+		Limit(int(limit)).
+		Find(&messages).Error; err != nil {
+		return nil, err
+	}
+
+	return messages, nil
 }
 
 // ListMessagesByConversation lists messages older than cursor; the zero cursor

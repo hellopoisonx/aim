@@ -72,6 +72,9 @@ update_topic aim-presence-events ""
 update_topic aim-typing-events ""
 update_topic aim-friend-application-events ""
 update_topic aim-attachment-parsed "-a +message.type=TRANSACTION"
+# 时间线事件：logic 归档群消息后发布，core 对成员数 >= GroupFanoutThreshold 的群推游标。
+# 每条事件自带已归档的 seq，消费者不需要保序，用 NORMAL 类型。
+update_topic aim-timeline-events ""
 
 # ── Consumer groups ─────────────────────────────────────────────────────────
 CONSUMER_GROUPS="
@@ -82,6 +85,7 @@ aim-core-read-receipt
 aim-core-conversation-events
 aim-core-attachment-parsed
 aim-core-friend-application
+aim-core-timeline
 aim-logic-archive
 aim-logic-user-created
 aim-logic-bot-webhook
@@ -102,6 +106,7 @@ aim-gateway-producer
 aim-core-push
 aim-logic-producer
 aim-logic-transfer
+aim-logic-timeline
 aim-auth-producer
 aim-attachment-producer
 aim-data-parsing-producer

@@ -35,8 +35,10 @@ func main() {
 
 	ctx.StartEventProducer()
 	ctx.StartTransferProducer()
+	ctx.StartTimelineProducer()
 	proc.AddWrapUpListener(ctx.StopEventProducer)
 	proc.AddWrapUpListener(ctx.StopTransferProducer)
+	proc.AddWrapUpListener(ctx.StopTimelineProducer)
 
 	rpcutil.Run(c.RpcServerConf, func(grpcServer *grpc.Server) {
 		registerLogicServers(grpcServer, ctx)

@@ -16,12 +16,15 @@ type SenderInfo struct {
 
 // PushEvent is one chat message fan-out published by core.
 //
-// Exactly one of TargetUserID and MemberIDs is set:
+// Exactly one of TargetUserID, MemberIDs and TimelineCursor is set:
 //   - direct conversations write fan out: one event per recipient, so every
 //     recipient gets its own copy (TargetUserID set);
-//   - group conversations read fan out: a single conversation event carries the
-//     member snapshot and each gateway node fans it out to its local
-//     connections (MemberIDs set).
+//   - small group conversations read fan out: a single conversation event carries
+//     the member snapshot and each gateway node fans it out to its local
+//     connections (MemberIDs set);
+//   - large group conversations push a cursor only: MemberIDs carries the
+//     member snapshot, TimelineCursor names the conversation seq the server has
+//     archived, and Content is empty. Recipients pull the body from the timeline.
 type PushEvent struct {
 	tracing.TraceContextFields
 
@@ -39,4 +42,10 @@ type PushEvent struct {
 
 	TargetUserID int64   `json:"target_user_id,omitempty"`
 	MemberIDs    []int64 `json:"member_ids,omitempty"`
+
+	// TimelineCursor is the per-conversation seq (messages.seq) archived for this
+	// message. A non-zero value marks a cursor-only push for large groups.
+	// It is not a read receipt: last_read_message_id is a message_id and a
+	// per-user value, this one is a seq and per-conversation.
+	TimelineCursor int64 `json:"timeline_cursor,omitempty"`
 }

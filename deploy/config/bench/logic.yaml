@@ -52,6 +52,12 @@ TransferProducerConf:
   Endpoint: rocketmq-proxy:8081
   Group: aim-logic-transfer
   Topic: aim-message-transfer
+# 时间线事件生产者：logic 归档群消息后发布 aim-timeline-events，
+# core 据此对成员数达到阈值的群推送时间线游标。
+TimelineProducerConf:
+  Endpoint: rocketmq-proxy:8081
+  Group: aim-logic-timeline
+  Topic: aim-timeline-events
 # 附件消息引用校验（image/file/voice/video）。
 AttachmentRpc:
   Etcd:

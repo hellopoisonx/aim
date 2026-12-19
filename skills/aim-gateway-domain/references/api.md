@@ -465,3 +465,11 @@ message ServerAckPayload {
   string client_msg_id = 2; // 确认的客户端消息 ID（与 SendMessagePayload.client_msg_id 对应）
 }
 ```
+
+### `GET /api/conversations/timeline/:id`
+
+- 需要 `Auth`；调用 `membership.RequireMember` 校验成员身份（非成员 40300）。
+- 查询参数：`after_cursor`（每会话 `seq`，默认 0，不能为负）、`limit`（默认 50，最大 100）。
+- 调用 logic `GetConversationTimeline`；响应 `messages`（按 `seq` 升序，`MessageItem` 带 `seq`，`read_details` 为空）、`next_cursor`、`latest_cursor`、`has_more`。
+- 实现位置：`app/gateway/api/internal/logic/conversations/get_conversation_timeline_logic.go`；`MessageItem.Seq` 与 `ConversationItem.TimelineCursor` 由 `internal/pbconv` 映射。
+- `after_cursor` 与 `READ_RECEIPT.last_read_message_id` 单位不同，禁止互传；完整 schema 见 `docs/api/gateway-openapi.yaml`。

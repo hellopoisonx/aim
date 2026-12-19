@@ -128,3 +128,13 @@ ConversationEventProducerConf:
 - aim-core 可以调用 aim-logic:查询会话成员、好友/黑名单、群成员禁言等投递判断依据。
 - aim-logic 不依赖 aim-core 内部状态,也不负责消息投递、RocketMQ publish、gateway 推送。
 - 实时限额拦截仍由 aim-core 热路径 Redis 滑动窗口负责;logic 只持久化计费/配额配置与审计。
+
+## 时间线 seq 与游标拉取
+
+- `messages.seq` 是每会话递增的时间线位置，`conversations.last_seq` 是当前高水位。二者由 `018_conversation_timeline.sql` 创建并按消息 `id`（Snowflake，时间有序）回填。
+- `dao.Store.InsertMessage` 在一个事务内完成：按 `message.ID` 查已有行（命中返回已分配的 `seq` 与 `conversation_type`，保证重投幂等）→ `UPDATE conversations SET last_seq = last_seq + 1 WHERE id = ? RETURNING last_seq, conversation_type`（会话不存在返回 `ErrNotFound` 回滚）→ 写入 `messages.seq`。
+- `dao.Store.ArchiveMessage` 包装 `WithTx` + `InsertMessage`，供 `ArchiveConsumer` 使用；`ConversationService` 在既有事务内直接调用 `tx.InsertMessage`（群系统消息同样获得 `seq`）。
+- `ArchiveConsumer` 归档成功后，仅当会话类型为 `group` 时发布 `events.TimelineEvent{conversation_id, seq, message_id, sender_id, message_type, sent_at, device_id, trace}` 到 `aim-timeline-events`；发布失败返回 error，broker 重投时幂等不重复分配 `seq`。
+- `ConversationService.GetConversationTimeline(ctx, conversationID, afterSeq, limit)` 读取 `seq > afterSeq` 的消息（`ListMessagesAfterSeq`，`seq ASC`），`latest_cursor` 直查 `store.GetConversation` 绕过 `convCache`，避免缓存 TTL 内陈旧 `last_seq` 造成 `has_more` 误判；`next_cursor` 为最后一条 `seq`（空页保持 `afterSeq`），`has_more = next_cursor < latest_cursor`。
+- `GetConversationTimelineLogic` 填 `sender_info`（复用 `senderInfoForUser`）与 `seq`，不填 `read_details`（大群下 O(成员数×消息数)）；`is_system` 判定与 history 一致。
+- 配置：`TimelineProducerConf`（Group `aim-logic-timeline`，Topic `aim-timeline-events`），`ServiceContext.StartTimelineProducer/StopTimelineProducer` 在 `logic.go` 挂接生命周期，未配置时 producer 为 nil 只记录 alert。

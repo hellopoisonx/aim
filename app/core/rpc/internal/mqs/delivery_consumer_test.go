@@ -228,3 +228,60 @@ func TestConsumers_ReturnsQueueService(t *testing.T) {
 	services := Consumers(context.Background(), svcCtx)
 	require.Len(t, services, 1)
 }
+
+func newDeliveryConsumerWithThreshold(producer *fakePushProducer, conversation *fakeConversationClient, threshold int) *DeliveryConsumer {
+	consumer := newDeliveryConsumer(producer, conversation)
+	consumer.svcCtx.Config.GroupFanoutThreshold = threshold
+	return consumer
+}
+
+func TestDeliveryConsumer_GroupAtThresholdSkipsWriteFanout(t *testing.T) {
+	producer := &fakePushProducer{}
+	consumer := newDeliveryConsumerWithThreshold(producer, &fakeConversationClient{
+		memberIDs:        []int64{100, 200, 300},
+		conversationType: "group",
+	}, 3)
+
+	event := events.TransferEvent{
+		MessageID:      555,
+		SenderID:       100,
+		DeviceID:       "sender-device",
+		ConversationID: 900,
+		MessageType:    "text",
+		Content:        "hi big group",
+		ClientMsgID:    "client-big-1",
+		Timestamp:      1700000000000,
+	}
+
+	require.NoError(t, consumer.Consume(context.Background(), "900", transferEventValue(t, event)))
+	require.Empty(t, producer.messages, "a group at the threshold is pushed by TimelineConsumer after archiving")
+}
+
+func TestDeliveryConsumer_GroupBelowThresholdStillWritesFanout(t *testing.T) {
+	producer := &fakePushProducer{}
+	consumer := newDeliveryConsumerWithThreshold(producer, &fakeConversationClient{
+		memberIDs:        []int64{100, 200},
+		conversationType: "group",
+	}, 3)
+
+	event := events.TransferEvent{MessageID: 556, SenderID: 100, ConversationID: 900, MessageType: "text", Content: "hi small group", ClientMsgID: "client-small-1"}
+
+	require.NoError(t, consumer.Consume(context.Background(), "900", transferEventValue(t, event)))
+	require.Len(t, producer.messages, 1)
+	push := decodePush(t, producer, 0)
+	require.Equal(t, "hi small group", push.Content)
+	require.Zero(t, push.TimelineCursor)
+}
+
+func TestDeliveryConsumer_DirectConversationIgnoresGroupThreshold(t *testing.T) {
+	producer := &fakePushProducer{}
+	consumer := newDeliveryConsumerWithThreshold(producer, &fakeConversationClient{
+		memberIDs:        []int64{100, 200},
+		conversationType: "direct",
+	}, 1)
+
+	event := events.TransferEvent{MessageID: 557, SenderID: 100, ConversationID: 901, MessageType: "text", Content: "hi direct", ClientMsgID: "client-direct-1"}
+
+	require.NoError(t, consumer.Consume(context.Background(), "901", transferEventValue(t, event)))
+	require.Len(t, producer.messages, 2, "a direct conversation always writes one copy per recipient")
+}

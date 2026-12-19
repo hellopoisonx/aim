@@ -14,6 +14,7 @@ description: aim 的 Protobuf 协议域。定义跨端/跨服务线缆协议。�
 - `references/protocol-rules.md`
 
 ## 最近变更
+- 2026-12-19: 群聊时间线游标。`ws.proto` 新增 `FRAME_TYPE_PUSH_TIMELINE_CURSOR (110)` 与 `PushTimelineCursorPayload`（conversation_id、timeline_cursor、message_id、sender_id、message_type、sent_at；`timeline_cursor` 单位是每会话 `seq`，不是已读游标）。`logic.proto` 新增 `ConversationService.GetConversationTimeline` 及 `GetConversationTimelineReq/Resp`（after_cursor、limit、messages、next_cursor、latest_cursor、has_more），`MessageItem` 新增 `seq=12`，`ConversationResponse` 新增 `timeline_cursor=9`。
 - 2026-11-05: 消息写入口从 core 迁到 logic。`core.proto` 删除 `TransferService`/`TransferReq`/`TransferResp`（`core.proto` 暂无服务，`app/core/rpc/pb` 只有描述符）；`logic.proto` 新增 `MessageService.IngestMessage`（请求字段与原 `TransferReq` 一致，返回 `message_id`/`client_msg_id`/`accepted_at`）。推送侧新增 `action=aim-gateway-push`（FIFO）与 `events.PushEvent`（`target_user_id` 写扩散 / `member_ids` 读扩散互斥）。
 
 

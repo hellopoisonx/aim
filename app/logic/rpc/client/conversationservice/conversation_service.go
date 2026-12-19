@@ -26,6 +26,8 @@ type (
 	GetConversationMembersDetailResp = pb.GetConversationMembersDetailResp
 	GetConversationMembersReq        = pb.GetConversationMembersReq
 	GetConversationMembersResp       = pb.GetConversationMembersResp
+	GetConversationTimelineReq       = pb.GetConversationTimelineReq
+	GetConversationTimelineResp      = pb.GetConversationTimelineResp
 	GetUserConversationsReq          = pb.GetUserConversationsReq
 	GetUserConversationsResp         = pb.GetUserConversationsResp
 	GrantGroupAdminReq               = pb.GrantGroupAdminReq
@@ -48,6 +50,8 @@ type (
 	ConversationService interface {
 		CreateConversation(ctx context.Context, in *CreateConversationReq, opts ...grpc.CallOption) (*CreateConversationResp, error)
 		GetConversationHistory(ctx context.Context, in *GetConversationHistoryReq, opts ...grpc.CallOption) (*GetConversationHistoryResp, error)
+		// GetConversationTimeline reads messages forward from a timeline cursor
+		GetConversationTimeline(ctx context.Context, in *GetConversationTimelineReq, opts ...grpc.CallOption) (*GetConversationTimelineResp, error)
 		GetConversationMembers(ctx context.Context, in *GetConversationMembersReq, opts ...grpc.CallOption) (*GetConversationMembersResp, error)
 		GetUserConversations(ctx context.Context, in *GetUserConversationsReq, opts ...grpc.CallOption) (*GetUserConversationsResp, error)
 		AddGroupMembers(ctx context.Context, in *AddGroupMembersReq, opts ...grpc.CallOption) (*AddGroupMembersResp, error)
@@ -84,6 +88,12 @@ func (m *defaultConversationService) CreateConversation(ctx context.Context, in 
 func (m *defaultConversationService) GetConversationHistory(ctx context.Context, in *GetConversationHistoryReq, opts ...grpc.CallOption) (*GetConversationHistoryResp, error) {
 	client := pb.NewConversationServiceClient(m.cli.Conn())
 	return client.GetConversationHistory(ctx, in, opts...)
+}
+
+// GetConversationTimeline reads messages forward from a timeline cursor
+func (m *defaultConversationService) GetConversationTimeline(ctx context.Context, in *GetConversationTimelineReq, opts ...grpc.CallOption) (*GetConversationTimelineResp, error) {
+	client := pb.NewConversationServiceClient(m.cli.Conn())
+	return client.GetConversationTimeline(ctx, in, opts...)
 }
 
 func (m *defaultConversationService) GetConversationMembers(ctx context.Context, in *GetConversationMembersReq, opts ...grpc.CallOption) (*GetConversationMembersResp, error) {

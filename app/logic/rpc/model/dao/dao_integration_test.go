@@ -157,7 +157,7 @@ func TestIntegrationMessageJSONBColumns(t *testing.T) {
 	require.NoError(t, err)
 
 	clientMsgID := "client-1"
-	require.NoError(t, store.InsertMessage(ctx, orm.Message{
+	_, _, err = store.InsertMessage(ctx, orm.Message{
 		ID:             10,
 		ConversationID: conv.ID,
 		SenderID:       100,
@@ -165,7 +165,8 @@ func TestIntegrationMessageJSONBColumns(t *testing.T) {
 		Content:        pgtypes.JSON(`{"text":"hello"}`),
 		ClientMsgID:    &clientMsgID,
 		Mentions:       pgtypes.JSON(`[200]`),
-	}))
+	})
+	require.NoError(t, err)
 
 	// Read back through the typed JSON column: a scan failure here would mean
 	// pgtypes.JSON lost its Scanner.
@@ -275,4 +276,83 @@ m = g(r.sub, p.sub, r.dom)
 	var count int64
 	require.NoError(t, store.DB().Model(&orm.CasbinRule{}).Count(&count).Error)
 	require.Zero(t, count)
+}
+
+func TestIntegrationMessageTimelineSeq(t *testing.T) {
+	store := openTestStore(t)
+	ctx := context.Background()
+	truncate(t, store, "conversations", "conversation_members", "messages", "user_info")
+
+	conv, err := store.CreateConversation(ctx, 3, "group", "timeline", "", 100)
+	require.NoError(t, err)
+	_, err = store.AddConversationMemberWithRole(ctx, conv.ID, 100, "owner")
+	require.NoError(t, err)
+
+	seq, conversationType, err := store.ArchiveMessage(ctx, orm.Message{
+		ID:             301,
+		ConversationID: conv.ID,
+		SenderID:       100,
+		MessageType:    "text",
+		Content:        pgtypes.JSON(`{"text":"first"}`),
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), seq)
+	require.Equal(t, "group", conversationType)
+
+	seq, _, err = store.ArchiveMessage(ctx, orm.Message{
+		ID:             302,
+		ConversationID: conv.ID,
+		SenderID:       200,
+		MessageType:    "text",
+		Content:        pgtypes.JSON(`{"text":"second"}`),
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(2), seq)
+
+	// A redelivery returns the seq the message already has and leaves the row
+	// count and the high-water mark alone.
+	seq, _, err = store.ArchiveMessage(ctx, orm.Message{
+		ID:             301,
+		ConversationID: conv.ID,
+		SenderID:       100,
+		MessageType:    "text",
+		Content:        pgtypes.JSON(`{"text":"first"}`),
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), seq)
+
+	updated, err := store.GetConversation(ctx, conv.ID)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), updated.LastSeq)
+
+	conversations, err := store.GetConversationsByUserID(ctx, 100)
+	require.NoError(t, err)
+	require.Len(t, conversations, 1)
+	require.Equal(t, int64(2), conversations[0].LastSeq)
+
+	page, err := store.ListMessagesAfterSeq(ctx, conv.ID, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, page, 2)
+	require.Equal(t, int64(1), page[0].Seq)
+	require.Equal(t, int64(301), page[0].ID)
+	require.Equal(t, int64(2), page[1].Seq)
+	require.Equal(t, int64(302), page[1].ID)
+
+	page, err = store.ListMessagesAfterSeq(ctx, conv.ID, 1, 10)
+	require.NoError(t, err)
+	require.Len(t, page, 1)
+	require.Equal(t, int64(302), page[0].ID)
+
+	page, err = store.ListMessagesAfterSeq(ctx, conv.ID, 2, 10)
+	require.NoError(t, err)
+	require.Empty(t, page)
+
+	_, _, err = store.ArchiveMessage(ctx, orm.Message{
+		ID:             303,
+		ConversationID: 999999,
+		SenderID:       100,
+		MessageType:    "text",
+		Content:        pgtypes.JSON(`{"text":"orphan"}`),
+	})
+	require.ErrorIs(t, err, ErrNotFound, "an unknown conversation rolls back the seq bump")
 }

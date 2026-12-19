@@ -22,6 +22,7 @@ func Consumers(ctx context.Context, svcCtx *svc.ServiceContext) []service.Servic
 	services = rocketmq.RegisterConsumer(ctx, services, "conversation event", cfg.ConversationEventConsumerConf, NewConversationEventConsumer(ctx, svcCtx).Consume)
 	services = rocketmq.RegisterConsumer(ctx, services, "attachment parsed", cfg.AttachmentParsedConsumerConf, NewAttachmentParsedConsumer(ctx, svcCtx).Consume)
 	services = rocketmq.RegisterConsumer(ctx, services, "friend application", cfg.FriendApplicationConsumerConf, NewFriendApplicationConsumer(ctx, svcCtx).Consume)
+	services = rocketmq.RegisterConsumer(ctx, services, "timeline", cfg.TimelineConsumerConf, NewTimelineConsumer(ctx, svcCtx).Consume)
 
 	return services
 }

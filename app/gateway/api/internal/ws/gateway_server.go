@@ -254,7 +254,7 @@ func (s *GatewayServer) PushMessage(ctx context.Context, req *pb.PushMessageReq)
 
 	_, err := s.deliver(ctx, "PushMessage", s.manager.GetByUserID(req.TargetUserId),
 		wspb.FrameType_FRAME_TYPE_PUSH_MESSAGE, pushMessagePayload(req), func(conn *Connection) bool {
-			return skipsSourceDevice(req, conn)
+			return skipsSource(req.SenderId, req.GetSourceDeviceId(), conn)
 		})
 	if err != nil {
 		return nil, pushFailed("PushMessage", err)
@@ -270,7 +270,7 @@ func (s *GatewayServer) DeliverLocal(ctx context.Context, req *pb.PushMessageReq
 	// only the original source device; the user's other devices still get it.
 	_, err := s.deliver(ctx, "PushMessage", s.manager.GetByUserID(req.TargetUserId),
 		wspb.FrameType_FRAME_TYPE_PUSH_MESSAGE, pushMessagePayload(req), func(conn *Connection) bool {
-			return skipsSourceDevice(req, conn)
+			return skipsSource(req.SenderId, req.GetSourceDeviceId(), conn)
 		})
 
 	return err
@@ -286,7 +286,7 @@ func (s *GatewayServer) DeliverLocalMembers(ctx context.Context, base *pb.PushMe
 	}
 
 	frame := BuildFrame(wspb.FrameType_FRAME_TYPE_PUSH_MESSAGE, 0, payloadBytes)
-	skip := func(conn *Connection) bool { return skipsSourceDevice(base, conn) }
+	skip := func(conn *Connection) bool { return skipsSource(base.SenderId, base.GetSourceDeviceId(), conn) }
 	write := func(ctx context.Context, conn *Connection) error {
 		return conn.WriteEncodedFrame(ctx, frame)
 	}
@@ -327,11 +327,45 @@ func pushMessagePayload(req *pb.PushMessageReq) *wspb.PushMessagePayload {
 	return payload
 }
 
-func skipsSourceDevice(req *pb.PushMessageReq, conn *Connection) bool {
-	return req.SenderId != 0 &&
-		req.SenderId == conn.Identity.UserID &&
-		req.GetSourceDeviceId() != "" &&
-		conn.Identity.DeviceID == req.GetSourceDeviceId()
+// skipsSource reports whether conn is the device that sent the message. That
+// device already holds the message and is not written to; the user's other
+// devices still receive the frame for multi-device sync.
+func skipsSource(senderID int64, sourceDeviceID string, conn *Connection) bool {
+	return senderID != 0 &&
+		senderID == conn.Identity.UserID &&
+		sourceDeviceID != "" &&
+		conn.Identity.DeviceID == sourceDeviceID
+}
+
+// DeliverLocalCursor fans a timeline cursor out to the members this node holds
+// connections for, encoding the frame once for every member. It is the
+// large-group counterpart of DeliverLocalMembers: the body is not pushed, the
+// recipients pull it with the cursor. The sending device is skipped because it
+// already holds the message; its cursor advances on the next cursor frame or
+// timeline read.
+func (s *GatewayServer) DeliverLocalCursor(ctx context.Context, payload *wspb.PushTimelineCursorPayload, memberIDs []int64, senderID int64, sourceDeviceID string) error {
+	payloadBytes, err := EncodePayload(payload)
+	if err != nil {
+		return fmt.Errorf("encode timeline cursor payload: %w", err)
+	}
+
+	frame := BuildFrame(wspb.FrameType_FRAME_TYPE_PUSH_TIMELINE_CURSOR, 0, payloadBytes)
+	skip := func(conn *Connection) bool { return skipsSource(senderID, sourceDeviceID, conn) }
+	write := func(ctx context.Context, conn *Connection) error {
+		return conn.WriteEncodedFrame(ctx, frame)
+	}
+
+	var written int32
+	var writeErr error
+	for _, memberID := range memberIDs {
+		n, err := writeEach(ctx, "PushTimelineCursor", s.manager.GetByUserID(memberID), skip, write)
+		written += n
+		if err != nil {
+			writeErr = err
+		}
+	}
+
+	return deliveryError(written, writeErr)
 }
 
 // PushTyping delivers a typing notice to all connections of the target user on this gateway node.

@@ -673,6 +673,10 @@ func (m *mockConversationClient) GetConversationHistory(context.Context, *logicp
 	return nil, status.Error(codes.Unimplemented, "not implemented")
 }
 
+func (m *mockConversationClient) GetConversationTimeline(context.Context, *logicpb.GetConversationTimelineReq, ...grpc.CallOption) (*logicpb.GetConversationTimelineResp, error) {
+	return nil, status.Error(codes.Unimplemented, "not implemented")
+}
+
 func (m *mockConversationClient) GetConversationMembers(context.Context, *logicpb.GetConversationMembersReq, ...grpc.CallOption) (*logicpb.GetConversationMembersResp, error) {
 	return &logicpb.GetConversationMembersResp{MemberIds: m.memberIDs}, nil
 }

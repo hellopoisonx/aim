@@ -41,6 +41,10 @@ func (m *mockListConversationsService) GetConversationHistory(ctx context.Contex
 	return nil, errors.New("GetConversationHistory not implemented")
 }
 
+func (m *mockListConversationsService) GetConversationTimeline(ctx context.Context, in *conversationservice.GetConversationTimelineReq, opts ...grpc.CallOption) (*conversationservice.GetConversationTimelineResp, error) {
+	return nil, errors.New("GetConversationTimeline not implemented")
+}
+
 func (m *mockListConversationsService) GetConversationMembers(ctx context.Context, in *conversationservice.GetConversationMembersReq, opts ...grpc.CallOption) (*conversationservice.GetConversationMembersResp, error) {
 	if m.GetConversationMembersFunc != nil {
 		return m.GetConversationMembersFunc(ctx, in)

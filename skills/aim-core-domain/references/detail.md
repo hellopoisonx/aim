@@ -177,3 +177,9 @@ AttachmentParsedConsumerConf:
 - `is_system=true` 标识为系统消息，客户端可据此与用户发送的原始消息区分展示
 - 仅推送 `parse_status=ready` 的事件；失败事件依赖客户端通过 `GET /api/attachments/{id}` 轮询感知
 - 推送消息中 `file_id` 保持不变，客户端可通过 `file_id` 匹配并原地更新已有附件消息的展示（缩略图、尺寸等）
+## TimelineConsumer（大群游标推送）
+
+- 消费 `aim-timeline-events`（NORMAL，logic 归档群消息后发布，事件自带 `seq` 与发送设备）。
+- 用 `push.ConversationRecipients` 解析成员快照和会话类型，`push.WriteFanout` 为 true 时跳过（小群/单聊已由 `DeliveryConsumer` 写扩散）。
+- 阈值以上发布一条 `PushEvent`：`TimelineCursor = event.Seq`、`Content` 为空、`MemberIDs` 为成员快照、`SourceDeviceID` 来自事件，供 gateway 跳过源设备。
+- 发布失败返回 error 由 broker 重投；下游 gateway 只推游标，客户端按游标拉取，重复推送幂等。

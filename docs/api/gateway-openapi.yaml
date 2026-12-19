@@ -529,6 +529,34 @@ paths:
         "403": { $ref: '#/components/responses/Forbidden' }
         "404": { $ref: '#/components/responses/NotFound' }
         "500": { $ref: '#/components/responses/InternalError' }
+  /api/conversations/timeline/{id}:
+    get:
+      tags: [Conversations]
+      operationId: conversationsTimeline
+      summary: 按时间线游标前向拉取消息
+      description: |
+        需要 Bearer JWT，调用者必须是会话成员。`after_cursor` 是每会话 `seq`（messages.seq），
+        不是已读游标 `last_read_message_id`，也不是历史分页游标。只返回 `seq > after_cursor` 的消息，
+        按 `seq` 升序排列。大群收到 `PUSH_TIMELINE_CURSOR` 后调用本接口拉取正文。
+        响应中每条消息的 `read_details` 为空，已读状态走 `PUSH_READ_RECEIPT` 与 history 的 `read_states`。
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ConversationIdPath'
+        - $ref: '#/components/parameters/AfterCursorQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+      responses:
+        "200":
+          description: 时间线前向拉取结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GetConversationTimelineResponseEnvelope'
+        "400": { $ref: '#/components/responses/BadRequest' }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "403": { $ref: '#/components/responses/Forbidden' }
+        "404": { $ref: '#/components/responses/NotFound' }
+        "500": { $ref: '#/components/responses/InternalError' }
   /api/conversations/{id}/members:
     get:
       tags: [Conversations]
@@ -1583,6 +1611,12 @@ components:
       required: false
       schema: { type: integer, format: int64, minimum: 0 }
       description: 上一页最后一条消息 ID；首次请求可省略或为 0。
+    AfterCursorQuery:
+      name: after_cursor
+      in: query
+      required: false
+      schema: { type: integer, format: int64, minimum: 0 }
+      description: 时间线游标，取值是每会话 seq（messages.seq）；0 或省略表示从头拉取。不是已读游标 last_read_message_id。
     LimitQuery:
       name: limit
       in: query
@@ -2032,7 +2066,7 @@ components:
         avatar: { type: string, nullable: true }
     ConversationItem:
       type: object
-      required: [conversation_id, conversation_type, is_active, created_at, member_ids, name, avatar, creator_id]
+      required: [conversation_id, conversation_type, is_active, created_at, member_ids, name, avatar, creator_id, timeline_cursor]
       properties:
         conversation_id: { type: integer, format: int64 }
         conversation_type: { $ref: '#/components/schemas/ConversationType' }
@@ -2044,6 +2078,7 @@ components:
         name: { type: string }
         avatar: { type: string }
         creator_id: { type: integer, format: int64 }
+        timeline_cursor: { type: integer, format: int64, description: 会话时间线最新 seq（conversations.last_seq）；客户端用于判断是否需要前向补拉。不是已读游标。 }
     ConversationResponse:
       allOf:
         - $ref: '#/components/schemas/ConversationItem'
@@ -2087,9 +2122,10 @@ components:
         name: { type: string }
     MessageItem:
       type: object
-      required: [id, conversation_id, sender_id, sender_info, message_type, content, client_msg_id, created_at, read_details]
+      required: [id, seq, conversation_id, sender_id, sender_info, message_type, content, client_msg_id, created_at, read_details]
       properties:
         id: { type: integer, format: int64 }
+        seq: { type: integer, format: int64, description: 每会话时间线位置（messages.seq）；timeline_cursor 与 after_cursor 的单位。 }
         conversation_id: { type: integer, format: int64 }
         sender_id: { type: integer, format: int64, description: 系统消息为 0。 }
         sender_info: { $ref: '#/components/schemas/SenderInfo' }
@@ -2136,6 +2172,23 @@ components:
           required: [body]
           properties:
             body: { $ref: '#/components/schemas/GetConversationHistoryResponse' }
+    GetConversationTimelineResponse:
+      type: object
+      required: [messages, next_cursor, latest_cursor, has_more]
+      properties:
+        messages:
+          type: array
+          items: { $ref: '#/components/schemas/MessageItem' }
+        next_cursor: { type: integer, format: int64, description: 本次返回最后一条的 seq；空页时等于请求的 after_cursor。 }
+        latest_cursor: { type: integer, format: int64, description: 读取时会话时间线的最新 seq（conversations.last_seq）。 }
+        has_more: { type: boolean, description: true 表示 next_cursor < latest_cursor，需要继续拉取。 }
+    GetConversationTimelineResponseEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelopeBase'
+        - type: object
+          required: [body]
+          properties:
+            body: { $ref: '#/components/schemas/GetConversationTimelineResponse' }
     AddGroupMembersRequest:
       type: object
       required: [member_ids]

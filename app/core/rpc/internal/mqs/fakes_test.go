@@ -83,6 +83,10 @@ func (f *fakeConversationClient) GetConversationHistory(context.Context, *logicp
 	return nil, errors.New("GetConversationHistory not implemented")
 }
 
+func (f *fakeConversationClient) GetConversationTimeline(context.Context, *logicpb.GetConversationTimelineReq, ...grpc.CallOption) (*logicpb.GetConversationTimelineResp, error) {
+	return nil, errors.New("GetConversationTimeline not implemented")
+}
+
 func (f *fakeConversationClient) GetConversationMembers(context.Context, *logicpb.GetConversationMembersReq, ...grpc.CallOption) (*logicpb.GetConversationMembersResp, error) {
 	if f.err != nil {
 		return nil, f.err

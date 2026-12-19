@@ -78,6 +78,7 @@ message WsFrame {
 | `FRAME_TYPE_TOKEN_EXPIRED` | 107 | `TokenExpiredPayload` | access token 已过期，随后关闭连接。 |
 | `FRAME_TYPE_PUSH_FRIEND_APPLICATION` | 108 | `PushFriendApplicationPayload` | 推送好友申请状态/通知。 |
 | `FRAME_TYPE_PUSH_READ_RECEIPT` | 109 | `PushReadReceiptPayload` | 推送已读游标更新。 |
+| `FRAME_TYPE_PUSH_TIMELINE_CURSOR` | 110 | `PushTimelineCursorPayload` | 大群时间线游标：有新消息，客户端按游标拉取正文。 |
 
 ### 3.3 轻量 pending 队列建议
 
@@ -89,13 +90,14 @@ message WsFrame {
 | `FRAME_TYPE_PUSH_NOTIFICATION` | 是 | 低容量、短 TTL 保存；如后续存在通知中心/配置快照接口，最终以对应 REST 快照为准。无持久通知中心时 pending 仅降低在线抖动丢失概率。 |
 | `FRAME_TYPE_PUSH_FRIEND_APPLICATION` | 是 | 按好友关系双方与 `updated_at` 合并最新状态；收到后可先更新红点/入口，再刷新好友申请列表或好友列表确认最终状态。 |
 | `FRAME_TYPE_PUSH_READ_RECEIPT` | 是 | 按 `(conversation_id, user_id)` 合并，只保留最大 `last_read_message_id` 与最新 `updated_at`；最终以历史接口返回的 `read_states` / `read_details` 校准。 |
+| `FRAME_TYPE_PUSH_TIMELINE_CURSOR` | 是 | 按 `conversation_id` 取最大 `timeline_cursor`；本地游标只前进不后退。收到后调用 `GET /api/conversations/timeline/:id?after_cursor=<本地游标>` 拉取正文。 |
 | `FRAME_TYPE_PUSH_TYPING` | 否 | 输入状态是瞬时 UI 信号，客户端按超时自动清除即可，不做重放。 |
 | `FRAME_TYPE_PUSH_PRESENCE` | 否 | presence 变化不做 pending；建连/重连后直接拉 `GET /api/presence/friends` 快照覆盖本地状态。 |
 | `FRAME_TYPE_RECONNECT` | 否 | 连接控制帧，只驱动当前连接迁移；错过后由连接关闭/重连状态机兜底，重放没有意义。 |
 | `FRAME_TYPE_TOKEN_EXPIRED` | 否 | 连接控制帧；客户端应以 close code、token 过期时间和 refresh 流程处理，不做 pending。 |
 | `FRAME_TYPE_SERVER_ACK` | 否 | 它确认客户端上行帧，不属于服务端推送 pending；客户端发送消息的 pending 由 `client_msg_id`、重试和历史拉取兜底。 |
 
-服务端已实现基于 L1 内存缓存的 per-connection pending 窗口：只对白名单帧（`PUSH_MESSAGE`、`PUSH_NOTIFICATION`、`PUSH_FRIEND_APPLICATION`、`PUSH_READ_RECEIPT`）启用，默认每连接最多 128 帧、TTL 5 分钟；只保存已由 writer 分配正数 `seq` 且成功写出的帧。客户端心跳携带 `last_seq` 时，gateway 先推进 `LastAckedSeq` 并清理 `seq <= last_seq` 的 pending，再返回心跳 `SERVER_ACK`，随后用原始 `seq` 补发 `seq > last_seq` 的白名单帧。客户端计算 `last_seq` 时只应基于已处理的白名单 pending 推送帧，不能因为先收到心跳 ACK 就跳过尚未处理的 replay 帧。该机制不跨断线/重连持久化，离线或重连后的最终状态仍以 REST 历史/快照接口为准。
+服务端已实现基于 L1 内存缓存的 per-connection pending 窗口：只对白名单帧（`PUSH_MESSAGE`、`PUSH_NOTIFICATION`、`PUSH_FRIEND_APPLICATION`、`PUSH_READ_RECEIPT`、`PUSH_TIMELINE_CURSOR`）启用，默认每连接最多 128 帧、TTL 5 分钟；只保存已由 writer 分配正数 `seq` 且成功写出的帧。客户端心跳携带 `last_seq` 时，gateway 先推进 `LastAckedSeq` 并清理 `seq <= last_seq` 的 pending，再返回心跳 `SERVER_ACK`，随后用原始 `seq` 补发 `seq > last_seq` 的白名单帧。客户端计算 `last_seq` 时只应基于已处理的白名单 pending 推送帧，不能因为先收到心跳 ACK 就跳过尚未处理的 replay 帧。该机制不跨断线/重连持久化，离线或重连后的最终状态仍以 REST 历史/快照接口为准。
 
 ## 4. Payload 结构
 
@@ -293,6 +295,38 @@ message PushReadReceiptPayload {
 - `updated_at` 为 Unix milliseconds。
 - 客户端也可通过 REST 历史接口响应中的 `read_states` / `read_details` 补齐快照。
 
+### 4.11.1 大群时间线游标推送：`PushTimelineCursorPayload`
+
+成员数达到 core `GroupFanoutThreshold`（默认 50）的群聊不再推送消息正文，只推送时间线游标。单聊和更小的群聊继续推送 `PUSH_MESSAGE` 完整正文。
+
+```protobuf
+message PushTimelineCursorPayload {
+  int64 conversation_id = 1;
+  int64 timeline_cursor = 2;   // 服务端时间线位置（每会话 seq），不是已读游标
+  int64 message_id = 3;        // 触发本次推送的消息 ID
+  int64 sender_id = 4;         // 发送者，供通知栏预览
+  string message_type = 5;     // 消息类型，供通知栏预览
+  int64 sent_at = 6;           // 发送时间戳（毫秒）
+}
+```
+
+- 帧里不带正文。客户端收到后调用 `GET /api/conversations/timeline/:id?after_cursor=<本地 timeline_cursor>` 拉取 `seq` 更大的消息，按 `message_id` 去重合并，再把本地 `timeline_cursor` 推进到响应的 `next_cursor`。
+- 本地 `timeline_cursor` 只前进不后退，乱序到达的旧游标帧直接忽略。
+- 发送方源设备不接收该帧，发送方其他设备正常接收。发送方本地游标在后续游标帧或自己的 timeline 拉取中推进。
+- 新群成员从加入时刻开始参与游标推送，历史消息用 `after_cursor=0` 拉取。
+- 一条消息按发送时刻的成员数决定走正文推送还是游标推送。同一个群规模变化时客户端要同时处理两种帧。
+
+#### 本协议里的四种序号/游标
+
+| 名称 | 单位 | 维度 | 用途 |
+|---|---|---|---|
+| WS 帧 `seq` / `HeartbeatPayload.last_seq` / `ClientAckPayload.ack_seq` | 每连接序号 | 每个连接 | 心跳补发 pending 帧，不跨连接。 |
+| 已读回执游标 `last_read_message_id` | `message_id` | 每用户 × 每会话 | 用户读到哪，由用户在 `FRAME_TYPE_READ_RECEIPT` 推进。 |
+| 历史分页游标 `cursor_created_at` + `cursor_id` | `(created_at, message_id)` | 每会话 | `GET /api/conversations/history/:id` 向上翻页，只能往后翻。 |
+| 时间线游标 `timeline_cursor` / `after_cursor` | 每会话 `seq` | 每会话 | 服务端时间线位置，由服务端推送，客户端用它前向拉取。 |
+
+`timeline_cursor` 与 `last_read_message_id` 单位不同，不能互相填入：禁止把 `timeline_cursor` 作为 `ReadReceiptPayload.last_read_message_id` 发送，也禁止把 `last_read_message_id` 当作 `after_cursor`。
+
 ### 4.12 Drain 重连：`ReconnectPayload`
 
 ```protobuf
@@ -392,14 +426,15 @@ message ServerAckPayload {
 1. 收到 `PUSH_MESSAGE` 后按 `conversation_id` 入对应会话。
 2. 如果 `client_msg_id` 命中本地 pending 消息，可将本地临时消息与服务端消息合并。
 3. 如果 `is_system=true` 或 `sender_id=0 && message_type="system"`，按系统消息样式渲染。
-4. 用户打开/滚动到消息后，发送 `READ_RECEIPT` 推进已读游标。
+4. 收到 `PUSH_TIMELINE_CURSOR` 时，以本地 `timeline_cursor` 调用 `GET /api/conversations/timeline/:id?after_cursor=<本地游标>`，按 `message_id` 去重合并返回的消息，再把本地游标推进到 `next_cursor`。本地游标只前进不后退。
+5. 用户打开/滚动到消息后，发送 `READ_RECEIPT` 推进已读游标。`READ_RECEIPT.last_read_message_id` 填消息 ID，不要填 `timeline_cursor`。
 
 ### 6.4 Token 续期
 
 1. 收到 `TOKEN_EXPIRED` 或 WebSocket close code `1008` 且 reason 为 token 相关时，停止旧连接读写。
 2. 调 REST `POST /api/auth/refresh`。
 3. 使用新 access token 重新连接 `/ws`。
-4. 重连成功后刷新 presence 快照、会话列表或必要的历史分页。
+4. 重连成功后刷新 presence 快照、会话列表或必要的历史分页。会话列表的 `timeline_cursor` 大于本地值时，用 `GET /api/conversations/timeline/:id?after_cursor=<本地游标>` 补拉，按 `message_id` 去重。
 
 ### 6.5 节点 drain
 

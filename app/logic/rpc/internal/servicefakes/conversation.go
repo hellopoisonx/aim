@@ -189,10 +189,48 @@ func (f *ConversationStore) GetConversationMembersDetail(ctx context.Context, co
 	return result, nil
 }
 
-func (f *ConversationStore) InsertMessage(ctx context.Context, message orm.Message) error {
+func (f *ConversationStore) InsertMessage(_ context.Context, message orm.Message) (int64, string, error) {
+	if f.Messages == nil {
+		f.Messages = make(map[int64][]orm.Message)
+	}
+
+	conversationType := ""
+	if conv, ok := f.Conversations[message.ConversationID]; ok {
+		conversationType = string(conv.ConversationType)
+	}
+
+	msgs := f.Messages[message.ConversationID]
+	// A redelivered message returns the seq it already has, like the real DAO.
+	if message.ID != 0 {
+		for _, existing := range msgs {
+			if existing.ID == message.ID {
+				return existing.Seq, conversationType, nil
+			}
+		}
+	}
+
 	message.CreatedAt = time.Now()
-	f.Messages[message.ConversationID] = append(f.Messages[message.ConversationID], message)
-	return nil
+	message.Seq = int64(len(msgs)) + 1
+	f.Messages[message.ConversationID] = append(msgs, message)
+
+	return message.Seq, conversationType, nil
+}
+
+func (f *ConversationStore) ListMessagesAfterSeq(_ context.Context, conversationID, afterSeq int64, limit int32) ([]orm.Message, error) {
+	var result []orm.Message
+	for _, msg := range f.Messages[conversationID] {
+		if msg.Seq <= afterSeq {
+			continue
+		}
+		result = append(result, msg)
+		if int64(len(result)) >= int64(limit) {
+			break
+		}
+	}
+	if result == nil {
+		result = []orm.Message{}
+	}
+	return result, nil
 }
 
 func (f *ConversationStore) UpsertConversationReadState(_ context.Context, conversationID, userID, lastReadMessageID int64) (orm.ConversationReadState, error) {

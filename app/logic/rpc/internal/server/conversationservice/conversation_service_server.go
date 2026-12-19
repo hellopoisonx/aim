@@ -33,6 +33,12 @@ func (s *ConversationServiceServer) GetConversationHistory(ctx context.Context, 
 	return l.GetConversationHistory(in)
 }
 
+// GetConversationTimeline reads messages forward from a timeline cursor
+func (s *ConversationServiceServer) GetConversationTimeline(ctx context.Context, in *pb.GetConversationTimelineReq) (*pb.GetConversationTimelineResp, error) {
+	l := conversationservicelogic.NewGetConversationTimelineLogic(ctx, s.svcCtx)
+	return l.GetConversationTimeline(in)
+}
+
 func (s *ConversationServiceServer) GetConversationMembers(ctx context.Context, in *pb.GetConversationMembersReq) (*pb.GetConversationMembersResp, error) {
 	l := conversationservicelogic.NewGetConversationMembersLogic(ctx, s.svcCtx)
 	return l.GetConversationMembers(in)

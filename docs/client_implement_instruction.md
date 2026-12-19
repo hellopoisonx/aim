@@ -198,6 +198,7 @@ Authorization: Bearer <access_token>
 | `POST` | `/api/conversations/group` | 创建群聊 | 是 |
 | `GET` | `/api/conversations` | 获取会话列表 | 是 |
 | `GET` | `/api/conversations/history/:id` | 拉取消息历史 | 是 |
+| `GET` | `/api/conversations/timeline/:id` | 按时间线游标前向拉取消息 | 是 |
 | `GET` | `/api/conversations/:id/members` | 群成员详情 | 是 |
 | `POST` | `/api/conversations/:id/members` | 添加群成员 | 是 |
 | `DELETE` | `/api/conversations/:id/members/:uid` | 移除群成员 | 是 |
@@ -235,7 +236,8 @@ GET /api/conversations
         "member_ids": [123, 456],
         "name": "Alice",                      // 单聊时为对方昵称；群聊时为群名
         "avatar": "",
-        "creator_id": 123
+        "creator_id": 123,
+        "timeline_cursor": 42                     // 会话时间线最新 seq，用于判断是否需要前向补拉
       }
     ]
   }
@@ -269,6 +271,7 @@ GET /api/conversations/history/:conversation_id
         "message_type": "text",
         "content": "你好",
         "client_msg_id": "c1-aabbccdd",
+        "seq": 42,
         "created_at": 1700000000000,
         "is_system": false,
         "mentions": [],
@@ -307,7 +310,54 @@ GET /api/conversations/history/:conversation_id
 - 向上翻页：使用响应中的 `next_cursor_created_at` 和 `next_cursor_id` 作为下一次请求的 cursor 参数
 - `has_more: false` 表示已到最早的消息
 - 消息按时间降序返回（最新在前）
+- 每条消息带 `seq`（每会话时间线位置）。`seq` 用于前向拉取，`client_msg_id` 与 `id` 用于去重
 - 时间字段均为 **Unix milliseconds**
+
+### 3.3.1 按时间线游标前向拉取（大群）
+
+成员数达到服务端阈值的群聊只推送时间线游标，正文由客户端按游标拉取。
+
+```
+GET /api/conversations/timeline/:conversation_id
+  ?after_cursor=42   // 可选，本地已处理的最大 seq，0 或省略表示从头拉
+  &limit=50          // 可选，默认 50，最大 100
+```
+
+返回示例：
+
+```json
+{
+  "code": 0,
+  "body": {
+    "messages": [
+      {
+        "id": 10001,
+        "seq": 43,
+        "conversation_id": 456,
+        "sender_id": 123,
+        "sender_info": { "name": "alice", "email": "alice@example.com" },
+        "message_type": "text",
+        "content": "你好",
+        "created_at": 1700000000000,
+        "is_system": false,
+        "mentions": []
+      }
+    ],
+    "next_cursor": 43,
+    "latest_cursor": 45,
+    "has_more": true
+  }
+}
+```
+
+**拉取说明**：
+
+- `after_cursor` 是每会话 `seq`，不是已读游标，也不是历史分页游标。
+- 返回的 `messages` 按 `seq` 升序排列，只包含 `seq > after_cursor` 的消息。
+- `next_cursor` 是本次返回最后一条的 `seq`；空页时等于请求的 `after_cursor`。客户端把本地 `timeline_cursor` 推进到 `next_cursor`，只前进不后退。
+- `latest_cursor` 是读取时会话时间线的最新 `seq`。`has_more=true` 表示 `next_cursor < latest_cursor`，需要继续拉取。
+- 响应中的 `read_details` 为空。已读状态走 `PUSH_READ_RECEIPT` 与历史接口返回的 `read_states`。
+- 客户端按 `message_id` 去重合并。
 
 ### 3.4 好友在线状态快照
 
@@ -587,6 +637,7 @@ message WsFrame {
 | `FRAME_TYPE_TOKEN_EXPIRED` | 107 | `TokenExpiredPayload` | Token 过期 |
 | `FRAME_TYPE_PUSH_FRIEND_APPLICATION` | 108 | `PushFriendApplicationPayload` | 好友申请通知 |
 | `FRAME_TYPE_PUSH_READ_RECEIPT` | 109 | `PushReadReceiptPayload` | 已读游标更新 |
+| `FRAME_TYPE_PUSH_TIMELINE_CURSOR` | 110 | `PushTimelineCursorPayload` | 大群时间线游标，客户端按游标拉取正文 |
 
 ---
 
@@ -838,6 +889,41 @@ Token 过期是 per-connection 的，不影响其他设备：
 | `local_status` | 本设备创建的才有 `sending→sent→failed`；其他设备来的直接为 `received`
 | `message_id` | 所有设备统一作为主键，不接受客户端生成
 
+### 6.4.8 大群时间线游标
+
+成员数达到服务端阈值的群聊不推送消息正文，改为推送 `FRAME_TYPE_PUSH_TIMELINE_CURSOR`。单聊和小群仍然推送 `PUSH_MESSAGE` 完整正文。
+
+`PushTimelineCursorPayload` 字段：
+
+| 字段 | 说明 |
+|------|------|
+| `conversation_id` | 会话 ID |
+| `timeline_cursor` | 服务端时间线位置，单位是每会话 `seq` |
+| `message_id` | 触发本次推送的消息 ID |
+| `sender_id` | 发送者，用于通知栏预览 |
+| `message_type` | 消息类型，用于通知栏预览 |
+| `sent_at` | 发送时间，Unix milliseconds |
+
+处理流程：
+
+```
+收到 FRAME_TYPE_PUSH_TIMELINE_CURSOR
+  |
+  +- payload.timeline_cursor <= 本地 timeline_cursor → 忽略旧游标
+  |
+  +- GET /api/conversations/timeline/:id?after_cursor=<本地 timeline_cursor>
+  |     +- has_more=true 时用 next_cursor 继续拉取
+  |
+  +- 按 message_id 去重合并返回的消息
+  |
+  +- 本地 timeline_cursor = max(本地, next_cursor)，只前进不后退
+```
+
+- 发送方源设备不接收游标帧，发送方其他设备正常接收。发送方本地游标在后续游标帧或自己的 timeline 拉取中推进。
+- 重连后比较 `GET /api/conversations` 返回的 `timeline_cursor` 与本地值，本地落后则用 `after_cursor=<本地值>` 补拉。
+- 同一个群规模变化时客户端要同时处理 `PUSH_MESSAGE` 与 `PUSH_TIMELINE_CURSOR`。
+- `timeline_cursor` 只用于拉取。禁止把它填入 `READ_RECEIPT.last_read_message_id`，也禁止把 `last_read_message_id` 当作 `after_cursor`。
+
 ---
 
 ## 7. 客户端本地缓存策略
@@ -932,6 +1018,7 @@ gateway 会记录 `LastAckedSeq`，并在当前连接生命周期内维护短 TT
 | `FRAME_TYPE_PUSH_NOTIFICATION` | 是 | 短 TTL、低容量保存；用于提示系统公告/维护/强升级等。若后续有通知中心或配置快照接口，最终以 REST 快照为准。 |
 | `FRAME_TYPE_PUSH_FRIEND_APPLICATION` | 是 | 按好友双方与 `updated_at` 合并最新状态；收到后可先更新入口红点，再调用 `GET /api/friends/applications` 或好友列表接口校准。 |
 | `FRAME_TYPE_PUSH_READ_RECEIPT` | 是 | 按 `(conversation_id, user_id)` 合并，只保留最大 `last_read_message_id` 与最新 `updated_at`；最终以 history 响应中的 `read_states` / `read_details` 校准。 |
+| `FRAME_TYPE_PUSH_TIMELINE_CURSOR` | 是 | 按 `conversation_id` 取最大 `timeline_cursor`，本地游标只前进不后退；收到后用 `GET /api/conversations/timeline/:id?after_cursor=<本地游标>` 拉取正文并按 `message_id` 去重。 |
 
 不进入 pending：
 
@@ -995,7 +1082,8 @@ gateway 已启用基于 `LastAckedSeq` / `HeartbeatPayload.last_seq` 的当前�
     &limit=50
 
 用户向下到底（最新消息流）：
-  不需要主动拉取，WS 实时推送即可。
+  小群和单聊：不需要主动拉取，WS 实时推送正文即可。
+  大群：收到 PUSH_TIMELINE_CURSOR 后用 GET /api/conversations/timeline/:id?after_cursor=<本地 cursor> 拉取。
 
 下拉刷新（异步确保无遗漏）：
   1. 取本地缓存中该会话最新的 message_id
@@ -1017,11 +1105,16 @@ gateway 已启用基于 `LastAckedSeq` / `HeartbeatPayload.last_seq` 的当前�
       2. 拉会话列表
          └─ GET /api/conversations
              覆盖断线期间新增/退出的会话，更新会话索引、群名/头像、成员列表。
+             响应中的 timeline_cursor 是会话时间线最新的 seq。
       3. 拉最近消息 / 未读消息
          └─ 对每个活跃会话，以本地最新 message_id 作为锚点：
              GET /api/conversations/history/:id?limit=50（必要时翻页）
              → 将 message_id > 本地最新的消息插入 local_messages（去重合并）
              → 用于补齐断线期间漏掉的消息和未读角标
+         大群（timeline_cursor 大于本地 timeline_cursor）：
+             GET /api/conversations/timeline/:id?after_cursor=<本地 timeline_cursor>
+             → 按 seq 升序返回断线期间的新消息，按 message_id 去重合并
+             → 本地 timeline_cursor 推进到 next_cursor，has_more=true 时继续拉
       4. 拉好友 presence 快照
          └─ GET /api/presence/friends
              覆盖断线期间错过的 PUSH_PRESENCE，恢复好友在线/离线显示。
@@ -1034,10 +1127,11 @@ gateway 已启用基于 `LastAckedSeq` / `HeartbeatPayload.last_seq` 的当前�
 **实现要点**：
 
 - 步骤 2~5 是恢复客户端权威状态的必要顺序，不要省略或调换：先有会话索引才知道要为哪些会话拉历史，先有最新消息才能正确计算未读数，最后用 read state 校准已读边界。
+- 时间线游标 `timeline_cursor` 与已读游标 `last_read_message_id` 不能互传：前者单位是每会话 `seq`，只用于 `after_cursor`；后者单位是 `message_id`，只用于 `READ_RECEIPT`。
 - 历史消息合并以 **`message_id` 为主键去重**；推送通道在重连完成前可能已经投递了部分新消息，本地缓存可能与 history 响应有交集，应直接以 `message_id` 覆盖/忽略，不要重复展示。
 - `read_states` 来自 `GET /api/conversations/history/:id` 响应（详见 §8.2 步骤 3d 与 §9.3），客户端目前没有单独的 read-state 快照端点；如果某些会话不需要拉历史，可只调用 `history?limit=1` 等占位请求获取最新 `read_states`，或在用户进入该会话时再补齐。
 - 未读角标 = `本地消息中 message_id > 自己的 last_read_message_id 的数量`。read state 与最近消息都更新后再统一刷新未读计数，避免中间态闪烁。
-- 实时通道恢复后，`PUSH_MESSAGE` / `PUSH_NOTIFICATION` / `PUSH_FRIEND_APPLICATION` / `PUSH_READ_RECEIPT` 可按 §7.5 做轻量 pending 增量处理；`PUSH_PRESENCE` 不做 pending，步骤 4 的快照负责覆盖断线期间的 presence 差异。步骤 3~5 负责把断线期间的权威状态补齐。
+- 实时通道恢复后，`PUSH_MESSAGE` / `PUSH_NOTIFICATION` / `PUSH_FRIEND_APPLICATION` / `PUSH_READ_RECEIPT` / `PUSH_TIMELINE_CURSOR` 可按 §7.5 做轻量 pending 增量处理；`PUSH_PRESENCE` 不做 pending，步骤 4 的快照负责覆盖断线期间的 presence 差异。步骤 3~5 负责把断线期间的权威状态补齐。
 
 ### 8.5 跨设备同步
 

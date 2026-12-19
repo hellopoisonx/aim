@@ -76,6 +76,7 @@ func (l *GetConversationHistoryLogic) GetConversationHistory(in *pb.GetConversat
 			CreatedAt:      msg.CreatedAt.UnixMilli(),
 			Mentions:       service.ParseMentionsJSON(msg.Mentions),
 			IsSystem:       msg.SenderID == 0 && msg.MessageType == service.MessageTypeSystem,
+			Seq:            msg.Seq,
 		})
 	}
 

@@ -83,3 +83,13 @@ AttachmentRpc:
     Key: attachment.rpc
 Presence:
   TTLSeconds: 30
+# 时间线消费者：logic 归档群消息后发布 aim-timeline-events（NORMAL），
+# core 对成员数 >= GroupFanoutThreshold 的群只推游标，不推正文。
+TimelineConsumerConf:
+  Name: core-timeline-consumer
+  Endpoint: rocketmq-proxy:8081
+  Group: aim-core-timeline
+  Topic: aim-timeline-events
+  Concurrency: 4
+# 群聊成员数达到该值后不再写扩散正文，改为推送时间线游标；单聊不受影响。
+GroupFanoutThreshold: 50

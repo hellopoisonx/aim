@@ -11,6 +11,7 @@ import (
 	"github.com/hellopoisonx/aim/app/shared/rocketmq"
 	"github.com/hellopoisonx/aim/app/shared/tracing"
 	gwpb "github.com/hellopoisonx/aim/shared/proto/gateway/pb"
+	wspb "github.com/hellopoisonx/aim/shared/proto/ws/pb"
 
 	"github.com/zeromicro/go-zero/core/logc"
 	"github.com/zeromicro/go-zero/core/service"
@@ -71,14 +72,17 @@ func (c *PushConsumer) Consume(ctx context.Context, key string, value string) er
 	var err error
 
 	switch {
-	case event.TargetUserID != 0 && len(event.MemberIDs) == 0:
+	case event.TimelineCursor != 0 && event.TargetUserID == 0 && len(event.MemberIDs) > 0:
+		// Large group: core sent the cursor only, the body stays on the timeline.
+		err = gateway.DeliverLocalCursor(ctx, timelineCursorPayload(event), event.MemberIDs, event.SenderID, event.SourceDeviceID)
+	case event.TimelineCursor == 0 && event.TargetUserID != 0 && len(event.MemberIDs) == 0:
 		// Direct conversation: core already wrote one copy per recipient.
 		req.TargetUserId = event.TargetUserID
 		err = gateway.DeliverLocal(ctx, req)
-	case event.TargetUserID == 0 && len(event.MemberIDs) > 0:
+	case event.TimelineCursor == 0 && event.TargetUserID == 0 && len(event.MemberIDs) > 0:
 		err = gateway.DeliverLocalMembers(ctx, req, event.MemberIDs)
 	default:
-		logc.Alert(ctx, fmt.Sprintf("dropping push event %d: exactly one of target_user_id and member_ids must be set (target=%d members=%d)", event.MessageID, event.TargetUserID, len(event.MemberIDs)))
+		logc.Alert(ctx, fmt.Sprintf("dropping push event %d: exactly one of target_user_id, member_ids without timeline_cursor, or member_ids with timeline_cursor must be set (target=%d members=%d timeline_cursor=%d)", event.MessageID, event.TargetUserID, len(event.MemberIDs), event.TimelineCursor))
 		return nil
 	}
 
@@ -97,4 +101,15 @@ func Consumers(ctx context.Context, svcCtx *svc.ServiceContext) []service.Servic
 	conf.Group = pushConsumerGroupPrefix + svcCtx.Config.GatewayNodeID
 
 	return rocketmq.RegisterConsumer(ctx, nil, "push", conf, NewPushConsumer(svcCtx).Consume)
+}
+
+func timelineCursorPayload(event events.PushEvent) *wspb.PushTimelineCursorPayload {
+	return &wspb.PushTimelineCursorPayload{
+		ConversationId: event.ConversationID,
+		TimelineCursor: event.TimelineCursor,
+		MessageId:      event.MessageID,
+		SenderId:       event.SenderID,
+		MessageType:    event.MessageType,
+		SentAt:         event.SentAt,
+	}
 }

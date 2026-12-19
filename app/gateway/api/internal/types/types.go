@@ -238,6 +238,7 @@ type ConversationItem struct {
 	Name             string  `json:"name"`
 	Avatar           string  `json:"avatar"`
 	CreatorId        int64   `json:"creator_id"`
+	TimelineCursor   int64   `json:"timeline_cursor"`
 }
 
 type CreateConversationRequest struct {
@@ -380,6 +381,19 @@ type GetConversationMembersResponse struct {
 	Members []MemberDetailItem `json:"members"`
 }
 
+type GetConversationTimelineRequest struct {
+	Id          int64 `path:"id" validate:"required"`
+	AfterCursor int64 `form:"after_cursor,optional"`
+	Limit       int32 `form:"limit,default=50,optional"`
+}
+
+type GetConversationTimelineResponse struct {
+	Messages     []MessageItem `json:"messages"`
+	NextCursor   int64         `json:"next_cursor"`
+	LatestCursor int64         `json:"latest_cursor"`
+	HasMore      bool          `json:"has_more"`
+}
+
 type GetFriendsPresenceResponse struct {
 	Presences []PresenceItem `json:"presences"`
 }
@@ -500,6 +514,7 @@ type MemberDetailItem struct {
 
 type MessageItem struct {
 	Id             int64                   `json:"id"`
+	Seq            int64                   `json:"seq"`
 	ConversationId int64                   `json:"conversation_id"`
 	SenderId       int64                   `json:"sender_id"`
 	SenderInfo     SenderInfo              `json:"sender_info"`

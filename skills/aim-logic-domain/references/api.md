@@ -66,6 +66,7 @@ service ConversationService {
   rpc CreateConversation(CreateConversationReq) returns (CreateConversationResp);
   // GetConversationHistory retrieves message history for a conversation with cursor-based pagination.
   rpc GetConversationHistory(GetConversationHistoryReq) returns (GetConversationHistoryResp);
+  rpc GetConversationTimeline(GetConversationTimelineReq) returns (GetConversationTimelineResp);
   // GetConversationMembers retrieves the member IDs for a conversation.
   rpc GetConversationMembers(GetConversationMembersReq) returns (GetConversationMembersResp);
   // GetUserConversations retrieves all conversations the user is a member of.
@@ -96,6 +97,16 @@ message GetUserConversationsResp {
 - 分页规则：游标 `MessageCursor{CreatedAt, ID}` 零值返回最新一页；否则按 `(created_at, id)` 游标向前翻页；limit 默认 50，最大 100
 - 服务层：`ConversationService.GetConversationHistory(ctx, conversationID, cursor conversation.MessageCursor, limit)` → DAO `ListMessagesByConversation`（单一方法，按游标是否为零值决定是否加游标谓词）
 - 错误码：40000（conversation_id 必须正数）、40400（会话不存在）、50000（基础设施错误）
+
+### GetConversationTimeline
+
+- 请求：`GetConversationTimelineReq`（conversation_id、after_cursor、limit）
+- 响应：`GetConversationTimelineResp`（messages 按 `seq` 升序、next_cursor、latest_cursor、has_more）
+- 游标：`after_cursor` 是每会话 `seq`（`messages.seq`），0 表示从头；不是已读游标 `last_read_message_id`，也不是历史分页游标 `(cursor_created_at, cursor_id)`
+- 分页规则：返回 `seq > after_cursor` 的消息，limit 默认 50，最大 100；`next_cursor` 为最后一条 `seq`（空页等于 `after_cursor`）；`latest_cursor` 直查 `conversations.last_seq`；`has_more = next_cursor < latest_cursor`
+- 消息字段：`MessageItem.seq` 填每会话 `seq`；填 `sender_info`，`read_details` 为空（已读状态走 `PUSH_READ_RECEIPT` 与 history 的 `read_states`）
+- 服务层：`ConversationService.GetConversationTimeline` → DAO `ListMessagesAfterSeq`；`latest_cursor` 用 `store.GetConversation` 绕过会话缓存
+- 错误码：40000（conversation_id 必须正数、after_cursor 不能为负）、40400（会话不存在）、50000（基础设施错误）
 
 ### GetUserConversations
 

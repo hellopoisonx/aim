@@ -879,3 +879,73 @@ func TestDeliverLocalWithoutLocalConnectionsIsNotAnError(t *testing.T) {
 	require.NoError(t, server.DeliverLocal(context.Background(), &pb.PushMessageReq{TargetUserId: 42}))
 	require.NoError(t, server.DeliverLocalMembers(context.Background(), &pb.PushMessageReq{ConversationId: 1}, []int64{42}))
 }
+
+func TestDeliverLocalCursorSkipsSourceDevice(t *testing.T) {
+	t.Parallel()
+
+	env := setupGatewayTest(t)
+	t.Cleanup(env.cleanup)
+
+	senderID := int64(12401)
+	recipientID := int64(12402)
+
+	source := newWSTestServer(t, env.manager, senderID, "source-device")
+	syncDevice := newWSTestServer(t, env.manager, senderID, "sync-device")
+	recipient := newWSTestServer(t, env.manager, recipientID, "recipient-device")
+	t.Cleanup(func() { source.close(); syncDevice.close(); recipient.close() })
+
+	sourceConn, err := source.dialWebSocket("test-token")
+	require.NoError(t, err)
+	syncConn, err := syncDevice.dialWebSocket("test-token")
+	require.NoError(t, err)
+	recipientConn, err := recipient.dialWebSocket("test-token")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = sourceConn.Close(websocket.StatusNormalClosure, "test done")
+		_ = syncConn.Close(websocket.StatusNormalClosure, "test done")
+		_ = recipientConn.Close(websocket.StatusNormalClosure, "test done")
+	})
+
+	require.NoError(t, waitForRegistrationCount(env.manager, senderID, 2, 500*time.Millisecond))
+	require.NoError(t, waitForRegistrationCount(env.manager, recipientID, 1, 500*time.Millisecond))
+
+	server := NewGatewayServer(env.manager)
+	payload := &wspb.PushTimelineCursorPayload{
+		ConversationId: 900,
+		TimelineCursor: 7,
+		MessageId:      555,
+		SenderId:       senderID,
+		MessageType:    "text",
+		SentAt:         1700000000000,
+	}
+
+	require.NoError(t, server.DeliverLocalCursor(context.Background(), payload, []int64{senderID, recipientID}, senderID, "source-device"))
+
+	ctx := context.Background()
+	for name, conn := range map[string]*websocket.Conn{"sync device": syncConn, "recipient": recipientConn} {
+		frame, err := readFrame(ctx, conn)
+		require.NoError(t, err, name)
+		require.Equal(t, wspb.FrameType_FRAME_TYPE_PUSH_TIMELINE_CURSOR, frame.GetType(), name)
+
+		decoded, err := DecodePayload(frame)
+		require.NoError(t, err, name)
+		cursor, ok := decoded.(*wspb.PushTimelineCursorPayload)
+		require.True(t, ok, name)
+		require.Equal(t, int64(7), cursor.GetTimelineCursor(), name)
+		require.Equal(t, int64(555), cursor.GetMessageId(), name)
+	}
+
+	readCtx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	_, err = readFrame(readCtx, sourceConn)
+	require.Error(t, err, "the source device already holds the message and is not written to")
+}
+
+func TestDeliverLocalCursorWithoutLocalConnectionsIsNotAnError(t *testing.T) {
+	t.Parallel()
+
+	server := NewGatewayServer(NewManager())
+
+	err := server.DeliverLocalCursor(context.Background(), &wspb.PushTimelineCursorPayload{ConversationId: 1}, []int64{42}, 7, "device-a")
+	require.NoError(t, err)
+}

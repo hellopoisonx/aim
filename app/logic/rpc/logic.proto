@@ -118,6 +118,10 @@ message SearchUserInfoByNicknameResp {
 service ConversationService {
   rpc CreateConversation(CreateConversationReq) returns (CreateConversationResp);
   rpc GetConversationHistory(GetConversationHistoryReq) returns (GetConversationHistoryResp);
+  // GetConversationTimeline reads messages forward from a timeline cursor
+  // (after_cursor = per-conversation seq). Large-group clients call this after
+  // a PUSH_TIMELINE_CURSOR frame. It is not the read-receipt cursor.
+  rpc GetConversationTimeline(GetConversationTimelineReq) returns (GetConversationTimelineResp);
   rpc GetConversationMembers(GetConversationMembersReq) returns (GetConversationMembersResp);
   rpc GetUserConversations(GetUserConversationsReq) returns (GetUserConversationsResp);
   rpc AddGroupMembers(AddGroupMembersReq) returns (AddGroupMembersResp);
@@ -153,6 +157,7 @@ message ConversationResponse {
   string name = 6;
   string avatar = 7;
   int64 creator_id = 8;
+  int64 timeline_cursor = 9; // conversations.last_seq: seq of the latest archived message
 }
 
 message CreateConversationResp {
@@ -304,6 +309,7 @@ message MessageItem {
   repeated string mentions = 9; // decimal user id strings, e.g. "42"
   repeated MessageReadDetailItem read_details = 10;
   bool is_system = 11;
+  int64 seq = 12; // per-conversation timeline position (messages.seq); the timeline_cursor unit
 }
 
 message ReadStateItem {
@@ -321,6 +327,23 @@ message GetConversationHistoryResp {
   int64 next_cursor_id = 3; // 0 if no more pages
   bool has_more = 4;
   repeated ReadStateItem read_states = 5;
+}
+
+// GetConversationTimelineReq reads the conversation timeline forward.
+message GetConversationTimelineReq {
+  int64 conversation_id = 1;
+  // after_cursor is a per-conversation seq (messages.seq). The response lists
+  // messages with seq greater than this value, oldest first. 0 reads from the
+  // beginning. It is not last_read_message_id.
+  int64 after_cursor = 2;
+  int32 limit = 3; // max messages per page, default 50, max 100
+}
+
+message GetConversationTimelineResp {
+  repeated MessageItem messages = 1; // seq ASC; read_details is left empty
+  int64 next_cursor = 2;   // seq of the last returned message, or after_cursor when empty
+  int64 latest_cursor = 3; // conversations.last_seq at read time
+  bool has_more = 4;       // next_cursor < latest_cursor
 }
 
 message UpdateReadReceiptReq {

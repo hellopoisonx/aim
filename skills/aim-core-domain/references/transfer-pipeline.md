@@ -40,3 +40,28 @@ go test ./app/gateway/api/internal/mqs/...
 ```
 
 新增分支必须覆盖：重复 client_msg_id、权限拒绝、checker 未配置、mentions 过滤、publish 失败、幂等 set 失败但发布成功、单聊/群聊扩散形态。
+
+## 大群时间线游标推送（读写混合）
+
+成员数 `< GroupFanoutThreshold`（默认 50）的群聊和全部单聊继续由 `DeliveryConsumer` 写扩散完整正文。`group` 成员数 `>= 阈值` 时走游标推送：
+
+1. `DeliveryConsumer` 解析成员后调用 `push.WriteFanout`，结果为 false 直接返回，不查 sender、不发布 `aim-gateway-push`。
+2. logic `ArchiveConsumer` 在归档事务中分配每会话 `seq`（`UPDATE conversations SET last_seq = last_seq + 1 ... RETURNING last_seq`）并写入 `messages.seq`，提交后对 `group` 会话发布 `events.TimelineEvent` 到 NORMAL topic `aim-timeline-events`。
+3. core `TimelineConsumer` 消费该 topic，再次用 `push.WriteFanout` 判定：阈值以下跳过；阈值以上发布一条 `PushEvent`，`MemberIDs` 为成员快照、`TimelineCursor` 为该消息的 `seq`、`Content` 为空，`MessageID/SenderID/MessageType/SentAt/SourceDeviceID` 作为预览元数据。
+4. gateway `PushConsumer` 按 `TimelineCursor != 0` 分流到 `DeliverLocalCursor`，单次编码、按 `member_ids` 本地扇出并跳过发送方源设备，发出 `FRAME_TYPE_PUSH_TIMELINE_CURSOR`。
+
+阈值判定在两条链路各执行一次，成员快照来自同一份 5s 缓存；成员数恰在跨越阈值的窗口内变化时，客户端重连后按 `GET /api/conversations` 的 `timeline_cursor` 补拉即可恢复。
+
+配置：
+
+```yaml
+TimelineConsumerConf:
+  Name: core-timeline-consumer
+  Endpoint: rocketmq-proxy:8081
+  Group: aim-core-timeline
+  Topic: aim-timeline-events
+  Concurrency: 4
+GroupFanoutThreshold: 50
+```
+
+测试缝：`app/core/rpc/internal/mqs/timeline_consumer_test.go`、`delivery_consumer_test.go`、`app/core/rpc/internal/push/fanout_test.go`。

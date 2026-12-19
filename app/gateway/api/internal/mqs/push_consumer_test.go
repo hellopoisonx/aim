@@ -291,3 +291,106 @@ func TestConsumers_NilWhenPushConsumerNotConfigured(t *testing.T) {
 
 	require.Empty(t, Consumers(context.Background(), svcCtx))
 }
+
+func readTimelineCursor(t *testing.T, client *localWS) (*wspb.PushTimelineCursorPayload, []byte) {
+	t.Helper()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	_, data, err := client.conn.Read(ctx)
+	require.NoError(t, err)
+
+	frame, err := ws.DecodeFrame(data)
+	require.NoError(t, err)
+	require.Equal(t, wspb.FrameType_FRAME_TYPE_PUSH_TIMELINE_CURSOR, frame.GetType())
+
+	payload, err := ws.DecodePayload(frame)
+	require.NoError(t, err)
+
+	cursor, ok := payload.(*wspb.PushTimelineCursorPayload)
+	require.True(t, ok)
+
+	return cursor, frame.GetPayload()
+}
+
+func TestPushConsumer_CursorEventFansOutToLocalMembers(t *testing.T) {
+	consumer, manager := newPushFixture(t)
+
+	first := connectLocal(t, manager, 100, "device-a")
+	t.Cleanup(first.close)
+	second := connectLocal(t, manager, 200, "device-b")
+	t.Cleanup(second.close)
+
+	value, err := json.Marshal(events.PushEvent{
+		MessageID:        88,
+		ConversationID:   600,
+		ConversationType: "group",
+		MessageType:      "text",
+		SenderID:         100,
+		SentAt:           1700000000000,
+		MemberIDs:        []int64{100, 200, 300},
+		TimelineCursor:   7,
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, consumer.Consume(context.Background(), "600", string(value)))
+
+	firstCursor, firstBytes := readTimelineCursor(t, first)
+	secondCursor, secondBytes := readTimelineCursor(t, second)
+
+	require.Equal(t, int64(600), firstCursor.GetConversationId())
+	require.Equal(t, int64(7), firstCursor.GetTimelineCursor())
+	require.Equal(t, int64(88), firstCursor.GetMessageId())
+	require.Equal(t, int64(100), firstCursor.GetSenderId())
+	require.Equal(t, "text", firstCursor.GetMessageType())
+	require.Equal(t, int64(1700000000000), firstCursor.GetSentAt())
+	require.Equal(t, int64(7), secondCursor.GetTimelineCursor())
+	require.Equal(t, firstBytes, secondBytes, "local members share one encoded payload")
+}
+
+func TestPushConsumer_CursorEventSkipsSenderSourceDevice(t *testing.T) {
+	consumer, manager := newPushFixture(t)
+
+	sender := connectLocal(t, manager, 100, "sender-device")
+	t.Cleanup(sender.close)
+	recipient := connectLocal(t, manager, 200, "device-b")
+	t.Cleanup(recipient.close)
+
+	value, err := json.Marshal(events.PushEvent{
+		MessageID:        92,
+		ConversationID:   605,
+		ConversationType: "group",
+		MessageType:      "text",
+		SenderID:         100,
+		SourceDeviceID:   "sender-device",
+		MemberIDs:        []int64{100, 200},
+		TimelineCursor:   8,
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, consumer.Consume(context.Background(), "605", string(value)))
+
+	expectNoFrame(t, sender)
+	cursor, _ := readTimelineCursor(t, recipient)
+	require.Equal(t, int64(8), cursor.GetTimelineCursor())
+}
+
+func TestPushConsumer_DropsMalformedCursorEvents(t *testing.T) {
+	consumer, manager := newPushFixture(t)
+
+	client := connectLocal(t, manager, 100, "device-a")
+	t.Cleanup(client.close)
+
+	malformed := []events.PushEvent{
+		{MessageID: 91, ConversationID: 603, MessageType: "text", TargetUserID: 100, MemberIDs: []int64{100}, TimelineCursor: 1},
+		{MessageID: 92, ConversationID: 604, MessageType: "text", TimelineCursor: 1},
+		{MessageID: 93, ConversationID: 605, MessageType: "text", MemberIDs: []int64{100}, TimelineCursor: 1, TargetUserID: 100},
+	}
+	for _, event := range malformed {
+		value, err := json.Marshal(event)
+		require.NoError(t, err)
+		require.NoError(t, consumer.Consume(context.Background(), "603", string(value)))
+		expectNoFrame(t, client)
+	}
+}

@@ -18,6 +18,9 @@ type Config struct {
 	// TransferProducerConf publishes accepted messages to the FIFO delivery
 	// topic consumed by core.
 	TransferProducerConf rocketmq.ProducerConf `json:",optional"`
+	// TimelineProducerConf publishes one event per archived group message so
+	// core can push a cursor to large groups. Nil-safe: archive works without it.
+	TimelineProducerConf rocketmq.ProducerConf `json:",optional"`
 	// AttachmentRpc validates attachment message references.
 	AttachmentRpc zrpc.RpcClientConf `json:",optional"`
 	CacheRedis    RedisConf          `json:",optional"`

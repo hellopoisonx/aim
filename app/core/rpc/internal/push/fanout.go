@@ -8,6 +8,7 @@ import (
 
 	"github.com/hellopoisonx/aim/app/core/rpc/internal/svc"
 	logicpb "github.com/hellopoisonx/aim/app/logic/rpc/pb"
+	sharedconversation "github.com/hellopoisonx/aim/app/shared/conversation"
 
 	"github.com/zeromicro/go-zero/core/logc"
 )
@@ -76,4 +77,23 @@ func PositiveUniqueIDs(ids []int64) []int64 {
 	}
 
 	return out
+}
+
+// DefaultGroupFanoutThreshold is the member count core uses when
+// GroupFanoutThreshold is not set in the configuration.
+const DefaultGroupFanoutThreshold = 50
+
+// WriteFanout reports whether a conversation still receives the full message
+// body. Direct conversations always do. A group does while its member count
+// stays below threshold; at or above it core pushes a timeline cursor and the
+// clients pull. A threshold of zero or less falls back to the default so a
+// zero-value Config keeps small groups on write fan-out.
+func WriteFanout(conversationType string, memberCount, threshold int) bool {
+	if sharedconversation.Type(conversationType) != sharedconversation.TypeGroup {
+		return true
+	}
+	if threshold <= 0 {
+		threshold = DefaultGroupFanoutThreshold
+	}
+	return memberCount < threshold
 }

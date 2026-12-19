@@ -227,6 +227,11 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 					Path:    "/history/:id",
 					Handler: conversations.GetConversationHistoryHandler(serverCtx),
 				},
+				{
+					Method:  http.MethodGet,
+					Path:    "/timeline/:id",
+					Handler: conversations.GetConversationTimelineHandler(serverCtx),
+				},
 			}...,
 		),
 		rest.WithPrefix("/api/conversations"),

@@ -13,7 +13,7 @@ func TestConversationSerialisesEmptyMemberIdsAsList(t *testing.T) {
 
 	raw, err := json.Marshal(item)
 	require.NoError(t, err)
-	require.JSONEq(t, `{"conversation_id":1,"conversation_type":"","is_active":false,"created_at":0,"member_ids":[],"name":"","avatar":"","creator_id":0}`, string(raw))
+	require.JSONEq(t, `{"conversation_id":1,"conversation_type":"","is_active":false,"created_at":0,"member_ids":[],"name":"","avatar":"","creator_id":0,"timeline_cursor":0}`, string(raw))
 }
 
 func TestUserSerialisationUsesNumericIDAndRPCUnits(t *testing.T) {
@@ -55,4 +55,20 @@ func TestMessageReadDetailCarriesMemberName(t *testing.T) {
 	raw, err := json.Marshal(detail)
 	require.NoError(t, err)
 	require.JSONEq(t, `{"user_id":7,"is_read":true,"last_read_message_id":99,"updated_at":1700000000123,"email":"bob@example.com","avatar":"b.png","name":"bob"}`, string(raw))
+}
+
+func TestMessageCarriesSeqAndConversationCarriesTimelineCursor(t *testing.T) {
+	msg := Message(&pb.MessageItem{Id: 5, Seq: 12})
+	require.Equal(t, int64(12), msg.Seq)
+
+	conv := Conversation(&pb.ConversationResponse{Id: 1, TimelineCursor: 34})
+	require.Equal(t, int64(34), conv.TimelineCursor)
+
+	convJSON, err := json.Marshal(conv)
+	require.NoError(t, err)
+	require.Contains(t, string(convJSON), `"timeline_cursor":34`)
+
+	msgJSON, err := json.Marshal(msg)
+	require.NoError(t, err)
+	require.Contains(t, string(msgJSON), `"seq":12`)
 }

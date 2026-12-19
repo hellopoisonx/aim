@@ -23,14 +23,38 @@ import (
 // --- Fake pool for testing ---
 
 type fakeArchiveStore struct {
-	err     error
-	calls   []orm.Message
-	traceID trace.TraceID
+	err              error
+	calls            []orm.Message
+	traceID          trace.TraceID
+	conversationType string
+	seqByMessageID   map[int64]int64
 }
 
-func (f *fakeArchiveStore) InsertMessage(ctx context.Context, message orm.Message) error {
+func (f *fakeArchiveStore) ArchiveMessage(ctx context.Context, message orm.Message) (int64, string, error) {
 	f.calls = append(f.calls, message)
 	f.traceID = trace.SpanContextFromContext(ctx).TraceID()
+	if f.err != nil {
+		return 0, "", f.err
+	}
+	if f.seqByMessageID == nil {
+		f.seqByMessageID = make(map[int64]int64)
+	}
+	// A redelivered message returns the seq it already has, like the real DAO.
+	if seq, ok := f.seqByMessageID[message.ID]; ok {
+		return seq, f.conversationType, nil
+	}
+	seq := int64(len(f.seqByMessageID) + 1)
+	f.seqByMessageID[message.ID] = seq
+	return seq, f.conversationType, nil
+}
+
+type fakeTimelinePublisher struct {
+	messages []rocketmq.Message
+	err      error
+}
+
+func (f *fakeTimelinePublisher) Publish(_ context.Context, message rocketmq.Message) error {
+	f.messages = append(f.messages, message)
 	return f.err
 }
 
@@ -326,4 +350,105 @@ func TestNewArchiveConsumer(t *testing.T) {
 	consumer := NewArchiveConsumer(context.Background(), svcCtx)
 	require.NotNil(t, consumer)
 	require.Nil(t, consumer.store)
+}
+
+func newTestArchiveConsumerWithTimeline(store *fakeArchiveStore, publisher *fakeTimelinePublisher) *ArchiveConsumer {
+	return &ArchiveConsumer{store: store, publish: publisher, topic: events.TopicTimelineEvents}
+}
+
+func archiveEventValue(t *testing.T, event events.TransferEvent) string {
+	t.Helper()
+
+	value, err := json.Marshal(event)
+	require.NoError(t, err)
+
+	return string(value)
+}
+
+func TestArchiveConsumer_GroupMessagePublishesTimelineEvent(t *testing.T) {
+	store := &fakeArchiveStore{conversationType: "group"}
+	publisher := &fakeTimelinePublisher{}
+	consumer := newTestArchiveConsumerWithTimeline(store, publisher)
+
+	event := events.TransferEvent{
+		TraceContextFields: tracing.TraceContextFields{TraceParent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"},
+		MessageID:          12345,
+		SenderID:           100,
+		DeviceID:           "sender-device",
+		ConversationID:     200,
+		MessageType:        "text",
+		Content:            "hello group",
+		ClientMsgID:        "client-msg-1",
+		Timestamp:          1700000000000,
+	}
+
+	require.NoError(t, consumer.Consume(context.Background(), "200", archiveEventValue(t, event)))
+	require.Len(t, publisher.messages, 1)
+
+	published := publisher.messages[0]
+	require.Equal(t, events.TopicTimelineEvents, published.Topic)
+	require.Equal(t, "200", published.Key)
+
+	var timeline events.TimelineEvent
+	require.NoError(t, json.Unmarshal(published.Body, &timeline))
+	require.Equal(t, int64(200), timeline.ConversationID)
+	require.Equal(t, int64(1), timeline.Seq, "the event names the seq the archive transaction allocated")
+	require.Equal(t, int64(12345), timeline.MessageID)
+	require.Equal(t, int64(100), timeline.SenderID)
+	require.Equal(t, "text", timeline.MessageType)
+	require.Equal(t, int64(1700000000000), timeline.SentAt)
+	require.Equal(t, "sender-device", timeline.DeviceID)
+	require.Contains(t, timeline.TraceParent, "4bf92f3577b34da6a3ce929d0e0e4736")
+}
+
+func TestArchiveConsumer_DirectMessageSkipsTimelineEvent(t *testing.T) {
+	store := &fakeArchiveStore{conversationType: "direct"}
+	publisher := &fakeTimelinePublisher{}
+	consumer := newTestArchiveConsumerWithTimeline(store, publisher)
+
+	event := events.TransferEvent{MessageID: 12345, SenderID: 100, ConversationID: 200, MessageType: "text", Content: "hello direct", ClientMsgID: "client-msg-1"}
+
+	require.NoError(t, consumer.Consume(context.Background(), "200", archiveEventValue(t, event)))
+	require.Len(t, store.calls, 1)
+	require.Empty(t, publisher.messages, "direct conversations keep the write-fan-out push path")
+}
+
+func TestArchiveConsumer_TimelinePublishFailureIsReturned(t *testing.T) {
+	store := &fakeArchiveStore{conversationType: "group"}
+	publisher := &fakeTimelinePublisher{err: errors.New("broker unavailable")}
+	consumer := newTestArchiveConsumerWithTimeline(store, publisher)
+
+	event := events.TransferEvent{MessageID: 12345, SenderID: 100, ConversationID: 200, MessageType: "text", Content: "hello group", ClientMsgID: "client-msg-1"}
+
+	require.Error(t, consumer.Consume(context.Background(), "200", archiveEventValue(t, event)))
+	require.Len(t, store.calls, 1, "the message stays archived; the broker redelivers and the insert is idempotent")
+}
+
+func TestArchiveConsumer_GroupMessageWithoutPublisherSkipsTimelineEvent(t *testing.T) {
+	store := &fakeArchiveStore{conversationType: "group"}
+	consumer := newTestArchiveConsumer(store)
+
+	event := events.TransferEvent{MessageID: 12345, SenderID: 100, ConversationID: 200, MessageType: "text", Content: "hello group", ClientMsgID: "client-msg-1"}
+
+	require.NoError(t, consumer.Consume(context.Background(), "200", archiveEventValue(t, event)))
+	require.Len(t, store.calls, 1)
+}
+
+func TestArchiveConsumer_RedeliveredMessageReusesArchivedSeq(t *testing.T) {
+	store := &fakeArchiveStore{conversationType: "group"}
+	publisher := &fakeTimelinePublisher{}
+	consumer := newTestArchiveConsumerWithTimeline(store, publisher)
+
+	event := events.TransferEvent{MessageID: 12345, SenderID: 100, ConversationID: 200, MessageType: "text", Content: "hello group", ClientMsgID: "client-msg-1"}
+	value := archiveEventValue(t, event)
+
+	require.NoError(t, consumer.Consume(context.Background(), "200", value))
+	require.NoError(t, consumer.Consume(context.Background(), "200", value))
+
+	require.Len(t, publisher.messages, 2, "the redelivery republishes the event")
+
+	var first, second events.TimelineEvent
+	require.NoError(t, json.Unmarshal(publisher.messages[0].Body, &first))
+	require.NoError(t, json.Unmarshal(publisher.messages[1].Body, &second))
+	require.Equal(t, first.Seq, second.Seq, "a redelivery must not allocate a second seq")
 }

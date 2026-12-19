@@ -47,6 +47,17 @@ bun run build    # tsc -b && vite build
 bun run test     # vitest
 ```
 
+## 待办：时间线游标客户端契约
+
+后端已实现大群读写混合投递，前端尚未接入：
+
+- `proto.ts` 解码 `FRAME_TYPE_PUSH_TIMELINE_CURSOR (110)` 与 `PushTimelineCursorPayload`；`ConversationItem` 新增 `timeline_cursor`，`MessageItem` 新增 `seq`。
+- `ws-client.ts` 收到游标帧时按 `conversation_id` 更新本地 `timeline_cursor`（只前进不后退），并触发 `GET /api/conversations/timeline/:id?after_cursor=<本地游标>` 拉取。
+- `api.ts` 新增 timeline 拉取封装；`App.tsx` / `message-pane.tsx` 按 `message_id` 去重合并，重连后按会话列表的 `timeline_cursor` 补拉。
+- 同一会话要同时处理 `PUSH_MESSAGE` 与 `PUSH_TIMELINE_CURSOR`；`timeline_cursor` 禁止填入 `READ_RECEIPT.last_read_message_id`。
+- 契约细节见 `docs/ws.md` §4.11.1 与 `docs/client_implement_instruction.md` §3.3.1 / §6.4.8。
+
 ## 最近变更
 
+- 2026-12-19: 后端新增大群时间线游标推送与 `GET /api/conversations/timeline/:id`；前端接入项见上方待办。
 - 2026-12-17: 群系统事件渲染与群管理交互修复。新增 `lib/system-message.ts`（正则解析 `target_ids`，避免雪花 ID 被 `JSON.parse` 舍入）并在消息气泡、会话列表预览中统一渲染；系统消息识别改用 `message_type === "system"`（WS 推送未透传 `is_system`）；@提及与已读人数改用群成员昵称/成员名单；群成员在成员变更系统消息与窗口聚焦时刷新；群设置/发起会话弹窗限制在视口内并保留底部操作栏；踢人、退出、解散、转让群主增加二次确认；搜索结果过滤自身并对已是好友的用户改为“发消息”。

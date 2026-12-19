@@ -56,7 +56,7 @@ func (s *Store) GetConversation(ctx context.Context, id int64) (orm.Conversation
 // GetConversationsByUserID lists conversations the user belongs to, newest first.
 func (s *Store) GetConversationsByUserID(ctx context.Context, userID int64) ([]orm.Conversation, error) {
 	const query = `
-SELECT c.id, c.conversation_type, c.is_active, c.name, c.avatar, c.creator_id, c.created_at
+SELECT c.id, c.conversation_type, c.is_active, c.name, c.avatar, c.creator_id, c.last_seq, c.created_at
 FROM conversations c
 INNER JOIN conversation_members cm ON c.id = cm.conversation_id
 WHERE cm.user_id = ?
@@ -74,7 +74,7 @@ ORDER BY c.created_at DESC`
 // exactly the two given members.
 func (s *Store) GetDirectConversationByMembers(ctx context.Context, userID, peerID int64) (orm.Conversation, error) {
 	const query = `
-SELECT c.id, c.conversation_type, c.is_active, c.name, c.avatar, c.creator_id, c.created_at
+SELECT c.id, c.conversation_type, c.is_active, c.name, c.avatar, c.creator_id, c.last_seq, c.created_at
 FROM conversations c
 WHERE c.conversation_type = 'direct'
   AND c.is_active = true

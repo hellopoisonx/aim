@@ -28,6 +28,7 @@ enum FrameType {
   FRAME_TYPE_TOKEN_EXPIRED = 107;       // Token 已过期
   FRAME_TYPE_PUSH_FRIEND_APPLICATION = 108; // 推送好友申请
   FRAME_TYPE_PUSH_READ_RECEIPT = 109;       // 推送已读回执更新
+  FRAME_TYPE_PUSH_TIMELINE_CURSOR = 110;     // 大群：时间线有新消息，客户端按游标拉取正文
 }
 
 // ============================================================
@@ -158,6 +159,24 @@ message PushReadReceiptPayload {
   int64 user_id = 2;             // 推进游标的成员
   int64 last_read_message_id = 3;
   int64 updated_at = 4;          // unix milliseconds
+}
+
+// PushTimelineCursorPayload — 大群时间线游标推送。
+//
+// 只对成员数达到 core GroupFanoutThreshold 的群聊发送。帧里不带正文，
+// 客户端收到后调用 GET /api/conversations/timeline/:id?after_cursor=<本地游标>
+// 拉取正文，再把本地 timeline_cursor 推进到 next_cursor。
+//
+// timeline_cursor 的值是每会话递增的 seq（messages.seq），表示服务端时间线
+// 已到的位置。它与 ReadReceiptPayload.last_read_message_id（message_id，
+// 用户读到哪）是两个不同的游标，禁止互相填入。
+message PushTimelineCursorPayload {
+  int64 conversation_id = 1;
+  int64 timeline_cursor = 2;   // 服务端时间线位置（每会话 seq），不是已读游标
+  int64 message_id = 3;        // 触发本次推送的消息 ID，供客户端去重提示
+  int64 sender_id = 4;         // 发送者，供通知栏预览
+  string message_type = 5;     // 消息类型，供通知栏预览
+  int64 sent_at = 6;           // 发送时间戳（毫秒）
 }
 
 // ReconnectPayload — 网关要求客户端重连（drain 窗口）

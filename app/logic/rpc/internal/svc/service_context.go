@@ -49,6 +49,9 @@ type ServiceContext struct {
 	// TransferProducer publishes accepted messages to the FIFO delivery topic.
 	// Nil when RocketMQ is not configured.
 	TransferProducer *rocketmq.Producer
+	// TimelineProducer publishes timeline events for archived group messages.
+	// Nil when RocketMQ is not configured.
+	TimelineProducer *rocketmq.Producer
 	// RedisClient backs both the cache invalidation stream and the message
 	// idempotency store. Nil when CacheRedis is not configured; Close owns it.
 	RedisClient *redis.Client
@@ -150,6 +153,7 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	}
 
 	initMessageService(svcCtx, c)
+	initTimelineProducer(svcCtx, c)
 
 	return svcCtx
 }
@@ -252,6 +256,36 @@ func (s *ServiceContext) StopTransferProducer() {
 		return
 	}
 	rocketmq.StopProducer(context.Background(), s.TransferProducer, "rocketmq transfer producer")
+}
+
+func initTimelineProducer(svcCtx *ServiceContext, c config.Config) {
+	if !c.TimelineProducerConf.IsConfigured() {
+		logc.Alert(context.Background(), "timeline events disabled: timeline producer is not configured")
+		return
+	}
+
+	producer, err := rocketmq.NewProducer(c.TimelineProducerConf)
+	if err != nil {
+		logc.Errorf(context.Background(), "failed to create timeline producer: %v", err)
+		return
+	}
+	svcCtx.TimelineProducer = producer
+}
+
+// StartTimelineProducer connects the timeline event producer.
+func (s *ServiceContext) StartTimelineProducer() {
+	if s == nil {
+		return
+	}
+	rocketmq.StartProducer(context.Background(), s.TimelineProducer, "rocketmq timeline producer")
+}
+
+// StopTimelineProducer flushes and disconnects the timeline event producer.
+func (s *ServiceContext) StopTimelineProducer() {
+	if s == nil {
+		return
+	}
+	rocketmq.StopProducer(context.Background(), s.TimelineProducer, "rocketmq timeline producer")
 }
 
 func (s *ServiceContext) Close() {

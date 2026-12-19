@@ -16,6 +16,7 @@ import (
 // Conversation maps table conversations (001, 004).
 type Conversation struct {
 	ID               int64                   `gorm:"column:id;primaryKey" json:"id"`
+	LastSeq          int64                   `gorm:"column:last_seq;not null;default:0" json:"last_seq"`
 	ConversationType sharedconversation.Type `gorm:"column:conversation_type;size:16;not null;default:direct" json:"conversation_type"`
 	IsActive         bool                    `gorm:"column:is_active;not null;default:true" json:"is_active"`
 	Name             string                  `gorm:"column:name;size:128;not null;default:''" json:"name"`
@@ -55,6 +56,7 @@ func (Friendship) TableName() string { return "friendships" }
 // Message maps table messages (002). Content/Mentions are JSONB columns.
 type Message struct {
 	ID             int64        `gorm:"column:id;primaryKey" json:"id"`
+	Seq            int64        `gorm:"column:seq;not null" json:"seq"`
 	ConversationID int64        `gorm:"column:conversation_id;not null" json:"conversation_id"`
 	SenderID       int64        `gorm:"column:sender_id;not null" json:"sender_id"`
 	MessageType    string       `gorm:"column:message_type;size:32;not null" json:"message_type"`

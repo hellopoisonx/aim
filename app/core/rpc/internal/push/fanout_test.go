@@ -24,3 +24,15 @@ func TestToMemberNodesSkipsSenderAndOriginNode(t *testing.T) {
 	require.Empty(t, calls[42], "sender is skipped")
 	require.Equal(t, []string{"node-a"}, calls[43], "origin node is skipped")
 }
+
+func TestWriteFanout(t *testing.T) {
+	require.True(t, WriteFanout("direct", 2, 50), "direct conversations always write fan out")
+	require.True(t, WriteFanout("direct", 100, 1), "the group threshold never applies to direct conversations")
+	require.True(t, WriteFanout("group", 49, 50), "a group below the threshold writes fan out")
+	require.False(t, WriteFanout("group", 50, 50), "a group at the threshold gets a cursor push")
+	require.False(t, WriteFanout("group", 51, 50))
+	require.True(t, WriteFanout("group", 49, 0), "a zero threshold falls back to the default of 50")
+	require.False(t, WriteFanout("group", 50, 0))
+	require.True(t, WriteFanout("group", 49, -1), "a negative threshold falls back to the default of 50")
+	require.Equal(t, 50, DefaultGroupFanoutThreshold)
+}

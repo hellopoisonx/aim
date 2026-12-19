@@ -75,6 +75,15 @@ go test -run 'Test.*WebSocket|Test.*Gateway|Test.*Manager' ./app/gateway/api/...
 
 修复记录：2026-05-22 修复前错误地使用 `req.UserId`（状态变更者）查找连接，导致推送不达。
 
+## 大群时间线游标
+
+`FRAME_TYPE_PUSH_TIMELINE_CURSOR (110)` 只携带 `PushTimelineCursorPayload`（`conversation_id`、`timeline_cursor`、`message_id`、`sender_id`、`message_type`、`sent_at`），不含正文。
+
+- `PushConsumer` 分流条件：`event.TimelineCursor != 0 && event.TargetUserID == 0 && len(event.MemberIDs) > 0`；其余组合（游标与 target_user_id 同时出现、游标缺少 member_ids）按格式错误 alert 丢弃。
+- `GatewayServer.DeliverLocalCursor(ctx, payload, memberIDs, senderID, sourceDeviceID)` 与 `DeliverLocalMembers` 同形：单次编码、按成员本地扇出、`skipsSource` 跳过发送方源设备；写入策略复用 `writeEach` / `deliveryError`。
+- 客户端收到后按 `timeline_cursor` 调用 `GET /api/conversations/timeline/:id?after_cursor=<本地游标>` 拉取；本地游标只前进不后退。
+- `timeline_cursor` 单位是每会话 `seq`，与已读游标 `last_read_message_id`（message_id）不同，二者不能互传。
+
 ## 轻量 pending 帧分类
 
 服务端 ACK/心跳补发实现只对白名单帧做短 TTL、有限容量 pending：
@@ -83,6 +92,7 @@ go test -run 'Test.*WebSocket|Test.*Gateway|Test.*Manager' ./app/gateway/api/...
 - `FRAME_TYPE_PUSH_NOTIFICATION`：低容量短 TTL；有通知中心/配置快照时以 REST 快照为准。
 - `FRAME_TYPE_PUSH_FRIEND_APPLICATION`：按好友双方与 `updated_at` 合并，最终刷新好友申请列表或好友列表。
 - `FRAME_TYPE_PUSH_READ_RECEIPT`：按 `(conversation_id, user_id)` 合并最大 `last_read_message_id`，最终以 history 返回的 `read_states` / `read_details` 校准。
+- `FRAME_TYPE_PUSH_TIMELINE_CURSOR`：按 `conversation_id` 取最大 `timeline_cursor`，本地游标只前进不后退；收到后调用 `GET /api/conversations/timeline/:id?after_cursor=<本地游标>` 拉取正文并按 `message_id` 去重。
 
 不要 pending：`FRAME_TYPE_PUSH_TYPING`、`FRAME_TYPE_PUSH_PRESENCE`、`FRAME_TYPE_RECONNECT`、`FRAME_TYPE_TOKEN_EXPIRED`、`FRAME_TYPE_SERVER_ACK`。其中 presence 重连后直接拉 `GET /api/presence/friends` 快照；连接控制帧和 ACK 不做重放。
 

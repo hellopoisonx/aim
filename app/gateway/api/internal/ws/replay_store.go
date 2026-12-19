@@ -33,6 +33,7 @@ var replayableFrameTypes = map[wspb.FrameType]struct{}{
 	wspb.FrameType_FRAME_TYPE_PUSH_NOTIFICATION:       {},
 	wspb.FrameType_FRAME_TYPE_PUSH_FRIEND_APPLICATION: {},
 	wspb.FrameType_FRAME_TYPE_PUSH_READ_RECEIPT:       {},
+	wspb.FrameType_FRAME_TYPE_PUSH_TIMELINE_CURSOR:    {},
 }
 
 // IsReplayable 判断帧类型是否进入 pending 队列。

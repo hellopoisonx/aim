@@ -16,6 +16,7 @@ func Conversation(conv orm.Conversation, memberIDs []int64, name string) *pb.Con
 		Name:             name,
 		Avatar:           conv.Avatar,
 		CreatorId:        conv.CreatorID,
+		TimelineCursor:   conv.LastSeq,
 	}
 }
 
