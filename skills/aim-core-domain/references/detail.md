@@ -53,7 +53,7 @@
 群管理系统消息不再有独立消费者：logic 把 `events.TransferEvent`（`is_system=true`、`target_user_ids`）以事务消息发布到 `aim-conversation-events`，core 用 `DeliveryConsumer` 消费（`ConversationEventConsumerConf` 保留配置名与消费组），与用户消息共用同一个处理器：
 
 1. 反序列化 `events.TransferEvent`，恢复 trace context，创建 `core.rocketmq.delivery.consume` span。
-2. 会话查询失败时系统消息仍按 `group` 继续推送（事件自带 `target_user_ids`）；成功时同样用 `target_user_ids` 覆盖成员列表。
+2. 会话查询失败时：有 `target_user_ids` 则按 `group` 降级推送，查询失败记入 span 并 `logc.Alert`；没有 `target_user_ids` 则没有任何可解析的收件人，返回错误让 broker 重投，不再静默 ACK 丢掉通知。查询成功时同样用 `target_user_ids` 覆盖成员列表，为空则退回查到的成员。
 3. 系统消息不受 `GroupFanoutThreshold` 限制，始终推送完整正文（被移除/退群成员仍在 `target_user_ids` 中且无法拉时间线）；`PushEvent`/`OfflinePushEvent` 带 `is_system=true`，gateway `PushConsumer` 透传到 `PushMessagePayload`。
 4. `TimelineConsumer` 跳过 `message_type=system` 的时间线事件，避免与完整正文推送重复。
 

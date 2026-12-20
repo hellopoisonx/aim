@@ -17,7 +17,7 @@
 
 ## Push Pipeline（core → gateway）
 
-1. `DeliveryConsumer` 消费 `aim-message-transfer`，查成员快照与 `conversation_type`。同组的 `ConversationEventConsumerConf` 也用同一个 `DeliveryConsumer` 处理器消费 `aim-conversation-events` 的系统消息事件（`is_system=true` + `target_user_ids`，始终全量正文推送，会话查询失败也能推送）。
+1. `DeliveryConsumer` 消费 `aim-message-transfer`，查成员快照与 `conversation_type`。同组的 `ConversationEventConsumerConf` 也用同一个 `DeliveryConsumer` 处理器消费 `aim-conversation-events` 的系统消息事件（`is_system=true` + `target_user_ids`，始终全量正文推送，会话查询失败时有 `target_user_ids` 仍按 `group` 降级推送并把失败记入 span/告警，没有 `target_user_ids` 则返回错误让 broker 重投）。
 2. `push.PartitionMembers` 对每个成员调用 `PresenceStore.IsUserOnline`，把在线成员按 `GatewayNodes` 得到的 node 分组，离线成员单独收集；presence 查询失败直接返回错误让 broker 重投。
 3. 每个 node 生成一个 `events.GatewayPushBatch`：单聊按该 node 的在线成员逐人放入 `PushEvent`（`target_user_id`），群聊放一条共享 `PushEvent`（`member_ids` 为该 node 的在线成员）；批次消息的 RocketMQ tag 为 node id，Key/ShardingKey 仍为 `conversation_id`。
 4. 离线成员（跳过发送者）每个发布一条 `events.OfflinePushEvent` 到 NORMAL topic `aim-offline-push`，Key 为 `target_user_id`，不走 WS 链路。

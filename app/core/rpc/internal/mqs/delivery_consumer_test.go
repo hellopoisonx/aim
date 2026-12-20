@@ -422,6 +422,12 @@ func TestDeliveryConsumer_SystemMessagePushesExplicitTargetsAsFullBody(t *testin
 }
 
 func TestDeliveryConsumer_SystemMessageSurvivesConversationLookupFailure(t *testing.T) {
+	spans := tracetest.NewSpanRecorder()
+	tp := tracesdk.NewTracerProvider(tracesdk.WithSpanProcessor(spans))
+	previous := otel.GetTracerProvider()
+	otel.SetTracerProvider(tp)
+	t.Cleanup(func() { otel.SetTracerProvider(previous) })
+
 	producer := &fakePushProducer{}
 	consumer := newDeliveryConsumer(producer, &fakeConversationClient{err: errors.New("logic unavailable")})
 
@@ -440,4 +446,51 @@ func TestDeliveryConsumer_SystemMessageSurvivesConversationLookupFailure(t *test
 	require.Len(t, batch.Events, 1)
 	require.Equal(t, []int64{100, 200}, batch.Events[0].MemberIDs)
 	require.Equal(t, "group", batch.Events[0].ConversationType)
+
+	ended := spans.Ended()
+	require.NotEmpty(t, ended)
+	require.NotEmpty(t, ended[0].Events(), "the degraded path keeps the lookup failure on the span")
+}
+
+func TestDeliveryConsumer_SystemMessageWithoutTargetsReturnsLookupFailure(t *testing.T) {
+	producer := &fakePushProducer{}
+	consumer := newDeliveryConsumer(producer, &fakeConversationClient{err: errors.New("logic unavailable")})
+
+	// Without target_user_ids the lookup is the only source of recipients; a
+	// failure must not ack the message, or the notification is lost silently.
+	event := events.TransferEvent{
+		MessageID:      602,
+		ConversationID: 900,
+		MessageType:    "system",
+		Content:        `{"event":"group_dismissed"}`,
+		IsSystem:       true,
+	}
+
+	err := consumer.Consume(context.Background(), "900", transferEventValue(t, event))
+	require.Error(t, err)
+	require.Empty(t, producer.messages)
+}
+
+func TestDeliveryConsumer_SystemMessageWithoutTargetsFallsBackToMembers(t *testing.T) {
+	producer := &fakePushProducer{}
+	consumer := newDeliveryConsumer(producer, &fakeConversationClient{
+		memberIDs:        []int64{100, 200},
+		conversationType: "group",
+	})
+
+	event := events.TransferEvent{
+		MessageID:      603,
+		ConversationID: 900,
+		MessageType:    "system",
+		Content:        `{"event":"group_dismissed"}`,
+		IsSystem:       true,
+	}
+
+	require.NoError(t, consumer.Consume(context.Background(), "900", transferEventValue(t, event)))
+	require.Len(t, producer.messages, 1)
+	batch := decodeBatch(t, producer, 0)
+	require.Len(t, batch.Events, 1)
+	require.Equal(t, []int64{100, 200}, batch.Events[0].MemberIDs)
+	require.Equal(t, "group", batch.Events[0].ConversationType)
+	require.True(t, batch.Events[0].IsSystem)
 }

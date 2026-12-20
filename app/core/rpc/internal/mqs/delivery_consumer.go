@@ -59,12 +59,19 @@ func (c *DeliveryConsumer) Consume(ctx context.Context, key string, value string
 
 	memberIDs, conversationType, err := c.resolveConversation(ctx, event)
 	if err != nil {
-		if !event.IsSystem {
-			span.RecordError(err)
+		span.RecordError(err)
+
+		if !event.IsSystem || len(event.TargetUserIDs) == 0 {
+			// Nothing to fall back on: no recipient could be resolved, so the
+			// error goes back to the broker for redelivery instead of acking a
+			// notification nobody receives.
 			return err
 		}
-		// A system message carries its own recipients and only exists in groups,
-		// so a failed conversation lookup must not drop the notification.
+
+		// A system message names its own recipients and only exists in groups,
+		// so it survives a failed conversation lookup on those explicit targets.
+		logc.Alert(ctx, fmt.Sprintf("conversation lookup failed for system message %d in conversation %d, pushing to %d explicit targets: %v",
+			event.MessageID, event.ConversationID, len(event.TargetUserIDs), err))
 		conversationType = string(sharedconversation.TypeGroup)
 	}
 
