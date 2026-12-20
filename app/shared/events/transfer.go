@@ -11,6 +11,11 @@ import "github.com/hellopoisonx/aim/app/shared/tracing"
 // WebSocket fan-out consumers.
 const TopicMessageTransfer = "aim-message-transfer"
 
+// TopicConversationEvents carries the transactional events logic publishes with
+// a conversation mutation; their TransferEvents are the group system messages
+// core delivers.
+const TopicConversationEvents = "aim-conversation-events"
+
 // TransferEvent is published by core TransferLogic after a message is accepted.
 type TransferEvent struct {
 	tracing.TraceContextFields

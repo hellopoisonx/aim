@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/hellopoisonx/aim/app/core/rpc/internal/push"
 	"github.com/hellopoisonx/aim/app/core/rpc/internal/svc"
@@ -13,6 +14,7 @@ import (
 	"github.com/hellopoisonx/aim/app/shared/tracing"
 
 	"github.com/zeromicro/go-zero/core/logc"
+	"go.opentelemetry.io/otel/trace"
 )
 
 type DeliveryConsumer struct {
@@ -52,6 +54,31 @@ func (c *DeliveryConsumer) Consume(ctx context.Context, key string, value string
 	logc.Infof(ctx, "delivery event: msg_id=%d sender=%d conv=%d type=%s",
 		event.MessageID, event.SenderID, event.ConversationID, event.MessageType)
 
+	err := c.deliver(ctx, span, event)
+	if err == nil {
+		return nil
+	}
+	span.RecordError(err)
+
+	if !event.IsSystem {
+		return err
+	}
+
+	// A system notification must never hold up its FIFO group: left
+	// unacknowledged, it would block every later message of the same
+	// conversation until logic recovers. It is acknowledged here and moved to
+	// the dead-letter topic, where the untouched payload can be inspected and
+	// replayed.
+	logc.Alert(ctx, fmt.Sprintf("system message %d in conversation %d failed to deliver, moving it to %s: %v",
+		event.MessageID, event.ConversationID, events.TopicDeadLetter, err))
+	c.deadLetter(ctx, key, value, err)
+	return nil
+}
+
+// deliver resolves the recipients and publishes the push events. Every failure
+// goes back to Consume, which decides between broker redelivery and the
+// dead-letter topic.
+func (c *DeliveryConsumer) deliver(ctx context.Context, span trace.Span, event events.TransferEvent) error {
 	if c.push == nil {
 		logc.Alert(ctx, fmt.Sprintf("dropping delivery event %d: push producer is not configured", event.MessageID))
 		return nil
@@ -59,17 +86,13 @@ func (c *DeliveryConsumer) Consume(ctx context.Context, key string, value string
 
 	memberIDs, conversationType, err := c.resolveConversation(ctx, event)
 	if err != nil {
-		span.RecordError(err)
-
 		if !event.IsSystem || len(event.TargetUserIDs) == 0 {
-			// Nothing to fall back on: no recipient could be resolved, so the
-			// error goes back to the broker for redelivery instead of acking a
-			// notification nobody receives.
 			return err
 		}
 
 		// A system message names its own recipients and only exists in groups,
 		// so it survives a failed conversation lookup on those explicit targets.
+		span.RecordError(err)
 		logc.Alert(ctx, fmt.Sprintf("conversation lookup failed for system message %d in conversation %d, pushing to %d explicit targets: %v",
 			event.MessageID, event.ConversationID, len(event.TargetUserIDs), err))
 		conversationType = string(sharedconversation.TypeGroup)
@@ -88,9 +111,9 @@ func (c *DeliveryConsumer) Consume(ctx context.Context, key string, value string
 			event.ConversationID, len(memberIDs), c.svcCtx.Config.GroupFanoutThreshold)
 		return nil
 	}
+
 	senderInfo, err := push.SenderInfoForUser(ctx, c.svcCtx, event.SenderID)
 	if err != nil {
-		span.RecordError(err)
 		return err
 	}
 
@@ -115,7 +138,6 @@ func (c *DeliveryConsumer) Consume(ctx context.Context, key string, value string
 
 	onlineByNode, offline, err := push.PartitionMembers(ctx, c.svcCtx, memberIDs)
 	if err != nil {
-		span.RecordError(err)
 		return err
 	}
 
@@ -125,7 +147,6 @@ func (c *DeliveryConsumer) Consume(ctx context.Context, key string, value string
 		batchEvents := batchEventsForNode(base, conversationType, nodeMembers)
 
 		if err := publishBatch(ctx, c.push, c.topic, conversationKey, nodeID, batchEvents); err != nil {
-			span.RecordError(err)
 			return err
 		}
 	}
@@ -136,12 +157,31 @@ func (c *DeliveryConsumer) Consume(ctx context.Context, key string, value string
 		}
 
 		if err := publishOffline(ctx, c.push, offlinePushEvent(base, targetUserID)); err != nil {
-			span.RecordError(err)
 			return err
 		}
 	}
 
 	return nil
+}
+
+// deadLetter moves a failed system message to the dead-letter topic with its
+// untouched payload so the event can be replayed. Publishing is best-effort:
+// the source message is acknowledged either way, because leaving it
+// unacknowledged is exactly the blocking this path exists to avoid.
+func (c *DeliveryConsumer) deadLetter(ctx context.Context, key, value string, cause error) {
+	envelope := events.DeadLetterEnvelope{
+		TraceContextFields: tracing.InjectTraceContext(ctx),
+		SourceTopic:        events.TopicConversationEvents,
+		Group:              c.svcCtx.Config.ConversationEventConsumerConf.Group,
+		Key:                key,
+		Body:               value,
+		Error:              cause.Error(),
+		FailedAt:           time.Now().UnixMilli(),
+	}
+
+	if err := publishDeadLetter(ctx, c.push, envelope); err != nil {
+		logc.Errorf(ctx, "dead-letter publish failed for system message key=%s, event lost: %v (cause: %v)", key, err, cause)
+	}
 }
 
 func batchEventsForNode(base events.PushEvent, conversationType string, nodeMembers []int64) []events.PushEvent {

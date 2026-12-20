@@ -23,6 +23,8 @@
 
 `aim-gateway-push` 实际消息体是 `GatewayPushBatch{GatewayNodeID, Events []PushEvent}`，RocketMQ tag 为 `GatewayNodeID`；gateway 只订阅与自身 `GatewayNodeID` 匹配的 tag，并再次校验批次内 `gateway_node_id`。离线接收者对应 NORMAL topic `aim-offline-push` 上的 `OfflinePushEvent`（字段与 `PushEvent` 对齐并增加 `target_user_id`，保留 `timeline_cursor`），当前没有消费者。
 
+投递失败的群系统消息搬到 NORMAL topic `aim-dead-letter`，消息体为 `app/shared/events/deadletter.go` 的 `DeadLetterEnvelope{source_topic, group, key, body, error, failed_at, traceparent}`，`body` 是未改动的源 payload，可直接重放到 `source_topic`；该 topic 当前没有消费者。`PushProducerConf` 通过 `WithExtraTopics` 同时注册 `aim-offline-push` 与 `aim-dead-letter`。
+
 ## GatewayService（调用方）
 
 aim-core 的 Delivery Consumer 和 Presence Service 调用 `shared/proto/gateway/gateway.proto` 定义的 GatewayService：

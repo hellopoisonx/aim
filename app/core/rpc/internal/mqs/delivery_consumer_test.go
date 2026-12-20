@@ -18,12 +18,13 @@ import (
 )
 
 type fakePushProducer struct {
-	messages []rocketmq.Message
-	err      error
+	messages  []rocketmq.Message
+	err       error
+	failTopic string // when set, only publishes to this topic fail with err
 }
 
 func (f *fakePushProducer) Publish(_ context.Context, message rocketmq.Message) error {
-	if f.err != nil {
+	if f.err != nil && (f.failTopic == "" || f.failTopic == message.Topic) {
 		return f.err
 	}
 	f.messages = append(f.messages, message)
@@ -452,12 +453,20 @@ func TestDeliveryConsumer_SystemMessageSurvivesConversationLookupFailure(t *test
 	require.NotEmpty(t, ended[0].Events(), "the degraded path keeps the lookup failure on the span")
 }
 
-func TestDeliveryConsumer_SystemMessageWithoutTargetsReturnsLookupFailure(t *testing.T) {
+func TestDeliveryConsumer_SystemMessageWithoutTargetsGoesToDeadLetter(t *testing.T) {
+	spans := tracetest.NewSpanRecorder()
+	tp := tracesdk.NewTracerProvider(tracesdk.WithSpanProcessor(spans))
+	previous := otel.GetTracerProvider()
+	otel.SetTracerProvider(tp)
+	t.Cleanup(func() { otel.SetTracerProvider(previous) })
+
 	producer := &fakePushProducer{}
 	consumer := newDeliveryConsumer(producer, &fakeConversationClient{err: errors.New("logic unavailable")})
 
-	// Without target_user_ids the lookup is the only source of recipients; a
-	// failure must not ack the message, or the notification is lost silently.
+	// Without target_user_ids the lookup is the only source of recipients. The
+	// message is still acknowledged: a system notification must never block the
+	// conversation's FIFO group, so the failure goes to the dead-letter topic
+	// with the untouched payload for replay.
 	event := events.TransferEvent{
 		MessageID:      602,
 		ConversationID: 900,
@@ -466,9 +475,90 @@ func TestDeliveryConsumer_SystemMessageWithoutTargetsReturnsLookupFailure(t *tes
 		IsSystem:       true,
 	}
 
-	err := consumer.Consume(context.Background(), "900", transferEventValue(t, event))
-	require.Error(t, err)
+	require.NoError(t, consumer.Consume(context.Background(), "900", transferEventValue(t, event)))
+	require.Empty(t, pushes(producer), "no gateway push is published")
+
+	letters := deadLetters(t, producer)
+	require.Len(t, letters, 1)
+	require.Equal(t, events.TopicConversationEvents, letters[0].SourceTopic)
+	require.Equal(t, "900", letters[0].Key)
+	require.Equal(t, transferEventValue(t, event), letters[0].Body, "the untouched payload is kept for replay")
+	require.Contains(t, letters[0].Error, "logic unavailable")
+	require.Positive(t, letters[0].FailedAt)
+
+	ended := spans.Ended()
+	require.NotEmpty(t, ended)
+	require.NotEmpty(t, ended[0].Events(), "the dead-letter path records the failure on the span")
+}
+
+func TestDeliveryConsumer_SystemMessagePublishFailureGoesToDeadLetter(t *testing.T) {
+	producer := &fakePushProducer{err: errors.New("broker unavailable"), failTopic: events.TopicGatewayPush}
+	consumer := newDeliveryConsumer(producer, &fakeConversationClient{
+		memberIDs:        []int64{100, 200},
+		conversationType: "group",
+	})
+
+	event := events.TransferEvent{
+		MessageID:      604,
+		ConversationID: 900,
+		MessageType:    "system",
+		Content:        `{"event":"member_removed"}`,
+		IsSystem:       true,
+		TargetUserIDs:  []int64{100, 200, 400},
+	}
+
+	require.NoError(t, consumer.Consume(context.Background(), "900", transferEventValue(t, event)))
+
+	letters := deadLetters(t, producer)
+	require.Len(t, letters, 1)
+	require.Equal(t, "900", letters[0].Key)
+	require.Contains(t, letters[0].Error, "broker unavailable")
+}
+
+func TestDeliveryConsumer_SystemMessageDeadLetterFailureStillAcknowledges(t *testing.T) {
+	// The broker refuses everything, dead letters included. The source message
+	// is still acknowledged rather than left to block the FIFO group; the loss
+	// is logged.
+	producer := &fakePushProducer{err: errors.New("broker down")}
+	consumer := newDeliveryConsumer(producer, &fakeConversationClient{err: errors.New("logic unavailable")})
+
+	event := events.TransferEvent{
+		MessageID:      605,
+		ConversationID: 900,
+		MessageType:    "system",
+		Content:        `{"event":"group_dismissed"}`,
+		IsSystem:       true,
+	}
+
+	require.NoError(t, consumer.Consume(context.Background(), "900", transferEventValue(t, event)))
 	require.Empty(t, producer.messages)
+}
+
+// pushes returns everything the producer published except dead letters.
+func pushes(producer *fakePushProducer) []rocketmq.Message {
+	var out []rocketmq.Message
+	for _, m := range producer.messages {
+		if m.Topic != events.TopicDeadLetter {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func deadLetters(t *testing.T, producer *fakePushProducer) []events.DeadLetterEnvelope {
+	t.Helper()
+
+	var out []events.DeadLetterEnvelope
+	for _, m := range producer.messages {
+		if m.Topic != events.TopicDeadLetter {
+			continue
+		}
+
+		var envelope events.DeadLetterEnvelope
+		require.NoError(t, json.Unmarshal(m.Body, &envelope))
+		out = append(out, envelope)
+	}
+	return out
 }
 
 func TestDeliveryConsumer_SystemMessageWithoutTargetsFallsBackToMembers(t *testing.T) {

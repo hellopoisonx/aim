@@ -77,6 +77,9 @@ update_topic aim-attachment-parsed "-a +message.type=TRANSACTION"
 update_topic aim-timeline-events ""
 # 离线推送：core 对无在线连接的成员发布，不走 WS 链路。
 update_topic aim-offline-push ""
+# 死信队列：消费者放弃的消息（如投递失败的群系统消息）原样搬到这里供排查/重放。
+# NORMAL 类型，绝不进入源 topic 的 FIFO 消息组。暂无消费者。
+update_topic aim-dead-letter ""
 
 # ── Consumer groups ─────────────────────────────────────────────────────────
 CONSUMER_GROUPS="

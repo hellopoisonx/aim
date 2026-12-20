@@ -60,6 +60,25 @@ func publishOffline(ctx context.Context, producer pushProducer, event events.Off
 	return nil
 }
 
+// publishDeadLetter moves a dropped message to the dead-letter topic, keeping
+// the source key so a letter can be traced back to its conversation.
+func publishDeadLetter(ctx context.Context, producer pushProducer, envelope events.DeadLetterEnvelope) error {
+	body, err := json.Marshal(envelope)
+	if err != nil {
+		return fmt.Errorf("marshal dead-letter envelope: %w", err)
+	}
+
+	if err := producer.Publish(ctx, rocketmq.Message{
+		Topic: events.TopicDeadLetter,
+		Key:   envelope.Key,
+		Body:  body,
+	}); err != nil {
+		return err
+	}
+
+	return nil
+}
+
 func offlinePushEvent(base events.PushEvent, targetUserID int64) events.OfflinePushEvent {
 	return events.OfflinePushEvent{
 		TraceContextFields: base.TraceContextFields,

@@ -82,7 +82,7 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	var pushProducer *rocketmq.Producer
 
 	if c.PushProducerConf.IsConfigured() {
-		producer, err := rocketmq.NewProducer(c.PushProducerConf, rocketmq.WithExtraTopics(events.TopicOfflinePush))
+		producer, err := rocketmq.NewProducer(c.PushProducerConf, rocketmq.WithExtraTopics(events.TopicOfflinePush, events.TopicDeadLetter))
 		if err != nil {
 			logc.Errorf(context.Background(), "failed to create push producer: %v", err)
 		} else {
