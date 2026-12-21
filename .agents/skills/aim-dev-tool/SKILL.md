@@ -13,6 +13,7 @@ description: AIM 开发测试工具（dev-tool）。Python CLI，覆盖 gateway 
 | 压力测试 | `dev-tool/bench/benchmark.py` | 并发压测、QPS/延迟分布、容量评估 |
 | 写扩散压测 | `dev-tool/bench/fanout_bench.py` | 群规模/并发量阶梯扫描，定位写扩散推送的性能拐点 |
 | 读写混合压测 | `dev-tool/bench/mixed_bench.py` | 大群游标推送 + 时间线拉取的端到端表现，与纯写扩散 A/B 对照 |
+| 图表汇总 | `dev-tool/bench/round_report.py` | 把多阶段压测 JSON 汇总成单文件图表报告（场景对比、A/B 矩阵、延迟分位、吞吐、时延直方图） |
 | 基础测试 SDK | `dev-tool/testsdk/` | 接口测试原语：产物/报告、trace、脱敏、状态 diff、断言、REST/WS 客户端、Tempo 查询 |
 | 链路冒烟 | `dev-tool/e2e/ws_trace_smoke.py` | 基于 SDK 的 WS 发送→推送→ACK/已读 trace 关联与 Tempo 校验 |
 | 限流验收 | `dev-tool/e2e/rl_smoke.py` | 基于 SDK 的限流验收测试（T1-T5，自建独立用户池） |
@@ -30,6 +31,8 @@ description: AIM 开发测试工具（dev-tool）。Python CLI，覆盖 gateway 
 - 端到端测试：`dev-tool/.venv/bin/python dev-tool/e2e/e2e_suite.py`（全量 REST/WS/Bot/附件，产出 `test-artifacts/<run_id>/`）。
 - 限流验收：`dev-tool/.venv/bin/python dev-tool/e2e/rl_smoke.py all`（T1-T5）。
 - 压测时：`python dev-tool/bench/benchmark.py <scenario>`，详见下方 "压力测试" 段落。
+- 压测跑完出图表：`python dev-tool/bench/round_report.py --results-dir <导出的 JSON 目录>`，
+  汇总成 `test-artifacts/<run_id>/report.html`（内联 SVG 单文件）+ `summary.md` + `trace.jsonl`。
 
 ## 压力测试
 
@@ -407,6 +410,40 @@ core/gateway 镜像与第二轮相同）。结论分两块：
   `delivery_ratio = 0`（推送的是游标帧而非正文），这是预期行为，不是消息丢失；
   要用 `fanout_bench` 测纯写扩散必须把 core 阈值临时调高。
 
+## 压测图表汇总（round_report.py）
+
+`dev-tool/bench/round_report.py` —— 把多阶段压测结果汇总成**一张单文件图表报告**
+（内联 SVG，无 CDN / 无 JS 图表库），用于跨阶段、跨模式的横向对比。
+
+```bash
+# 1) 压测时用 --output 导出每阶段 JSON（benchmark.py / fanout_bench.py / mixed_bench.py）
+python dev-tool/bench/benchmark.py   mixed --users 100 --duration 30 --rps 200 --output results/scenario_mixed.json
+python dev-tool/bench/mixed_bench.py --mode group --group-sizes 200 --senders 16 --threshold 50 \
+    --output results/mixed_200_16.json
+python dev-tool/bench/fanout_bench.py --mode group --group-sizes 200 --senders 16 \
+    --output results/fanoutpure_200_16.json
+
+# 2) 汇总出图表报告
+python dev-tool/bench/round_report.py --results-dir results --artifacts-root test-artifacts
+```
+
+产物：`test-artifacts/<run_id>/report.html`（图表 + 明细表）、`summary.md`（markdown 表）、
+`trace.jsonl`（每阶段一条 bench 记录，便于二次分析）。
+
+识别的文件名约定：
+
+| 文件名 | 含义 |
+|--------|------|
+| `scenario_<name>.json` | `benchmark.py` 场景快照（register/login/friend_chain/presence/ws_message/mixed） |
+| `mixed_<群规模>_<并发>.json` | 读写混合（游标模式）阶段 |
+| `fanoutbase_<群规模>_<并发>.json` | 纯写扩散基线（`mixed_bench` 口径，服务端阈值临时调高） |
+| `fanoutpure_<群规模>_<并发>.json` | 纯写扩散基线（`fanout_bench` 口径） |
+| `fanout_<群规模>_<并发>.json` | 游标模式下的 `fanout_bench` 视角（正文送达率为 0 属预期） |
+
+图表内容：场景延迟分位/吞吐/成功失败/错误类型环形图；A/B 的可见 p50、p95、推送帧吞吐、
+**可见延迟劣化倍数**、拉取次数/成员·条；两种模式的时延直方图；按并发的群规模折线图；
+游标模式正文送达率。
+
 ## 架构
 
 ```
@@ -535,6 +572,7 @@ python dev-tool/fixtures/generate_fixtures.py --count 5000   # 自定义数量
 - 2026-12-21: 新增基础测试 SDK `dev-tool/testsdk/`（`TestRun` / `TestContext` / `HttpClient` / `WsClient` / `Checks` / `StateTracker` / `Redactor`），统一产出 `test-artifacts/<run_id>/trace.jsonl`、`summary.md`、`report.html`（支持按状态码/接口/耗时筛选、失败根因与可复现 curl、Mermaid 时序图），落盘前自动脱敏 Token/Cookie/手机号/密码；配套 40 个 unittest 自测（分支覆盖率 91%）。详见 `references/testsdk.md`。
 - 2026-12-20: 时间线窗口新增归档高水位（`prefix:conv:latest`，单调推进），系统消息并入 `ArchiveConsumer`/`DeliveryConsumer` 同一路径，窗口命中不再固定 `HasMore=true`；高水位缺失或落后时回退数据库。详见 `skills/aim-logic-domain/references/detail.md` §时间线 seq 与游标拉取。
 - 2026-12-19: 新增 `dev-tool/bench/mixed_bench.py` 读写混合压测脚本：模拟大群客户端「收到时间线游标 → 按游标拉时间线」，用统一的「消息可见」口径与纯写扩散 A/B 对照（`--threshold` 需与服务端 `core.GroupFanoutThreshold` 一致）；`ws_pb2.py` 重新生成以支持 `FRAME_TYPE_PUSH_TIMELINE_CURSOR`/`PushTimelineCursorPayload`，`aim_test.py` 新增 `RESTClient.get_timeline()`。实测结论见下方「读写混合压测」小节。
+- 2026-12-21: 新增 `dev-tool/bench/round_report.py` 压测图表汇总：把多阶段压测导出的 JSON 汇总成单文件图表报告（内联 SVG，无 CDN / 无 JS 图表库），产出 `test-artifacts/<run_id>/{report.html,summary.md,trace.jsonl}`；支持场景快照与四组矩阵（读写混合 / 纯写扩散基线 ×2 / 游标模式 fanout 视角）的 A/B 对比图、延迟分位、吞吐、劣化倍数、时延直方图。
 - 2026-12-19: 复测「时间线正文缓存预热」后的读写混合性能（第三轮）：A/B（每阶段独立进程）显示端到端延迟无改进，但 `aim_logic` 库的 `tup_returned`/`tup_fetched` 下降 72%/85%；同时记录整轮矩阵压测会撞 gateway 用户限流（100 次/60s）与 auth `AccessTTL: 5m` 的方法学坑，以及窗口命中固定 `HasMore=true` 导致每次拉取多一次回源请求的问题。详见「第三轮」小节。
 - 2026-11-06: 新增 `dev-tool/bench/fanout_bench.py` 写扩散压测脚本：阶梯扫描群规模/并发发送者，按投递 P95、送达率、发送错误率判定性能拐点，支持 `group`/`concurrency`/`matrix` 三种模式与 JSON 报告导出。
 - 2026-11-05: 目录重组：`e2e/`（`aim_test.py`、`rl_smoke.py`）、`bench/`（`benchmark.py`、PowerShell 包装）、`fixtures/`（`generate_fixtures.py`）、`pb/`（唯一一份 protobuf stub，由 `shared/proto/ws/ws.proto` 生成）。删除 `dev-tool/docker-compose.yaml`、`dev-tool/etc/`、`dev-tool/deploy/prometheus.yml` 与两份过期报告：压测环境改为叠加 `deploy/compose/bench.yaml`，端口不再 +10000 偏移。`ws_pb2.py` 重新生成后 `ReadReceiptPayload` 字段名恢复为 `last_read_message_id`。

@@ -637,3 +637,28 @@ python dev-tool/bench/mixed_bench.py --mode concurrency \
 端到端延迟无改进：拉取 p95 关/开都是 18–25ms，可见 p95 差异在噪声内
 （群 200 并发 16：1,020ms 关 / 1,135ms 开）。瓶颈在游标推送侧，不在时间线读。
 细节与两个实现问题见 `skills/aim-dev-tool/SKILL.md` 的「第三轮」小节。
+
+## 压测图表汇总（round_report.py）
+
+把多阶段压测导出的 JSON 汇总成一张单文件图表报告（内联 SVG，无 CDN / 无 JS 图表库）。
+
+```bash
+python dev-tool/bench/round_report.py \
+    --results-dir /tmp/aim_bench/results \
+    --artifacts-root test-artifacts \
+    --title "AIM 第四轮完整压测 · 图表汇总"
+```
+
+| 参数 | 默认值 | 说明 |
+|------|--------|------|
+| `--results-dir` | `/tmp/aim_bench/results` | 压测 `--output` 导出的 JSON 目录 |
+| `--artifacts-root` | `test-artifacts` | 产物根目录 |
+| `--title` | `AIM 第四轮完整压测 · 图表汇总` | 报告标题 |
+| `--source` | `benchmark.py / fanout_bench.py / mixed_bench.py` | 报告里标注的数据来源 |
+
+识别的文件名：`scenario_<name>.json`（场景快照）、`mixed_<群规模>_<并发>.json`（读写混合）、
+`fanoutbase_<群规模>_<并发>.json`（纯写扩散基线 · mixed_bench 口径）、
+`fanoutpure_<群规模>_<并发>.json`（纯写扩散基线 · fanout_bench 口径）、
+`fanout_<群规模>_<并发>.json`（游标模式下的 fanout_bench 视角）。
+
+产物：`test-artifacts/<run_id>/report.html`（图表 + 明细表）、`summary.md`、`trace.jsonl`。
