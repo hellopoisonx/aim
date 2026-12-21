@@ -53,6 +53,11 @@ type PushEvent struct {
 	Mentions         []string    `json:"mentions"`
 	SenderInfo       *SenderInfo `json:"sender_info,omitempty"`
 	SourceDeviceID   string      `json:"source_device_id"`
+	// OriginTraceID is the trace that produced this message (the sender's WS
+	// frame trace carried through logic/core consumers). Gateways pass it to
+	// clients so pushes stay anchored to the originating chain even if the push
+	// itself is republished in another trace.
+	OriginTraceID string `json:"origin_trace_id,omitempty"`
 
 	TargetUserID int64   `json:"target_user_id,omitempty"`
 	MemberIDs    []int64 `json:"member_ids,omitempty"`
@@ -82,6 +87,7 @@ type OfflinePushEvent struct {
 	Mentions         []string    `json:"mentions"`
 	SenderInfo       *SenderInfo `json:"sender_info,omitempty"`
 	SourceDeviceID   string      `json:"source_device_id"`
+	OriginTraceID    string      `json:"origin_trace_id,omitempty"`
 	TargetUserID     int64       `json:"target_user_id"`
 	TimelineCursor   int64       `json:"timeline_cursor,omitempty"`
 }

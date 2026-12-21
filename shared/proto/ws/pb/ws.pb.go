@@ -175,9 +175,13 @@ type WsFrame struct {
 	// 网关 → 客户端：响应/推送帧回写产生该帧的 trace_id，便于客户端日志与
 	// 服务端链路对齐。trace_id 也可由客户端在请求帧填入自有链路 id，网关只
 	// 读取不覆盖。
-	Traceparent   string `protobuf:"bytes,5,opt,name=traceparent,proto3" json:"traceparent,omitempty"`
-	Tracestate    string `protobuf:"bytes,6,opt,name=tracestate,proto3" json:"tracestate,omitempty"`
-	TraceId       string `protobuf:"bytes,7,opt,name=trace_id,json=traceId,proto3" json:"trace_id,omitempty"`
+	Traceparent string `protobuf:"bytes,5,opt,name=traceparent,proto3" json:"traceparent,omitempty"`
+	Tracestate  string `protobuf:"bytes,6,opt,name=tracestate,proto3" json:"tracestate,omitempty"`
+	TraceId     string `protobuf:"bytes,7,opt,name=trace_id,json=traceId,proto3" json:"trace_id,omitempty"`
+	// 客户端 → 网关：本帧引用的已有链路（例如 ACK 引用被确认推送帧的 trace_id、
+	// 已读回执引用消息原始发送链路的 trace_id）。网关优先按它把本帧归入被引用
+	// 的 trace；为空或非法时才使用 traceparent / 新建 trace。
+	RefTraceId    string `protobuf:"bytes,8,opt,name=ref_trace_id,json=refTraceId,proto3" json:"ref_trace_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -257,6 +261,13 @@ func (x *WsFrame) GetTracestate() string {
 func (x *WsFrame) GetTraceId() string {
 	if x != nil {
 		return x.TraceId
+	}
+	return ""
+}
+
+func (x *WsFrame) GetRefTraceId() string {
+	if x != nil {
+		return x.RefTraceId
 	}
 	return ""
 }
@@ -593,8 +604,11 @@ type PushMessagePayload struct {
 	IsSystem         bool                   `protobuf:"varint,9,opt,name=is_system,json=isSystem,proto3" json:"is_system,omitempty"`
 	SenderInfo       *SenderInfo            `protobuf:"bytes,10,opt,name=sender_info,json=senderInfo,proto3" json:"sender_info,omitempty"`
 	Mentions         []string               `protobuf:"bytes,11,rep,name=mentions,proto3" json:"mentions,omitempty"` // decimal user id strings
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// 消息产生时的链路 id（原始发送帧所在 trace），供接收端把推送与原始发送
+	// 链路对齐；即使推送本身在别的 trace 重放也保持不变。
+	OriginTraceId string `protobuf:"bytes,12,opt,name=origin_trace_id,json=originTraceId,proto3" json:"origin_trace_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PushMessagePayload) Reset() {
@@ -702,6 +716,13 @@ func (x *PushMessagePayload) GetMentions() []string {
 		return x.Mentions
 	}
 	return nil
+}
+
+func (x *PushMessagePayload) GetOriginTraceId() string {
+	if x != nil {
+		return x.OriginTraceId
+	}
+	return ""
 }
 
 // PushPresencePayload — 推送在线状态变更
@@ -1050,6 +1071,7 @@ type PushTimelineCursorPayload struct {
 	SenderId       int64                  `protobuf:"varint,4,opt,name=sender_id,json=senderId,proto3" json:"sender_id,omitempty"`                   // 发送者，供通知栏预览
 	MessageType    string                 `protobuf:"bytes,5,opt,name=message_type,json=messageType,proto3" json:"message_type,omitempty"`           // 消息类型，供通知栏预览
 	SentAt         int64                  `protobuf:"varint,6,opt,name=sent_at,json=sentAt,proto3" json:"sent_at,omitempty"`                         // 发送时间戳（毫秒）
+	OriginTraceId  string                 `protobuf:"bytes,7,opt,name=origin_trace_id,json=originTraceId,proto3" json:"origin_trace_id,omitempty"`   // 消息产生时的链路 id，含义同 PushMessagePayload
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -1124,6 +1146,13 @@ func (x *PushTimelineCursorPayload) GetSentAt() int64 {
 		return x.SentAt
 	}
 	return 0
+}
+
+func (x *PushTimelineCursorPayload) GetOriginTraceId() string {
+	if x != nil {
+		return x.OriginTraceId
+	}
+	return ""
 }
 
 // ReconnectPayload — 网关要求客户端重连（drain 窗口）
@@ -1321,7 +1350,7 @@ var File_ws_proto protoreflect.FileDescriptor
 
 const file_ws_proto_rawDesc = "" +
 	"\n" +
-	"\bws.proto\x12\x02ws\"\xd3\x01\n" +
+	"\bws.proto\x12\x02ws\"\xf5\x01\n" +
 	"\aWsFrame\x12!\n" +
 	"\x04type\x18\x01 \x01(\x0e2\r.ws.FrameTypeR\x04type\x12\x10\n" +
 	"\x03seq\x18\x02 \x01(\x03R\x03seq\x12\x18\n" +
@@ -1331,7 +1360,9 @@ const file_ws_proto_rawDesc = "" +
 	"\n" +
 	"tracestate\x18\x06 \x01(\tR\n" +
 	"tracestate\x12\x19\n" +
-	"\btrace_id\x18\a \x01(\tR\atraceId\"\xba\x01\n" +
+	"\btrace_id\x18\a \x01(\tR\atraceId\x12 \n" +
+	"\fref_trace_id\x18\b \x01(\tR\n" +
+	"refTraceId\"\xba\x01\n" +
 	"\x12SendMessagePayload\x12'\n" +
 	"\x0fconversation_id\x18\x01 \x01(\x03R\x0econversationId\x12!\n" +
 	"\fmessage_type\x18\x02 \x01(\tR\vmessageType\x12\x18\n" +
@@ -1350,7 +1381,7 @@ const file_ws_proto_rawDesc = "" +
 	"\n" +
 	"SenderInfo\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
-	"\x05email\x18\x02 \x01(\tR\x05email\"\x8a\x03\n" +
+	"\x05email\x18\x02 \x01(\tR\x05email\"\xb2\x03\n" +
 	"\x12PushMessagePayload\x12\x1d\n" +
 	"\n" +
 	"message_id\x18\x01 \x01(\x03R\tmessageId\x12'\n" +
@@ -1365,7 +1396,8 @@ const file_ws_proto_rawDesc = "" +
 	"\vsender_info\x18\n" +
 	" \x01(\v2\x0e.ws.SenderInfoR\n" +
 	"senderInfo\x12\x1a\n" +
-	"\bmentions\x18\v \x03(\tR\bmentions\"e\n" +
+	"\bmentions\x18\v \x03(\tR\bmentions\x12&\n" +
+	"\x0forigin_trace_id\x18\f \x01(\tR\roriginTraceId\"e\n" +
 	"\x13PushPresencePayload\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\x03R\x06userId\x12\x16\n" +
 	"\x06status\x18\x02 \x01(\tR\x06status\x12\x1d\n" +
@@ -1393,7 +1425,7 @@ const file_ws_proto_rawDesc = "" +
 	"\auser_id\x18\x02 \x01(\x03R\x06userId\x12/\n" +
 	"\x14last_read_message_id\x18\x03 \x01(\x03R\x11lastReadMessageId\x12\x1d\n" +
 	"\n" +
-	"updated_at\x18\x04 \x01(\x03R\tupdatedAt\"\xe5\x01\n" +
+	"updated_at\x18\x04 \x01(\x03R\tupdatedAt\"\x8d\x02\n" +
 	"\x19PushTimelineCursorPayload\x12'\n" +
 	"\x0fconversation_id\x18\x01 \x01(\x03R\x0econversationId\x12'\n" +
 	"\x0ftimeline_cursor\x18\x02 \x01(\x03R\x0etimelineCursor\x12\x1d\n" +
@@ -1401,7 +1433,8 @@ const file_ws_proto_rawDesc = "" +
 	"message_id\x18\x03 \x01(\x03R\tmessageId\x12\x1b\n" +
 	"\tsender_id\x18\x04 \x01(\x03R\bsenderId\x12!\n" +
 	"\fmessage_type\x18\x05 \x01(\tR\vmessageType\x12\x17\n" +
-	"\asent_at\x18\x06 \x01(\x03R\x06sentAt\"h\n" +
+	"\asent_at\x18\x06 \x01(\x03R\x06sentAt\x12&\n" +
+	"\x0forigin_trace_id\x18\a \x01(\tR\roriginTraceId\"h\n" +
 	"\x10ReconnectPayload\x12,\n" +
 	"\x12reconnect_delay_ms\x18\x01 \x01(\x03R\x10reconnectDelayMs\x12&\n" +
 	"\x0fgateway_node_id\x18\x02 \x01(\tR\rgatewayNodeId\"L\n" +

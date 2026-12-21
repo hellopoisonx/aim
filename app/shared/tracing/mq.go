@@ -2,6 +2,7 @@ package tracing
 
 import (
 	"context"
+	"strings"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -39,6 +40,49 @@ func ExtractTraceContext(ctx context.Context, fields TraceContextFields) context
 	}
 
 	return propagation.TraceContext{}.Extract(ctx, carrier)
+}
+
+// TraceIDFromContext returns the W3C trace id of the active span in ctx, or ""
+// when ctx carries no valid span context.
+func TraceIDFromContext(ctx context.Context) string {
+	sc := trace.SpanContextFromContext(ctx)
+	if !sc.IsValid() {
+		return ""
+	}
+
+	return sc.TraceID().String()
+}
+
+// ContextWithTraceID returns a copy of ctx whose active remote span context
+// carries traceID without a known parent span, so spans started from ctx
+// continue that trace. The bool reports whether traceID was a valid W3C trace
+// id; on failure ctx is returned unchanged.
+func ContextWithTraceID(ctx context.Context, traceIDHex string) (context.Context, bool) {
+	traceID, err := trace.TraceIDFromHex(strings.TrimSpace(traceIDHex))
+	if err != nil || !traceID.IsValid() {
+		return ctx, false
+	}
+
+	sc := trace.NewSpanContext(trace.SpanContextConfig{
+		TraceID:    traceID,
+		SpanID:     syntheticSpanID(traceID),
+		TraceFlags: trace.FlagsSampled,
+		Remote:     true,
+	})
+
+	return trace.ContextWithSpanContext(ctx, sc), true
+}
+
+// syntheticSpanID derives a stable non-zero placeholder parent span id from
+// traceID, so continuations of one trace share a single missing parent span.
+func syntheticSpanID(traceID trace.TraceID) trace.SpanID {
+	var spanID trace.SpanID
+	copy(spanID[:], traceID[8:16])
+	if !spanID.IsValid() {
+		spanID[len(spanID)-1] = 1
+	}
+
+	return spanID
 }
 
 // DetachSpanContext returns a copy of ctx that preserves cancellation, deadlines,

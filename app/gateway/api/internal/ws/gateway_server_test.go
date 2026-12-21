@@ -940,3 +940,48 @@ func TestConnectionWriteFrameCarriesConnectionIDAndTraceID(t *testing.T) {
 	require.Equal(t, wspb.FrameType_FRAME_TYPE_PUSH_PRESENCE, frame.GetType())
 	require.Equal(t, "4bf92f3577b34da6a3ce929d0e0e4736", frame.GetTraceId())
 }
+
+func TestGatewayServerPushMessageCarriesOriginTraceID(t *testing.T) {
+	t.Parallel()
+
+	env := setupGatewayTest(t)
+	t.Cleanup(env.cleanup)
+
+	userID := int64(42345)
+	wsServer := newWSTestServer(t, env.manager, userID, "origin-trace-device")
+	t.Cleanup(wsServer.close)
+
+	conn, err := wsServer.dialWebSocket("test-token")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close(websocket.StatusNormalClosure, "test done") })
+
+	require.NoError(t, waitForRegistration(env.manager, userID, 500*time.Millisecond))
+
+	const originTraceID = "4bf92f3577b34da6a3ce929d0e0e4736"
+
+	resp, err := env.client.PushMessage(context.Background(), &pb.PushMessageReq{
+		MessageId:        1001,
+		ConversationId:   100,
+		ConversationType: "direct",
+		MessageType:      "text",
+		Content:          "hello",
+		SenderId:         111,
+		SentAt:           time.Now().UnixMilli(),
+		ClientMsgId:      "cid-origin",
+		TargetUserId:     userID,
+		OriginTraceId:    originTraceID,
+	})
+	require.NoError(t, err)
+	require.True(t, resp.Success)
+
+	frame, err := readFrame(context.Background(), conn)
+	require.NoError(t, err)
+	require.Equal(t, wspb.FrameType_FRAME_TYPE_PUSH_MESSAGE, frame.GetType())
+
+	payload, err := DecodePayload(frame)
+	require.NoError(t, err)
+
+	pushMsg, ok := payload.(*wspb.PushMessagePayload)
+	require.True(t, ok)
+	require.Equal(t, originTraceID, pushMsg.GetOriginTraceId())
+}

@@ -11,7 +11,6 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/zeromicro/go-zero/core/logc"
-	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -22,7 +21,7 @@ import (
 func (h *WsHandler) writeFrame(ctx context.Context, conn *websocket.Conn, frame *pb.WsFrame) error {
 	ctx, span := startSpan(
 		ctx, "ws.write_frame",
-		trace.WithAttributes(attribute.String("ws.frame_type", frame.GetType().String())),
+		trace.WithAttributes(ws.FrameSpanAttributes(frame)...),
 		trace.WithSpanKind(trace.SpanKindInternal),
 	)
 	defer span.End()

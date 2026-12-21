@@ -283,3 +283,27 @@ func TestStampTraceID(t *testing.T) {
 	// nil 帧不 panic
 	ws.StampTraceID(ctx, nil)
 }
+
+func TestFrameSpanAttributesForPushMessage(t *testing.T) {
+	t.Parallel()
+
+	payloadBytes, err := ws.EncodePayload(&pb.PushMessagePayload{
+		MessageId:      99,
+		ConversationId: 7,
+		ClientMsgId:    "cid-1",
+	})
+	require.NoError(t, err)
+
+	frame := ws.BuildFrame(pb.FrameType_FRAME_TYPE_PUSH_MESSAGE, 3, payloadBytes)
+	attrs := map[string]string{}
+	for _, kv := range ws.FrameSpanAttributes(frame) {
+		attrs[string(kv.Key)] = kv.Value.Emit()
+	}
+
+	assert.Equal(t, "FRAME_TYPE_PUSH_MESSAGE", attrs["ws.frame_type"])
+	assert.Equal(t, "99", attrs["ws.message_id"])
+	assert.Equal(t, "7", attrs["ws.conversation_id"])
+	assert.Equal(t, "cid-1", attrs["ws.client_msg_id"])
+
+	assert.Nil(t, ws.FrameSpanAttributes(nil))
+}

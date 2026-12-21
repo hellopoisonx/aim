@@ -70,6 +70,11 @@ func (c *PushConsumer) Consume(ctx context.Context, key string, value string) er
 }
 
 func deliverPushEvent(ctx context.Context, gateway *ws.GatewayServer, event events.PushEvent) error {
+	originTraceID := event.OriginTraceID
+	if originTraceID == "" {
+		originTraceID = tracing.TraceIDFromContext(ctx)
+	}
+
 	req := &gwpb.PushMessageReq{
 		MessageId:        event.MessageID,
 		IsSystem:         event.IsSystem,
@@ -82,6 +87,7 @@ func deliverPushEvent(ctx context.Context, gateway *ws.GatewayServer, event even
 		ClientMsgId:      event.ClientMsgID,
 		Mentions:         event.Mentions,
 		SourceDeviceId:   event.SourceDeviceID,
+		OriginTraceId:    originTraceID,
 	}
 	if event.SenderInfo != nil {
 		req.SenderInfo = &gwpb.SenderInfo{
@@ -92,7 +98,7 @@ func deliverPushEvent(ctx context.Context, gateway *ws.GatewayServer, event even
 
 	switch {
 	case event.TimelineCursor != 0 && event.TargetUserID == 0 && len(event.MemberIDs) > 0:
-		return gateway.DeliverLocalCursor(ctx, timelineCursorPayload(event), event.MemberIDs, event.SenderID, event.SourceDeviceID)
+		return gateway.DeliverLocalCursor(ctx, timelineCursorPayload(event, originTraceID), event.MemberIDs, event.SenderID, event.SourceDeviceID)
 	case event.TimelineCursor == 0 && event.TargetUserID != 0 && len(event.MemberIDs) == 0:
 		req.TargetUserId = event.TargetUserID
 		return gateway.DeliverLocal(ctx, req)
@@ -117,7 +123,7 @@ func Consumers(ctx context.Context, svcCtx *svc.ServiceContext) []service.Servic
 	return rocketmq.RegisterConsumer(ctx, nil, "push", conf, NewPushConsumer(svcCtx).Consume)
 }
 
-func timelineCursorPayload(event events.PushEvent) *wspb.PushTimelineCursorPayload {
+func timelineCursorPayload(event events.PushEvent, originTraceID string) *wspb.PushTimelineCursorPayload {
 	return &wspb.PushTimelineCursorPayload{
 		ConversationId: event.ConversationID,
 		TimelineCursor: event.TimelineCursor,
@@ -125,5 +131,6 @@ func timelineCursorPayload(event events.PushEvent) *wspb.PushTimelineCursorPaylo
 		SenderId:       event.SenderID,
 		MessageType:    event.MessageType,
 		SentAt:         event.SentAt,
+		OriginTraceId:  originTraceID,
 	}
 }

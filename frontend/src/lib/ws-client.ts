@@ -74,6 +74,9 @@ export class AimWsClient {
   private manuallyStopped = false
   private hasConnectedOnce = false
   private pendingMessages = new Map<string, PendingOutbound>()
+  // message_id → origin trace id of its push, used to reference the original
+  // chain when sending read receipts.
+  private messageTraces = new Map<string, string>()
   private handlers: WsEventHandlers = {}
 
   setHandlers(handlers: WsEventHandlers) {
@@ -211,7 +214,8 @@ export class AimWsClient {
       encodeReadReceiptPayload({
         conversation_id: conversationId,
         last_read_message_id: lastReadMessageId,
-      })
+      }),
+      this.messageTraces.get(String(lastReadMessageId))
     )
   }
 
@@ -254,7 +258,8 @@ export class AimWsClient {
       this.recordReplaySeq(frame.seq)
       this.sendFrame(
         FrameType.ACK,
-        encodeClientAckPayload({ ack_seq: this.lastContiguousReplaySeq || frame.seq })
+        encodeClientAckPayload({ ack_seq: this.lastContiguousReplaySeq || frame.seq }),
+        frame.trace_id
       )
     }
 
@@ -275,6 +280,14 @@ export class AimWsClient {
             status: AckStatus.ACCEPTED,
             message_id: payload.message_id,
           })
+        }
+        const originTraceID = payload.origin_trace_id || frame.trace_id
+        if (originTraceID && hasId(payload.message_id)) {
+          if (this.messageTraces.size >= 1000) {
+            const oldest = this.messageTraces.keys().next().value
+            if (oldest !== undefined) this.messageTraces.delete(oldest)
+          }
+          this.messageTraces.set(String(payload.message_id), originTraceID)
         }
         this.handlers.onPushMessage?.(payload)
         break
@@ -439,7 +452,7 @@ export class AimWsClient {
     } catch { }
   }
 
-  private sendFrame(type: FrameTypeValue, payload: Uint8Array): number {
+  private sendFrame(type: FrameTypeValue, payload: Uint8Array, refTraceID?: string): number {
     this.clientSeq += 1
     const seq = this.clientSeq
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
@@ -449,6 +462,7 @@ export class AimWsClient {
           seq,
           payload,
           timestamp: Date.now(),
+          ref_trace_id: refTraceID || undefined,
         })
       )
     }

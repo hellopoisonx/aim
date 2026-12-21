@@ -94,6 +94,7 @@ func offlinePushEvent(base events.PushEvent, targetUserID int64) events.OfflineP
 		Mentions:           base.Mentions,
 		SenderInfo:         base.SenderInfo,
 		SourceDeviceID:     base.SourceDeviceID,
+		OriginTraceID:      base.OriginTraceID,
 		TargetUserID:       targetUserID,
 		TimelineCursor:     base.TimelineCursor,
 	}

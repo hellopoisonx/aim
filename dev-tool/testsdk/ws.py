@@ -110,6 +110,19 @@ class ReceivedFrame:
     def trace_id(self) -> str | None:
         return getattr(self.frame, "trace_id", "") or None
 
+    @property
+    def origin_trace_id(self) -> str | None:
+        if isinstance(self.payload_dict, dict):
+            value = self.payload_dict.get("origin_trace_id")
+            if value:
+                return str(value)
+        if self.frame_type in (
+            ws_pb2.FRAME_TYPE_PUSH_MESSAGE,
+            ws_pb2.FRAME_TYPE_PUSH_TIMELINE_CURSOR,
+        ):
+            return self.trace_id
+        return None
+
 
 def _frame_type_matches(received: ReceivedFrame, wanted: Any) -> bool:
     if wanted is None:
@@ -165,6 +178,12 @@ class WsClient:
         self._cond = threading.Condition(self._lock)
         self._frames: list[ReceivedFrame] = []
         self._consumed: set[int] = set()
+        # server seq → trace id of the received frame; used to fill ref_trace_id
+        # when acknowledging that frame.
+        self._frame_trace_ids: dict[int, str] = {}
+        # message id → origin trace id of its push; used to fill ref_trace_id
+        # when sending a read receipt for that message.
+        self._message_trace_ids: dict[int, str] = {}
 
     @property
     def frames(self) -> list[ReceivedFrame]:
@@ -318,8 +337,23 @@ class WsClient:
                 frame_name=frame_type_name(int(frame.type)),
                 received_at=time.time(),
             )
+            frame_trace_id = received.trace_id or ""
+            origin_trace_id = received.origin_trace_id or frame_trace_id
             with self._cond:
                 self._frames.append(received)
+                if frame_trace_id and received.seq > 0:
+                    self._frame_trace_ids[received.seq] = frame_trace_id
+                if origin_trace_id:
+                    message_id = (
+                        payload_dict.get("message_id")
+                        if isinstance(payload_dict, dict)
+                        else None
+                    )
+                    try:
+                        if message_id:
+                            self._message_trace_ids[int(message_id)] = origin_trace_id
+                    except (TypeError, ValueError):
+                        pass
                 self._cond.notify_all()
             if self.trace_frames:
                 step = self.recorder.record_ws(
@@ -360,7 +394,13 @@ class WsClient:
             }
         raise TypeError(f"unsupported payload type: {type(payload_msg)!r}")
 
-    def send_frame(self, frame_type: int, payload_msg: Any = None) -> int:
+    def send_frame(
+        self,
+        frame_type: int,
+        payload_msg: Any = None,
+        *,
+        ref_trace_id: str | None = None,
+    ) -> int:
         if not self.is_connected():
             raise WsConnectionError("websocket not connected")
         frame = ws_pb2.WsFrame()
@@ -370,7 +410,9 @@ class WsClient:
         payload_bytes, payload_dict = self._serialize_payload(payload_msg)
         if payload_bytes:
             frame.payload = payload_bytes
-        frame_trace_id: str | None = None
+        if ref_trace_id:
+            frame.ref_trace_id = str(ref_trace_id)
+        frame_trace_id: str | None = str(ref_trace_id) if ref_trace_id else None
         if self.propagate_trace:
             base_context = self.trace_context or self.recorder.current_trace_context()
             if base_context is not None:
@@ -378,7 +420,8 @@ class WsClient:
                 frame.traceparent = request_context.traceparent
                 if request_context.tracestate:
                     frame.tracestate = request_context.tracestate
-                frame_trace_id = request_context.trace_id
+                if not frame_trace_id:
+                    frame_trace_id = request_context.trace_id
         data = frame.SerializeToString()
         name = frame_type_name(int(frame_type))
         started = time.perf_counter()
@@ -445,12 +488,20 @@ class WsClient:
         payload = ws_pb2.ReadReceiptPayload()
         payload.conversation_id = int(conversation_id)
         payload.last_read_message_id = int(last_read_message_id)
-        return self.send_frame(ws_pb2.FRAME_TYPE_READ_RECEIPT, payload)
+        with self._lock:
+            ref_trace_id = self._message_trace_ids.get(int(last_read_message_id))
+        return self.send_frame(
+            ws_pb2.FRAME_TYPE_READ_RECEIPT, payload, ref_trace_id=ref_trace_id
+        )
 
     def send_ack(self, ack_seq: int) -> int:
         payload = ws_pb2.ClientAckPayload()
         payload.ack_seq = max(int(ack_seq), 0)
-        return self.send_frame(ws_pb2.FRAME_TYPE_ACK, payload)
+        with self._lock:
+            ref_trace_id = self._frame_trace_ids.get(int(ack_seq))
+        return self.send_frame(
+            ws_pb2.FRAME_TYPE_ACK, payload, ref_trace_id=ref_trace_id
+        )
 
     def wait_for_frame(
         self,

@@ -295,6 +295,7 @@ func TestDeliveryConsumer_PropagatesTraceContext(t *testing.T) {
 	batch := decodeBatch(t, producer, 0)
 	require.Len(t, batch.Events, 1)
 	require.Contains(t, batch.Events[0].TraceParent, "4bf92f3577b34da6a3ce929d0e0e4736")
+	require.Equal(t, "4bf92f3577b34da6a3ce929d0e0e4736", batch.Events[0].OriginTraceID)
 }
 
 func TestDeliveryConsumer_PublishFailureRecordsSpanError(t *testing.T) {

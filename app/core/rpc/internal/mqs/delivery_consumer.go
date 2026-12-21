@@ -134,6 +134,7 @@ func (c *DeliveryConsumer) deliver(ctx context.Context, span trace.Span, event e
 			Email: senderInfo.GetEmail(),
 		},
 		SourceDeviceID: event.DeviceID,
+		OriginTraceID:  tracing.TraceIDFromContext(ctx),
 	}
 
 	onlineByNode, offline, err := push.PartitionMembers(ctx, c.svcCtx, memberIDs)

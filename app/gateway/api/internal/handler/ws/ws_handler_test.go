@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -510,15 +511,19 @@ func TestServeWSFrameTracePropagation(t *testing.T) {
 
 		require.NotEmpty(t, attrs["ws.connection_id"], "span %s 缺少 ws.connection_id", span.Name())
 
-		if span.Name() != "ws.handle_frame" {
-			continue
+		switch span.Name() {
+		case "ws.handle_frame":
+			sawFrameSpan = true
+			require.Equal(t, clientSpanID, span.Parent().SpanID().String())
+			require.Equal(t, clientTraceID, span.Parent().TraceID().String())
+			require.Equal(t, "21", attrs["ws.client_seq"])
+			require.Equal(t, pb.FrameType_FRAME_TYPE_HEARTBEAT.String(), attrs["ws.frame_type"])
+		case "ws.write_frame":
+			// 写出的 SERVER_ACK 帧在 span 上带服务端 seq，客户端可用 ack_seq 对应
+			require.Equal(t, strconv.FormatInt(ackFrame.GetSeq(), 10), attrs["ws.frame_seq"])
+			require.Equal(t, pb.FrameType_FRAME_TYPE_SERVER_ACK.String(), attrs["ws.frame_type"])
+			require.Equal(t, "21", attrs["ws.client_seq"])
 		}
-
-		sawFrameSpan = true
-		require.Equal(t, clientSpanID, span.Parent().SpanID().String())
-		require.Equal(t, clientTraceID, span.Parent().TraceID().String())
-		require.Equal(t, "21", attrs["ws.client_seq"])
-		require.Equal(t, pb.FrameType_FRAME_TYPE_HEARTBEAT.String(), attrs["ws.frame_type"])
 	}
 
 	require.True(t, sawFrameSpan)
@@ -578,6 +583,84 @@ func TestServeWSFrameWithoutTraceparentStartsOwnTrace(t *testing.T) {
 
 		return false
 	}, time.Second, 10*time.Millisecond)
+}
+
+func TestServeWSRefTraceIDJoinsReferencedTrace(t *testing.T) {
+	spans := tracetest.NewSpanRecorder()
+	tp := tracesdk.NewTracerProvider(tracesdk.WithSpanProcessor(spans))
+	prev := otel.GetTracerProvider()
+
+	otel.SetTracerProvider(tp)
+	t.Cleanup(func() {
+		otel.SetTracerProvider(prev)
+		require.NoError(t, tp.Shutdown(context.Background()))
+	})
+
+	serverCtx := newTestServiceContext(t)
+	handler := NewWsHandler(serverCtx, wsmanager.NewManager())
+	server := httptest.NewServer(http.HandlerFunc(handler.ServeWS))
+	t.Cleanup(server.Close)
+
+	token, _, err := jwt.NewManager(serverCtx.Config.Auth.AccessSecret).GenerateAccessToken(42, "desktop-1")
+	require.NoError(t, err)
+
+	ctx := context.Background()
+	conn, _, err := dialTestWebSocket(ctx, server.URL, token)
+	require.NoError(t, err)
+
+	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "test complete") }()
+
+	const (
+		refTraceID   = "b7ad6b7169203331a1f0f0a2b1c2d3e4"
+		otherTraceID = "11111111111111111111111111111111"
+	)
+
+	payload, err := wsmanager.EncodePayload(&pb.ClientAckPayload{AckSeq: 5})
+	require.NoError(t, err)
+
+	frame := wsmanager.BuildFrame(pb.FrameType_FRAME_TYPE_ACK, 7, payload)
+	frame.RefTraceId = refTraceID
+	// ref_trace_id 优先于 traceparent：本帧归入被引用的 trace。
+	frame.Traceparent = "00-" + otherTraceID + "-00f067aa0ba902b7-01"
+	data, err := wsmanager.EncodeFrame(frame)
+	require.NoError(t, err)
+	require.NoError(t, conn.Write(ctx, websocket.MessageBinary, data))
+
+	require.Eventually(t, func() bool {
+		for _, span := range spans.Ended() {
+			if span.Name() == "ws.handle_client_ack" {
+				return true
+			}
+		}
+
+		return false
+	}, time.Second, 10*time.Millisecond)
+
+	var sawClientAck bool
+
+	for _, span := range spans.Ended() {
+		if span.Name() != "ws.handle_frame" && span.Name() != "ws.handle_client_ack" {
+			continue
+		}
+
+		require.Equal(t, refTraceID, span.SpanContext().TraceID().String(),
+			"span %s 应归入被引用 trace", span.Name())
+
+		attrs := map[string]string{}
+		for _, kv := range span.Attributes() {
+			attrs[string(kv.Key)] = kv.Value.Emit()
+		}
+
+		require.Equal(t, refTraceID, attrs["ws.ref_trace_id"])
+		require.NotEmpty(t, attrs["ws.connection_id"])
+
+		if span.Name() == "ws.handle_client_ack" {
+			sawClientAck = true
+			require.Equal(t, "5", attrs["ws.ack_seq"])
+		}
+	}
+
+	require.True(t, sawClientAck)
 }
 
 func TestHandleSendMessageRejectsInvalidPayload(t *testing.T) {

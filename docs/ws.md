@@ -40,9 +40,10 @@ message WsFrame {
   int64 seq = 2;          // 序列号
   bytes payload = 3;      // 按 type 反序列化
   int64 timestamp = 4;    // Unix milliseconds
-  string traceparent = 5; // W3C traceparent（客户端 → 网关请求帧可选携带）
-  string tracestate = 6;  // W3C tracestate
-  string trace_id = 7;    // 链路 id：响应/推送帧由网关回写；请求帧可由客户端填入自有值
+  string traceparent = 5;  // W3C traceparent（客户端 → 网关请求帧可选携带）
+  string tracestate = 6;   // W3C tracestate
+  string trace_id = 7;     // 链路 id：响应/推送帧由网关回写；请求帧可由客户端填入自有值
+  string ref_trace_id = 8; // 客户端 → 网关：本帧引用的已有 trace（ACK/已读回执等）
 }
 ```
 
@@ -63,6 +64,19 @@ message WsFrame {
 - 网关在响应帧与推送帧上回写产生该帧的 `trace_id`；客户端可将它写入日志或与自身请求记录对齐。请求帧里的 `trace_id` 由客户端自行填写，网关只读取并以 `ws.client_trace_id` 属性记录，不覆盖。
 - 所有帧 span 统一带 `ws.connection_id`（连接级唯一 id，跨帧稳定）、`ws.client_seq`（客户端帧 `seq`）与 `ws.client_trace_id`（客户端填入的 `trace_id`，若有），用于在 Tempo 中按连接聚合一条长连接的全部帧。
 - 采样：网关使用 go-zero 的 `ParentBased` 采样器，客户端 `traceparent` 的 sampled flag 决定该帧链路是否记录。
+
+#### 帧间关联（ref_trace_id 与 origin_trace_id）
+
+- `WsFrame.ref_trace_id`（客户端 → 网关）：后续动作帧可声明自己引用的已有链路，例如：
+  - `FRAME_TYPE_ACK` 引用被确认推送帧的 `trace_id`；
+  - `FRAME_TYPE_READ_RECEIPT` 引用 `last_read_message_id` 对应消息的 `origin_trace_id`。
+- 网关优先按 `ref_trace_id` 把本帧归入被引用的 trace（优先于 `traceparent`），为其中一个占位父 span；因此一次「发送 → 推送 → 接收端 ACK/已读」属于**同一个 `trace_id`**，任意一帧的 `trace_id` 都能查到整条因果链，且能双向找到对应帧。`ref_trace_id` 缺失或格式非法时回退到 `traceparent` / 新 root trace。
+- 推送 payload 带 `origin_trace_id`：`PushMessagePayload.origin_trace_id`（12）与 `PushTimelineCursorPayload.origin_trace_id`（7）为消息原始发送帧所在 trace。即使推送在其它 trace 重放，客户端仍可用它把 `message_id → origin_trace_id` 持久化，并在后续 `READ_RECEIPT` 中作为 `ref_trace_id` 回引。
+- 帧对应的 span 属性（用于在 trace 内配对两个方向）：
+  - `ws.connection_id`：连接级唯一 id；`ws.client_seq`：客户端帧 `seq`；`ws.client_trace_id`：客户端自填的 `trace_id`；`ws.ref_trace_id`：本帧引用的 trace。
+  - `ws.write_frame` span 额外带 `ws.frame_seq`（服务端分配的帧 `seq`）与 payload 身份（`ws.message_id` / `ws.client_msg_id` / `ws.conversation_id` / `ws.timeline_cursor` 等）。
+  - `ws.handle_send_message` 带 `ws.client_msg_id` 与入库后的 `ws.message_id`；`ws.handle_client_ack` 带 `ws.ack_seq`（= 被确认服务端帧的 `seq`，与写该帧 span 的 `ws.frame_seq` 对应）。
+  - 查询示例：从 c→s 帧的 trace 找到 `ws.write_frame`（`ws.message_id` 匹配推送 `ws.message_id`，`ws.client_seq` 匹配直连响应的请求 seq）；从 s→c 帧的 `trace_id` 查到同一 trace 内的 `ws.handle_frame` / `ws.handle_send_message`（`ws.client_seq` / `ws.client_msg_id` 对应 c→s 帧）。
 
 ## 3. 帧类型总览
 

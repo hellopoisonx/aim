@@ -37,7 +37,13 @@ func (h *WsHandler) handleFrame(ctx context.Context, conn *websocket.Conn, data 
 		TraceParent: frame.GetTraceparent(),
 		TraceState:  frame.GetTracestate(),
 	})
-	ctx = withClientFrame(ctx, frame.GetSeq(), frame.GetTraceId())
+	// ref_trace_id 表示本帧是某个已有链路（例如某次推送）的后续动作（ACK、
+	// 已读回执等）。优先归入被引用的 trace，使一条因果链只有一个 trace id，
+	// 帧与帧可以双向查询；为空或非法时保持上面的 traceparent / 新 trace 行为。
+	if ctxWithRef, ok := sharedtracing.ContextWithTraceID(ctx, frame.GetRefTraceId()); ok {
+		ctx = ctxWithRef
+	}
+	ctx = withClientFrame(ctx, frame.GetSeq(), frame.GetTraceId(), frame.GetRefTraceId())
 
 	ctx, span := startSpan(ctx, "ws.handle_frame",
 		trace.WithAttributes(attribute.String("ws.frame_type", frame.GetType().String())))

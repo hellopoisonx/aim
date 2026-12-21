@@ -72,6 +72,11 @@ message WsFrame {
   string traceparent = 5;
   string tracestate = 6;
   string trace_id = 7;
+
+  // 客户端 → 网关：本帧引用的已有链路（例如 ACK 引用被确认推送帧的 trace_id、
+  // 已读回执引用消息原始发送链路的 trace_id）。网关优先按它把本帧归入被引用
+  // 的 trace；为空或非法时才使用 traceparent / 新建 trace。
+  string ref_trace_id = 8;
 }
 
 // ============================================================
@@ -131,6 +136,9 @@ message PushMessagePayload {
   bool is_system = 9;
   SenderInfo sender_info = 10;
   repeated string mentions = 11; // decimal user id strings
+  // 消息产生时的链路 id（原始发送帧所在 trace），供接收端把推送与原始发送
+  // 链路对齐；即使推送本身在别的 trace 重放也保持不变。
+  string origin_trace_id = 12;
 }
 
 // PushPresencePayload — 推送在线状态变更
@@ -187,6 +195,7 @@ message PushTimelineCursorPayload {
   int64 sender_id = 4;         // 发送者，供通知栏预览
   string message_type = 5;     // 消息类型，供通知栏预览
   int64 sent_at = 6;           // 发送时间戳（毫秒）
+  string origin_trace_id = 7;  // 消息产生时的链路 id，含义同 PushMessagePayload
 }
 
 // ReconnectPayload — 网关要求客户端重连（drain 窗口）

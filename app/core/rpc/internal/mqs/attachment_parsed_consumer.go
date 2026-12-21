@@ -123,6 +123,7 @@ func (c *AttachmentParsedConsumer) Consume(ctx context.Context, key string, valu
 			TargetUserId:     targetUserID,
 			IsSystem:         true,
 			SenderInfo:       push.SystemSenderInfo(),
+			OriginTraceId:    tracing.TraceIDFromContext(ctx),
 		}
 
 		resp, err := c.svcCtx.GatewayClient.PushMessageToNode(ctx, nodeID, req)

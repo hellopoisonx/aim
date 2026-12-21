@@ -50,10 +50,12 @@ shared/proto/
 
 ### WS 帧链路追踪字段
 
-- `WsFrame` 字段：`5 = traceparent`、`6 = tracestate`、`7 = trace_id`。
+- `WsFrame` 字段：`5 = traceparent`、`6 = tracestate`、`7 = trace_id`、`8 = ref_trace_id`。
 - 客户端 → 网关：请求帧可携带 W3C `traceparent` / `tracestate`；网关据此把该帧 span 挂到客户端 trace 下并继续向下游传播。缺失或非法时退化为每帧独立 root trace。
+- `WsFrame.ref_trace_id`（客户端 → 网关）：后续动作帧引用已有链路（ACK 引用被确认推送帧的 `trace_id`、READ_RECEIPT 引用消息的 `origin_trace_id`）。网关优先把本帧归入被引用 trace（优先于 `traceparent`），使「发送 → 推送 → ACK/已读」同一 trace、可双向查询；缺失或非法时回退到 `traceparent` / 新 trace。
 - 网关 → 客户端：响应/推送帧回写产生该帧的 `trace_id`；客户端在请求帧中填入的 `trace_id` 只作为 `ws.client_trace_id` 属性记录，网关回写时使用自身 trace id。
-- 网关帧 span 统一带 `ws.connection_id`（连接级稳定 id）、`ws.client_seq`、`ws.client_trace_id`，用于按连接聚合长连接上的所有帧（帧与帧之间 trace 不连续）。
+- 推送 payload 带 `origin_trace_id`：`ws.PushMessagePayload.origin_trace_id = 12`、`ws.PushTimelineCursorPayload.origin_trace_id = 7`、`gateway.PushMessageReq.origin_trace_id = 14`，由 core 消费链路按消息原始 trace 写入，客户端用于 `message_id → origin_trace_id` 映射并在后续帧回引。
+- 网关帧 span 统一带 `ws.connection_id`（连接级稳定 id）、`ws.client_seq`、`ws.client_trace_id`、`ws.ref_trace_id`，用于按连接聚合长连接上的所有帧；`ws.write_frame` 带 `ws.frame_seq` 及推送 payload 身份（`ws.message_id` / `ws.client_msg_id` / `ws.conversation_id`），`ws.handle_client_ack` 带 `ws.ack_seq` 与写帧 span 的 `ws.frame_seq` 对应。
 - 不要用 `trace_id` 字段替代 `WsFrame.seq` / `client_msg_id` 做业务幂等或 ACK 关联。
 
 ### 向后兼容规则

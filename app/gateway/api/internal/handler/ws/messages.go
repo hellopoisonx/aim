@@ -73,6 +73,7 @@ func (h *WsHandler) handleSendMessage(ctx context.Context, conn *websocket.Conn,
 		attribute.String("ws.device_id", identity.DeviceID),
 		attribute.Int64("ws.conversation_id", sendPayload.GetConversationId()),
 		attribute.String("ws.message_type", sendPayload.GetMessageType()),
+		attribute.String("ws.client_msg_id", sendPayload.GetClientMsgId()),
 	)
 
 	if h.srv.MessageClient == nil {
@@ -93,6 +94,9 @@ func (h *WsHandler) handleSendMessage(ctx context.Context, conn *websocket.Conn,
 	defer cancel()
 
 	resp, err := h.srv.MessageClient.IngestMessage(ingestCtx, req)
+	if resp != nil && resp.GetMessageId() != 0 {
+		span.SetAttributes(attribute.Int64("ws.message_id", resp.GetMessageId()))
+	}
 
 	// Map result to SERVER_ACK
 	return h.writeFrame(ctx, conn, mapIngestToAck(frame.GetSeq(), sendPayload.GetClientMsgId(), 0, resp, err))

@@ -20,6 +20,7 @@ type frameMeta struct {
 	clientSeq     int64
 	hasClientSeq  bool
 	clientTraceID string
+	refTraceID    string
 }
 
 type frameMetaKey struct{}
@@ -34,12 +35,15 @@ func withConnectionID(ctx context.Context, id string) context.Context {
 }
 
 // withClientFrame records the metadata of the client frame being handled so
-// downstream spans of the same frame can repeat it.
-func withClientFrame(ctx context.Context, seq int64, traceID string) context.Context {
+// downstream spans of the same frame can repeat it. traceID is the client's own
+// correlation id (WsFrame.trace_id) and refTraceID the trace this frame
+// references (WsFrame.ref_trace_id), if any.
+func withClientFrame(ctx context.Context, seq int64, traceID, refTraceID string) context.Context {
 	meta, _ := ctx.Value(frameMetaKey{}).(frameMeta)
 	meta.clientSeq = seq
 	meta.hasClientSeq = true
 	meta.clientTraceID = traceID
+	meta.refTraceID = refTraceID
 
 	return context.WithValue(ctx, frameMetaKey{}, meta)
 }
@@ -51,7 +55,7 @@ func correlationAttrs(ctx context.Context) []attribute.KeyValue {
 		return nil
 	}
 
-	attrs := make([]attribute.KeyValue, 0, 3)
+	attrs := make([]attribute.KeyValue, 0, 4)
 	if meta.connectionID != "" {
 		attrs = append(attrs, attribute.String("ws.connection_id", meta.connectionID))
 	}
@@ -60,6 +64,9 @@ func correlationAttrs(ctx context.Context) []attribute.KeyValue {
 	}
 	if meta.clientTraceID != "" {
 		attrs = append(attrs, attribute.String("ws.client_trace_id", meta.clientTraceID))
+	}
+	if meta.refTraceID != "" {
+		attrs = append(attrs, attribute.String("ws.ref_trace_id", meta.refTraceID))
 	}
 
 	return attrs

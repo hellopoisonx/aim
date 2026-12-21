@@ -39,6 +39,8 @@ export interface WsFrame {
   tracestate?: string
   /** Gateway → client echo of the trace that produced the frame. */
   trace_id?: string
+  /** Client → gateway: trace this frame references (ack/receipt follow-ups). */
+  ref_trace_id?: string
 }
 
 export interface SendMessagePayload {
@@ -78,6 +80,8 @@ export interface PushMessagePayload {
   is_system: boolean
   sender_info: SenderInfo
   mentions: string[]
+  /** Trace that produced the message, stable across push replays. */
+  origin_trace_id?: string
 }
 
 export interface PushPresencePayload {
@@ -305,6 +309,7 @@ export function encodeWsFrame(frame: WsFrame): Uint8Array<ArrayBuffer> {
   if (frame.traceparent) w.writeStringField(5, frame.traceparent)
   if (frame.tracestate) w.writeStringField(6, frame.tracestate)
   if (frame.trace_id) w.writeStringField(7, frame.trace_id)
+  if (frame.ref_trace_id) w.writeStringField(8, frame.ref_trace_id)
   return w.finish()
 }
 
@@ -332,6 +337,8 @@ export function decodeWsFrame(buf: Uint8Array): WsFrame {
       frame.tracestate = r.readString()
     } else if (fieldNumber === 7 && wireType === 2) {
       frame.trace_id = r.readString()
+    } else if (fieldNumber === 8 && wireType === 2) {
+      frame.ref_trace_id = r.readString()
     } else {
       r.skip(wireType)
     }
@@ -433,6 +440,9 @@ export function encodePushMessagePayload(msg: PushMessagePayload): Uint8Array<Ar
   if (msg.mentions?.length) {
     w.writeRepeatedStringField(11, msg.mentions)
   }
+  if (msg.origin_trace_id) {
+    w.writeStringField(12, msg.origin_trace_id)
+  }
   return w.finish()
 }
 
@@ -464,6 +474,7 @@ export function decodePushMessagePayload(buf: Uint8Array): PushMessagePayload {
     else if (fieldNumber === 9 && wireType === 0) out.is_system = r.readBool()
     else if (fieldNumber === 10 && wireType === 2) out.sender_info = decodeSenderInfo(r.readBytes())
     else if (fieldNumber === 11 && wireType === 2) out.mentions.push(r.readString())
+    else if (fieldNumber === 12 && wireType === 2) out.origin_trace_id = r.readString()
     else r.skip(wireType)
   }
   return out

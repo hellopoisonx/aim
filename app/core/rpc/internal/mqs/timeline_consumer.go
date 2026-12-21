@@ -103,6 +103,7 @@ func (c *TimelineConsumer) Consume(ctx context.Context, key string, value string
 		SenderID:           event.SenderID,
 		SentAt:             event.SentAt,
 		SourceDeviceID:     event.DeviceID,
+		OriginTraceID:      tracing.TraceIDFromContext(ctx),
 		TimelineCursor:     event.Seq,
 	}
 

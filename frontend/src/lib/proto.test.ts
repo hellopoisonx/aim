@@ -31,6 +31,7 @@ describe("ws protobuf wire codec", () => {
       payload: payloadBytes,
       timestamp: 1717056000123,
       traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+      ref_trace_id: "4bf92f3577b34da6a3ce929d0e0e4736",
     })
 
     const decodedFrame = decodeWsFrame(frameBytes)
@@ -40,6 +41,7 @@ describe("ws protobuf wire codec", () => {
     expect(decodedFrame.traceparent).toBe(
       "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
     )
+    expect(decodedFrame.ref_trace_id).toBe("4bf92f3577b34da6a3ce929d0e0e4736")
 
     const decodedPayload = decodeSendMessagePayload(decodedFrame.payload)
     expect(decodedPayload).toEqual({

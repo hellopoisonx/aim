@@ -226,6 +226,63 @@ class WsTests(unittest.TestCase):
         self.assertFalse(parse_error["ok"])
         self.assertIsNotNone(parse_error["error"])
 
+    def test_ack_and_read_receipt_reference_received_trace(self):
+        client, fake, recorder, _ = _connected_client()
+        push_trace = "b" * 32
+        origin_trace = "c" * 32
+        payload = ws_pb2.PushMessagePayload()
+        payload.message_id = 777
+        payload.conversation_id = 10
+        payload.origin_trace_id = origin_trace
+        frame = ws_pb2.WsFrame()
+        frame.type = ws_pb2.FRAME_TYPE_PUSH_MESSAGE
+        frame.seq = 5
+        frame.trace_id = push_trace
+        frame.payload = payload.SerializeToString()
+        client._on_message(None, frame.SerializeToString())
+
+        received = client.wait_for_frame(frame_type="PUSH_MESSAGE", timeout=0.2)
+        self.assertEqual(received.trace_id, push_trace)
+        self.assertEqual(received.origin_trace_id, origin_trace)
+
+        client.send_ack(5)
+        ack_frame = ws_pb2.WsFrame()
+        ack_frame.ParseFromString(fake.sent[-1])
+        self.assertEqual(ack_frame.type, ws_pb2.FRAME_TYPE_ACK)
+        self.assertEqual(ack_frame.ref_trace_id, push_trace)
+        self.assertEqual(recorder.records[-1]["trace_id"], push_trace)
+
+        client.send_read_receipt(10, 777)
+        receipt_frame = ws_pb2.WsFrame()
+        receipt_frame.ParseFromString(fake.sent[-1])
+        self.assertEqual(receipt_frame.type, ws_pb2.FRAME_TYPE_READ_RECEIPT)
+        self.assertEqual(receipt_frame.ref_trace_id, origin_trace)
+        self.assertEqual(recorder.records[-1]["trace_id"], origin_trace)
+
+        # 未携带 origin_trace_id 的历史推送回退到帧 trace_id
+        legacy_trace = "d" * 32
+        legacy_payload = ws_pb2.PushMessagePayload()
+        legacy_payload.message_id = 778
+        legacy_payload.conversation_id = 10
+        legacy = ws_pb2.WsFrame()
+        legacy.type = ws_pb2.FRAME_TYPE_PUSH_MESSAGE
+        legacy.seq = 6
+        legacy.trace_id = legacy_trace
+        legacy.payload = legacy_payload.SerializeToString()
+        client._on_message(None, legacy.SerializeToString())
+        legacy_received = client.wait_for_frame(
+            lambda item: item.seq == 6, timeout=0.2
+        )
+        self.assertEqual(legacy_received.origin_trace_id, legacy_trace)
+        client.send_read_receipt(10, 778)
+        receipt_frame.ParseFromString(fake.sent[-1])
+        self.assertEqual(receipt_frame.ref_trace_id, legacy_trace)
+
+        # 未在映射内的 ack_seq 不写 ref_trace_id
+        client.send_ack(999)
+        ack_frame.ParseFromString(fake.sent[-1])
+        self.assertEqual(ack_frame.ref_trace_id, "")
+
     def test_wait_for_frame_wakes_on_background_receive(self):
         client, _, _, _ = _connected_client()
         result = {}

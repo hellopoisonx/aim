@@ -117,6 +117,13 @@ with TestRun(name="friend-flow") as run:
   （`ReceivedFrame.trace_id` 可直接读取）。未开启传播或旧服务端场景下请求帧不带
   `traceparent`，gateway 自建 root trace 并在响应帧回写 `trace_id`。握手 HTTP span
   仍由 gateway `DetachSpanContext` 与逐帧 span 解耦，但逐帧之间通过 `WsFrame` 字段对齐。
+- **帧间引用（C+D）**：`send_frame(..., ref_trace_id=...)` 可显式声明本帧引用的 trace；
+  `send_ack(ack_seq)` 自动按已收到的服务端帧（`seq → trace_id`）填入 `ref_trace_id`；
+  `send_read_receipt(conversation_id, last_read_message_id)` 自动按推送 payload 的
+  `origin_trace_id`（缺失时回退帧 `trace_id`）填入 `ref_trace_id`。
+  `ReceivedFrame.trace_id` / `ReceivedFrame.origin_trace_id` 可直接读取；发送记录的
+  `trace_id` 记为帧实际归属的 trace（`ref_trace_id` 优先）。这样 ACK/已读回执与原始
+  发送链路同 trace，可在 Tempo 中双向查询。
 - **Tempo 查询**：`TestContext.tempo_trace_url(trace_id)` 返回
   `<AIM_TEMPO_URL>/api/traces/<trace_id>`，可直接 `curl` 查询 Tempo。
 - **端到端链路**：只要 REST 入口注入了 `traceparent`，gateway → auth/logic/core RPC →

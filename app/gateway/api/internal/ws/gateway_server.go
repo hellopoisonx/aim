@@ -151,6 +151,11 @@ func (c *Connection) writeQueuedFrame(ctx context.Context, frame *wspb.WsFrame) 
 
 	if frame.GetSeq() == 0 {
 		frame.Seq = c.nextServerSeq()
+		// 服务端 seq 只有写出前才由 writer goroutine 分配，这里补写到调用方的
+		// ws.write_frame span，便于用客户端 ACK 的 ws.ack_seq 反查对应帧来源。
+		if span := trace.SpanFromContext(ctx); span.IsRecording() {
+			span.SetAttributes(attribute.Int64("ws.frame_seq", frame.Seq))
+		}
 	}
 
 	StampTraceID(ctx, frame)
@@ -288,9 +293,10 @@ func (s *GatewayServer) DeliverLocalMembers(ctx context.Context, base *pb.PushMe
 	}
 
 	frame := BuildFrame(wspb.FrameType_FRAME_TYPE_PUSH_MESSAGE, 0, payloadBytes)
+	attrs := payloadSpanAttributes(pushMessagePayload(base))
 	skip := func(conn *Connection) bool { return skipsSource(base.SenderId, base.GetSourceDeviceId(), conn) }
 	write := func(ctx context.Context, conn *Connection) error {
-		return conn.WriteEncodedFrame(ctx, frame)
+		return conn.writeEncodedFrameSpan(ctx, frame, attrs)
 	}
 
 	var written int32
@@ -318,6 +324,7 @@ func pushMessagePayload(req *pb.PushMessageReq) *wspb.PushMessagePayload {
 		ClientMsgId:      req.ClientMsgId,
 		IsSystem:         req.GetIsSystem(),
 		Mentions:         req.GetMentions(),
+		OriginTraceId:    req.GetOriginTraceId(),
 	}
 	if req.GetSenderInfo() != nil {
 		payload.SenderInfo = &wspb.SenderInfo{
@@ -352,9 +359,10 @@ func (s *GatewayServer) DeliverLocalCursor(ctx context.Context, payload *wspb.Pu
 	}
 
 	frame := BuildFrame(wspb.FrameType_FRAME_TYPE_PUSH_TIMELINE_CURSOR, 0, payloadBytes)
+	attrs := payloadSpanAttributes(payload)
 	skip := func(conn *Connection) bool { return skipsSource(senderID, sourceDeviceID, conn) }
 	write := func(ctx context.Context, conn *Connection) error {
-		return conn.WriteEncodedFrame(ctx, frame)
+		return conn.writeEncodedFrameSpan(ctx, frame, attrs)
 	}
 
 	var written int32
@@ -568,11 +576,15 @@ func (c *Connection) WriteFrame(ctx context.Context, frameType wspb.FrameType, p
 	}
 
 	tracer := otel.Tracer("github.com/hellopoisonx/aim/app/gateway/api")
+	spanAttrs := make([]attribute.KeyValue, 0, 5)
+	spanAttrs = append(spanAttrs,
+		attribute.String("ws.frame_type", frameType.String()),
+		attribute.String("ws.connection_id", c.ID),
+	)
+	spanAttrs = append(spanAttrs, payloadSpanAttributes(payload)...)
+
 	ctx, span := tracer.Start(ctx, "ws.write_frame",
-		trace.WithAttributes(
-			attribute.String("ws.frame_type", frameType.String()),
-			attribute.String("ws.connection_id", c.ID),
-		),
+		trace.WithAttributes(spanAttrs...),
 		trace.WithSpanKind(trace.SpanKindInternal),
 	)
 	defer span.End()
@@ -607,6 +619,32 @@ func (c *Connection) WriteEncodedFrame(ctx context.Context, frame *wspb.WsFrame)
 // 仅用于心跳触发的重放路径，避免重复追加造成无限增长。
 func (c *Connection) WriteEncodedFrameNoReplay(ctx context.Context, frame *wspb.WsFrame) error {
 	return c.writeEncodedFrame(ctx, frame, true)
+}
+
+// writeEncodedFrameSpan wraps a pre-encoded fan-out frame write in a
+// ws.write_frame span carrying the connection and payload identity attributes.
+// attrs is computed once by the fan-out caller and reused for every connection.
+func (c *Connection) writeEncodedFrameSpan(ctx context.Context, frame *wspb.WsFrame, attrs []attribute.KeyValue) error {
+	spanAttrs := make([]attribute.KeyValue, 0, len(attrs)+2)
+	spanAttrs = append(spanAttrs,
+		attribute.String("ws.frame_type", frame.GetType().String()),
+		attribute.String("ws.connection_id", c.ID),
+	)
+	spanAttrs = append(spanAttrs, attrs...)
+
+	ctx, span := otel.Tracer("github.com/hellopoisonx/aim/app/gateway/api").Start(ctx, "ws.write_frame",
+		trace.WithAttributes(spanAttrs...),
+		trace.WithSpanKind(trace.SpanKindInternal),
+	)
+	defer span.End()
+
+	if err := c.WriteEncodedFrame(ctx, frame); err != nil {
+		span.RecordError(err)
+		span.SetStatus(otelcodes.Error, err.Error())
+		return err
+	}
+
+	return nil
 }
 
 func (c *Connection) writeEncodedFrame(ctx context.Context, frame *wspb.WsFrame, skipReplay bool) error {

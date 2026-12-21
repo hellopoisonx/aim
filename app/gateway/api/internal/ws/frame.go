@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/hellopoisonx/aim/shared/proto/ws/pb"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/protobuf/proto"
 )
@@ -142,6 +143,67 @@ func StampTraceID(ctx context.Context, frame *pb.WsFrame) {
 	if sc := trace.SpanContextFromContext(ctx); sc.IsValid() {
 		frame.TraceId = sc.TraceID().String()
 	}
+}
+
+// FrameSpanAttributes returns the identifying attributes of frame for spans
+// that write it, so a server-emitted frame can be matched to the frame and
+// payload that produced it. Payload decode failures only drop payload
+// attributes; the frame type is always present.
+func FrameSpanAttributes(frame *pb.WsFrame) []attribute.KeyValue {
+	if frame == nil {
+		return nil
+	}
+
+	attrs := []attribute.KeyValue{attribute.String("ws.frame_type", frame.GetType().String())}
+	payload, err := DecodePayload(frame)
+	if err != nil {
+		return attrs
+	}
+
+	return append(attrs, payloadSpanAttributes(payload)...)
+}
+
+// payloadSpanAttributes returns the correlation attributes of a payload built
+// for an outgoing frame. It never decodes bytes: callers pass the payload
+// object they are about to encode.
+func payloadSpanAttributes(payload proto.Message) []attribute.KeyValue {
+	switch p := payload.(type) {
+	case *pb.PushMessagePayload:
+		return payloadIDAttrs(p.GetConversationId(), p.GetMessageId(), p.GetClientMsgId())
+	case *pb.PushTimelineCursorPayload:
+		attrs := payloadIDAttrs(p.GetConversationId(), p.GetMessageId(), "")
+		if p.GetTimelineCursor() != 0 {
+			attrs = append(attrs, attribute.Int64("ws.timeline_cursor", p.GetTimelineCursor()))
+		}
+
+		return attrs
+	case *pb.PushReadReceiptPayload:
+		attrs := []attribute.KeyValue{attribute.Int64("ws.conversation_id", p.GetConversationId())}
+		if p.GetLastReadMessageId() != 0 {
+			attrs = append(attrs, attribute.Int64("ws.last_read_message_id", p.GetLastReadMessageId()))
+		}
+
+		return attrs
+	case *pb.PushTypingPayload:
+		return payloadIDAttrs(p.GetConversationId(), 0, "")
+	default:
+		return nil
+	}
+}
+
+func payloadIDAttrs(conversationID, messageID int64, clientMsgID string) []attribute.KeyValue {
+	attrs := make([]attribute.KeyValue, 0, 3)
+	if conversationID != 0 {
+		attrs = append(attrs, attribute.Int64("ws.conversation_id", conversationID))
+	}
+	if messageID != 0 {
+		attrs = append(attrs, attribute.Int64("ws.message_id", messageID))
+	}
+	if clientMsgID != "" {
+		attrs = append(attrs, attribute.String("ws.client_msg_id", clientMsgID))
+	}
+
+	return attrs
 }
 
 // BuildFrame creates a WsFrame with the given type, sequence number, payload, and current timestamp.
