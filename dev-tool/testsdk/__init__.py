@@ -14,11 +14,19 @@ from .redact import (
 )
 from .run import CaseHandle, CaseResult, TestRun
 from .state import StateTracker
+from .tempo import (
+    TempoClient,
+    TempoSpan,
+    TempoTimeoutError,
+    parse_tempo_spans,
+    tempo_span_names,
+)
 from .trace import TraceRecorder, extract_trace_id, utc_now
 from .tracing import (
     TraceContext,
     apply_trace_headers,
     current_trace_context,
+    normalize_trace_id,
     reset_trace_context,
     set_trace_context,
     tempo_trace_url,
@@ -48,6 +56,9 @@ __all__ = [
     "SDKConfig",
     "SdkAssertionError",
     "StateTracker",
+    "TempoClient",
+    "TempoSpan",
+    "TempoTimeoutError",
     "TestContext",
     "TestRun",
     "TraceContext",
@@ -63,6 +74,8 @@ __all__ = [
     "ensure_redacted_text",
     "extract_trace_id",
     "frame_type_name",
+    "normalize_trace_id",
+    "parse_tempo_spans",
     "is_sensitive_key",
     "payload_to_dict",
     "redact_headers",
@@ -71,6 +84,7 @@ __all__ = [
     "redact_url",
     "reset_trace_context",
     "set_trace_context",
+    "tempo_span_names",
     "tempo_trace_url",
     "trace_context_from_headers",
     "utc_now",

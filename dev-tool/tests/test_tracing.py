@@ -7,6 +7,7 @@ from testsdk import (
     TraceRecorder,
     apply_trace_headers,
     current_trace_context,
+    normalize_trace_id,
     reset_trace_context,
     set_trace_context,
     tempo_trace_url,
@@ -46,6 +47,20 @@ class TraceContextTests(unittest.TestCase):
         ):
             with self.assertRaises(ValueError):
                 TraceContext.from_traceparent(invalid)
+
+    def test_for_trace_id_and_normalize(self):
+        trace_id = "4bf92f3577b34da6a3ce929d0e0e4736"
+        self.assertEqual(normalize_trace_id(trace_id), trace_id)
+        self.assertEqual(normalize_trace_id(trace_id.upper()), trace_id)
+        self.assertIsNone(normalize_trace_id("0" * 32))
+        self.assertIsNone(normalize_trace_id("not-a-trace-id"))
+        self.assertIsNone(normalize_trace_id(None))
+        ctx = TraceContext.for_trace_id(trace_id, tracestate="vendor=aim")
+        self.assertEqual(ctx.trace_id, trace_id)
+        self.assertEqual(ctx.tracestate, "vendor=aim")
+        self.assertRegex(ctx.span_id, r"^[0-9a-f]{16}$")
+        with self.assertRaises(ValueError):
+            TraceContext.for_trace_id("bad")
 
     def test_headers_helpers(self):
         ctx = TraceContext.new_root()

@@ -270,9 +270,7 @@ class WsTests(unittest.TestCase):
         legacy.trace_id = legacy_trace
         legacy.payload = legacy_payload.SerializeToString()
         client._on_message(None, legacy.SerializeToString())
-        legacy_received = client.wait_for_frame(
-            lambda item: item.seq == 6, timeout=0.2
-        )
+        legacy_received = client.wait_for_frame(lambda item: item.seq == 6, timeout=0.2)
         self.assertEqual(legacy_received.origin_trace_id, legacy_trace)
         client.send_read_receipt(10, 778)
         receipt_frame.ParseFromString(fake.sent[-1])
@@ -282,6 +280,37 @@ class WsTests(unittest.TestCase):
         client.send_ack(999)
         ack_frame.ParseFromString(fake.sent[-1])
         self.assertEqual(ack_frame.ref_trace_id, "")
+
+    def test_ref_trace_id_aligns_traceparent_and_summary(self):
+        state = StateTracker()
+        recorder = TraceRecorder(Redactor(), state)
+        root = TraceContext.new_root()
+        recorder.default_trace_context = root
+        client, fake, _, _ = _connected_client(recorder=recorder, state=state)
+        ref_trace_id = "e" * 32
+        client.send_frame(ws_pb2.FRAME_TYPE_ACK, ref_trace_id=ref_trace_id)
+        frame = ws_pb2.WsFrame()
+        frame.ParseFromString(fake.sent[-1])
+        self.assertEqual(frame.ref_trace_id, ref_trace_id)
+        self.assertTrue(frame.traceparent.startswith(f"00-{ref_trace_id}-"))
+        record = recorder.records[-1]
+        self.assertEqual(record["trace_id"], ref_trace_id)
+        self.assertEqual(record["request_summary"]["traceparent"], frame.traceparent)
+        self.assertEqual(record["request_summary"]["ref_trace_id"], ref_trace_id)
+        self.assertEqual(record["request_summary"]["trace_id"], "")
+
+        invalid_ref = "not-a-trace-id"
+        client.send_frame(ws_pb2.FRAME_TYPE_ACK, ref_trace_id=invalid_ref)
+        frame.ParseFromString(fake.sent[-1])
+        self.assertEqual(frame.ref_trace_id, invalid_ref)
+        self.assertTrue(frame.traceparent.startswith(f"00-{root.trace_id}-"))
+        record = recorder.records[-1]
+        self.assertEqual(record["trace_id"], root.trace_id)
+        self.assertEqual(record["request_summary"]["ref_trace_id"], invalid_ref)
+
+        client.send_frame(ws_pb2.FRAME_TYPE_ACK, ref_trace_id=ref_trace_id)
+        frame.ParseFromString(fake.sent[-1])
+        self.assertTrue(frame.traceparent.startswith(f"00-{ref_trace_id}-"))
 
     def test_wait_for_frame_wakes_on_background_receive(self):
         client, _, _, _ = _connected_client()

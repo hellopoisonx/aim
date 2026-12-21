@@ -73,7 +73,7 @@ with TestRun(name="friend-flow") as run:
 
 ### `WsClient`
 
-- `connect()/disconnect()`、`send_frame(type, payload)`、`send_message(...)`、`send_heartbeat/send_typing/send_read_receipt/send_ack`。
+- `connect()/disconnect()`、`send_frame(type, payload, ref_trace_id=...)`、`send_message(...)`、`send_heartbeat/send_typing/send_read_receipt/send_ack`。
 - `wait_for_frame(predicate=None, frame_type=..., timeout=..., consume=True)` / `recv(...)`：按帧类型或谓词等待并匹配 Protobuf 解码后的 `ReceivedFrame`（`payload`、`payload_dict`、`seq`、`step_id`）。
 - 连接、收发帧都会写入 trace；收到的帧保存在 `client.frames` 历史中。
 - `connect()` 握手会注入当前 W3C `traceparent`/`tracestate`，并从 101 响应头提取 `trace_id`；`client.handshake_response_headers` / `client.trace_id` 可查看握手结果。
@@ -118,16 +118,37 @@ with TestRun(name="friend-flow") as run:
   `traceparent`，gateway 自建 root trace 并在响应帧回写 `trace_id`。握手 HTTP span
   仍由 gateway `DetachSpanContext` 与逐帧 span 解耦，但逐帧之间通过 `WsFrame` 字段对齐。
 - **帧间引用（C+D）**：`send_frame(..., ref_trace_id=...)` 可显式声明本帧引用的 trace；
-  `send_ack(ack_seq)` 自动按已收到的服务端帧（`seq → trace_id`）填入 `ref_trace_id`；
-  `send_read_receipt(conversation_id, last_read_message_id)` 自动按推送 payload 的
-  `origin_trace_id`（缺失时回退帧 `trace_id`）填入 `ref_trace_id`。
-  `ReceivedFrame.trace_id` / `ReceivedFrame.origin_trace_id` 可直接读取；发送记录的
-  `trace_id` 记为帧实际归属的 trace（`ref_trace_id` 优先）。这样 ACK/已读回执与原始
-  发送链路同 trace，可在 Tempo 中双向查询。
-- **Tempo 查询**：`TestContext.tempo_trace_url(trace_id)` 返回
-  `<AIM_TEMPO_URL>/api/traces/<trace_id>`，可直接 `curl` 查询 Tempo。
+  `send_ack(ack_seq, ref_trace_id=...)` 自动按已收到的服务端帧（`seq → trace_id`）填入
+  `ref_trace_id`；`send_read_receipt(conversation_id, last_read_message_id, ref_trace_id=...)`
+  自动按推送 payload 的 `origin_trace_id`（缺失时回退帧 `trace_id`）填入 `ref_trace_id`。
+  `ref_trace_id` 为合法 W3C trace id 时，帧的 `traceparent` 也生成在同一 trace 下，
+  发送记录 `trace_id` 记为帧实际归属 trace（`ref_trace_id` 优先；非法值回退当前 trace）。
+  `ReceivedFrame.trace_id` / `ReceivedFrame.origin_trace_id` / `traceparent` / `ref_trace_id`
+  可直接读取；收发帧的证据摘要中也会保留这些 trace 字段。
+- **Tempo 查询与校验**：`TestContext.tempo_trace_url(trace_id)` 返回
+  `<AIM_TEMPO_URL>/api/traces/<trace_id>`；`TestContext.tempo()` 返回 `TempoClient`：
+  - `get_trace(trace_id) -> list[TempoSpan]`：查询一次 Tempo（未入库返回空列表）。
+  - `wait_for_trace(trace_id, predicate=..., timeout=..., interval=...)`：轮询等待链路入库，
+    返回解析后的 span 列表（含 `name`、`trace_id`、`span_id`、`parent_span_id`、`attributes`，
+    `span.attr("ws.frame_seq")` 可直接读取；OTLP JSON 的 int/bool/double/array 属性会解码）。
+  - Tempo 查询请求不注入 `traceparent`，不会污染被测链路。
 - **端到端链路**：只要 REST 入口注入了 `traceparent`，gateway → auth/logic/core RPC →
   RocketMQ 消费 → gateway push 的 span 都由后端现有传播机制挂到同一个 `trace_id` 下。
+
+## 端到端冒烟
+
+`dev-tool/e2e/ws_trace_smoke.py` 使用 SDK 验证真实链路：
+
+```bash
+# 需要先重新构建并启动 gateway/core（新协议字段与 span 属性）
+dev-tool/.venv/bin/python dev-tool/e2e/ws_trace_smoke.py
+```
+
+覆盖：注册/建会话 → Alice 发消息（c→s trace）→ Bob 收到推送（帧 `trace_id` /
+`origin_trace_id` 与发送一致）→ Bob 在不同用例 trace 下发 ACK/已读回执（`ref_trace_id`
+归回发送 trace）→ Tempo 查询该 trace 含 `ws.handle_send_message`、`ws.write_frame`
+（`ws.frame_seq`/`ws.message_id`）与 `ws.handle_client_ack`（`ws.ack_seq`）。
+支持 `--no-tempo`、`--tempo-timeout`、`--ws-timeout`、`--wait-users`。
 
 ## 自测
 

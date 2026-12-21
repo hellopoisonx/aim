@@ -7,6 +7,7 @@ from .config import SDKConfig
 from .http import HttpClient
 from .run import CaseHandle, TestRun
 from .state import StateTracker
+from .tempo import TempoClient
 from .tracing import TraceContext, tempo_trace_url
 from .ws import WsClient
 
@@ -28,6 +29,7 @@ class TestContext:
         self.ws_url = ws_url or self.config.ws_url
         self._http_clients: list[HttpClient] = []
         self._ws_clients: list[WsClient] = []
+        self._tempo_clients: list[TempoClient] = []
 
     @property
     def state(self) -> StateTracker:
@@ -47,6 +49,17 @@ class TestContext:
 
     def tempo_trace_url(self, trace_id: str) -> str:
         return tempo_trace_url(trace_id, self.config.tempo_url)
+
+    def tempo(self, *, timeout: float | None = None) -> TempoClient:
+        client = TempoClient(
+            self.config.tempo_url,
+            recorder=self.run.recorder,
+            state=self.run.state,
+            redactor=self.run.redactor,
+            timeout=timeout if timeout is not None else self.config.timeout,
+        )
+        self._tempo_clients.append(client)
+        return client
 
     def http(
         self,
@@ -122,6 +135,9 @@ class TestContext:
             yield holder
 
     def close(self) -> None:
+        for client in self._tempo_clients:
+            client.close()
+        self._tempo_clients.clear()
         for client in self._ws_clients:
             client.disconnect()
         for client in self._http_clients:

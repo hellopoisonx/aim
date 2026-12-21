@@ -180,8 +180,15 @@ class TraceRecorder:
         state_diff: Any = None,
         trace_id: str | None = None,
         response_headers: Mapping[str, Any] | None = None,
+        frame_trace: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
-        summary = {"frame_type": frame_type, "seq": frame_seq, "payload": payload}
+        summary: dict[str, Any] = {
+            "frame_type": frame_type,
+            "seq": frame_seq,
+            "payload": payload,
+        }
+        if frame_trace:
+            summary.update(dict(frame_trace))
         if direction == "recv":
             request_summary = None
             response_summary = summary

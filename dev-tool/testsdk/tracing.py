@@ -27,6 +27,15 @@ def _random_hex(length: int, invalid_value: str) -> str:
             return value
 
 
+def normalize_trace_id(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip().lower()
+    if re.fullmatch(r"[0-9a-f]{32}", text) and text != _ZERO_TRACE_ID:
+        return text
+    return None
+
+
 @dataclass(frozen=True)
 class TraceContext:
     trace_id: str
@@ -54,6 +63,20 @@ class TraceContext:
             trace_id=_random_hex(16, _ZERO_TRACE_ID),
             span_id=_random_hex(8, _ZERO_SPAN_ID),
             trace_flags="01",
+            tracestate=tracestate,
+        )
+
+    @classmethod
+    def for_trace_id(
+        cls, trace_id: str, tracestate: str = "", trace_flags: str = "01"
+    ) -> "TraceContext":
+        normalized = normalize_trace_id(trace_id)
+        if normalized is None:
+            raise ValueError(f"invalid W3C trace-id: {trace_id!r}")
+        return cls(
+            trace_id=normalized,
+            span_id=_random_hex(8, _ZERO_SPAN_ID),
+            trace_flags=trace_flags,
             tracestate=tracestate,
         )
 

@@ -25,6 +25,7 @@ from .trace import TraceRecorder, extract_trace_id
 from .tracing import (
     TraceContext,
     apply_trace_headers,
+    normalize_trace_id,
     trace_context_from_headers,
 )
 
@@ -109,6 +110,18 @@ class ReceivedFrame:
     @property
     def trace_id(self) -> str | None:
         return getattr(self.frame, "trace_id", "") or None
+
+    @property
+    def traceparent(self) -> str:
+        return getattr(self.frame, "traceparent", "") or ""
+
+    @property
+    def tracestate(self) -> str:
+        return getattr(self.frame, "tracestate", "") or ""
+
+    @property
+    def ref_trace_id(self) -> str | None:
+        return getattr(self.frame, "ref_trace_id", "") or None
 
     @property
     def origin_trace_id(self) -> str | None:
@@ -363,6 +376,13 @@ class WsClient:
                     frame_seq=received.seq,
                     payload=payload_dict,
                     trace_id=received.trace_id,
+                    frame_trace={
+                        "traceparent": received.traceparent,
+                        "tracestate": received.tracestate,
+                        "trace_id": received.trace_id or "",
+                        "ref_trace_id": received.ref_trace_id or "",
+                        "origin_trace_id": received.origin_trace_id or "",
+                    },
                 )
                 received.step_id = step.get("seq")
             if self.on_frame is not None:
@@ -410,18 +430,33 @@ class WsClient:
         payload_bytes, payload_dict = self._serialize_payload(payload_msg)
         if payload_bytes:
             frame.payload = payload_bytes
+        ref_id = normalize_trace_id(ref_trace_id) if ref_trace_id else None
         if ref_trace_id:
             frame.ref_trace_id = str(ref_trace_id)
-        frame_trace_id: str | None = str(ref_trace_id) if ref_trace_id else None
+        frame_trace_id: str | None = None
         if self.propagate_trace:
             base_context = self.trace_context or self.recorder.current_trace_context()
-            if base_context is not None:
+            request_context: TraceContext | None = None
+            if ref_id is not None:
+                if base_context is not None and base_context.trace_id == ref_id:
+                    request_context = base_context.child()
+                else:
+                    request_context = TraceContext.for_trace_id(ref_id)
+            elif base_context is not None:
                 request_context = base_context.child()
+            if request_context is not None:
                 frame.traceparent = request_context.traceparent
                 if request_context.tracestate:
                     frame.tracestate = request_context.tracestate
-                if not frame_trace_id:
-                    frame_trace_id = request_context.trace_id
+                frame_trace_id = request_context.trace_id
+        if frame_trace_id is None and ref_id is not None:
+            frame_trace_id = ref_id
+        frame_trace = {
+            "traceparent": frame.traceparent,
+            "tracestate": frame.tracestate,
+            "trace_id": frame.trace_id,
+            "ref_trace_id": frame.ref_trace_id,
+        }
         data = frame.SerializeToString()
         name = frame_type_name(int(frame_type))
         started = time.perf_counter()
@@ -440,6 +475,7 @@ class WsClient:
                 ok=False,
                 error=error_text,
                 trace_id=frame_trace_id,
+                frame_trace=frame_trace,
             )
             raise WsConnectionError(error_text) from exc
         elapsed_ms = (time.perf_counter() - started) * 1000.0
@@ -452,6 +488,7 @@ class WsClient:
                 payload=payload_dict,
                 duration_ms=elapsed_ms,
                 trace_id=frame_trace_id,
+                frame_trace=frame_trace,
             )
         return int(frame.seq)
 
@@ -484,21 +521,29 @@ class WsClient:
         payload.conversation_id = int(conversation_id)
         return self.send_frame(ws_pb2.FRAME_TYPE_TYPING, payload)
 
-    def send_read_receipt(self, conversation_id: int, last_read_message_id: int) -> int:
+    def send_read_receipt(
+        self,
+        conversation_id: int,
+        last_read_message_id: int,
+        *,
+        ref_trace_id: str | None = None,
+    ) -> int:
         payload = ws_pb2.ReadReceiptPayload()
         payload.conversation_id = int(conversation_id)
         payload.last_read_message_id = int(last_read_message_id)
-        with self._lock:
-            ref_trace_id = self._message_trace_ids.get(int(last_read_message_id))
+        if ref_trace_id is None:
+            with self._lock:
+                ref_trace_id = self._message_trace_ids.get(int(last_read_message_id))
         return self.send_frame(
             ws_pb2.FRAME_TYPE_READ_RECEIPT, payload, ref_trace_id=ref_trace_id
         )
 
-    def send_ack(self, ack_seq: int) -> int:
+    def send_ack(self, ack_seq: int, *, ref_trace_id: str | None = None) -> int:
         payload = ws_pb2.ClientAckPayload()
         payload.ack_seq = max(int(ack_seq), 0)
-        with self._lock:
-            ref_trace_id = self._frame_trace_ids.get(int(ack_seq))
+        if ref_trace_id is None:
+            with self._lock:
+                ref_trace_id = self._frame_trace_ids.get(int(ack_seq))
         return self.send_frame(
             ws_pb2.FRAME_TYPE_ACK, payload, ref_trace_id=ref_trace_id
         )
