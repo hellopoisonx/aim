@@ -11,7 +11,7 @@
 |------|------|
 | `trace.jsonl` | 每行一步（HTTP / WS / 自定义 step / 断言），固定包含 `method`、`url`、`status`、`duration_ms`、`request_summary`、`response_summary`、`trace_id`、`state_diff`，另含 `seq`、`ts`、`case`、`kind`、`ok`、`error` 等 |
 | `summary.md` | 运行统计、用例表、失败用例根因摘要、失败证据与可复现 curl；存在链路调用（同用例 ≥2 次调用或带 `trace_id`）时生成 Mermaid 时序图 |
-| `report.html` | 自包含单文件报告，内联 CSS/JS，可按状态码、接口、最小/最大耗时、类型筛选步骤表 |
+| `report.html` | 自包含单文件报告，内联 CSS/JS，可按状态码、接口、最小/最大耗时、类型筛选步骤表；由 Jinja2 模板 `dev-tool/testsdk/templates/report.html.j2` 渲染 |
 
 `TestRun` 支持上下文管理器，用例异常或运行崩溃时也会自动产出三件产物。
 
@@ -191,3 +191,19 @@ cd dev-tool
 /usr/bin/ruff check testsdk tests --select E,F,W,I --ignore E501
 /usr/bin/ruff check bench e2e/e2e_suite.py e2e/rl_smoke.py e2e/ws_trace_smoke.py --select E,F,W,I --ignore E501
 ```
+
+
+## HTML 报告模板
+
+`report.html` 由 Jinja2 模板渲染，模板位于 `dev-tool/testsdk/templates/report.html.j2`：
+
+- 渲染入口：`testsdk/report.py::build_report_html(payload)`，模板环境 `FileSystemLoader` + 自动转义 + `StrictUndefined`（变量写错会直接报错）。
+- 模板保持单文件自包含：CSS 与筛选 JS 全部内联，不引用外部资源。
+- 自定义过滤器：
+  - `pretty_json`：JSON 美化 + 截断，输出 `<pre class="json">`（空值输出 `—`）。
+  - `curl_block`：输出 `<pre class="curl">` 请求片段。
+  - `check_ratio`：断言通过数 / 总数（如 `2/3`）。
+  - `root_cause`：失败用例根因文案。
+  - `case_steps`：按 `trace_seq_start/end` 或用例名挑出该用例的步骤记录。
+- `summary.md` 仍由 `build_summary_markdown(payload)` 纯 Python 拼接，不依赖模板。
+- 修改模板后无需重新生成产物，重新运行一次测试即可验证。

@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Test Report: {{ name }}</title>
+<style>
+:root { color-scheme: light dark; --bg: #f6f8fa; --fg: #1f2328; --card: #ffffff; --border: #d0d7de; --muted: #656d76; --pass: #1a7f37; --fail: #cf222e; --accent: #0969da; }
+@media (prefers-color-scheme: dark) { :root { --bg: #0d1117; --fg: #e6edf3; --card: #161b22; --border: #30363d; --muted: #8b949e; --pass: #3fb950; --fail: #f85149; --accent: #58a6ff; } }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 24px; background: var(--bg); color: var(--fg); font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+h1, h2, h3, h4 { margin: 0 0 12px; }
+section { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin: 0 0 16px; }
+.meta { color: var(--muted); display: flex; flex-wrap: wrap; gap: 16px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin: 0 0 16px; }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+.card .label { color: var(--muted); font-size: 12px; }
+.card .value { font-size: 22px; font-weight: 600; }
+.badge, .kind { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; border: 1px solid var(--border); }
+.badge.pass, .ok { color: var(--pass); }
+.badge.fail, .fail { color: var(--fail); }
+.badge.pass { border-color: var(--pass); }
+.badge.fail { border-color: var(--fail); }
+table { width: 100%; border-collapse: collapse; }
+th, td { border-bottom: 1px solid var(--border); padding: 8px; text-align: left; vertical-align: top; }
+th { position: sticky; top: 0; background: var(--card); z-index: 1; }
+td.num { text-align: right; white-space: nowrap; }
+td.url { word-break: break-all; min-width: 180px; }
+pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+pre { margin: 4px 0; padding: 8px; border-radius: 6px; background: rgba(127, 127, 127, .12); overflow: auto; max-height: 220px; white-space: pre-wrap; word-break: break-word; }
+pre.curl { background: rgba(9, 105, 218, .08); }
+.muted { color: var(--muted); }
+.filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin: 0 0 12px; }
+.filters label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 12px; }
+.filters input, .filters select, .filters button { padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); color: var(--fg); }
+.failure-case { border-top: 1px solid var(--border); padding-top: 12px; margin-top: 12px; }
+.failure-case:first-of-type { border-top: 0; margin-top: 0; padding-top: 0; }
+.check-fail { border-left: 3px solid var(--fail); padding: 4px 0 4px 12px; margin: 12px 0; }
+.root-cause { color: var(--fail); }
+.kv { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+table.compact th, table.compact td { padding: 4px 6px; font-size: 12px; }
+table.compact pre { max-height: 120px; }
+.run-error { color: var(--fail); font-weight: 600; margin-bottom: 12px; }
+tr.hidden { display: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Test Report: {{ name }}</h1>
+  <div class="meta">
+    <span>Run ID: <code>{{ run_id }}</code></span>
+    <span>Status: <span class="badge {{ status_class }}">{{ status }}</span></span>
+    <span>Started: {{ started_at }}</span>
+    <span>Duration: {{ duration_ms }} ms</span>
+  </div>
+  {% if run_error %}
+  <div class="run-error">{{ run_error }}</div>
+  {% endif %}
+</header>
+<div class="cards">
+  <div class="card"><div class="label">Cases</div><div class="value">{{ stats.cases_passed }}/{{ stats.cases_total }} passed</div></div>
+  <div class="card"><div class="label">Checks</div><div class="value">{{ stats.checks_passed }}/{{ stats.checks_total }} passed</div></div>
+  <div class="card"><div class="label">Steps</div><div class="value">{{ stats.steps_total }}</div></div>
+  <div class="card"><div class="label">Failed cases</div><div class="value">{{ stats.failed_cases }}</div></div>
+</div>
+<section id="failures">
+  <h2>Failures</h2>
+  {% if not failed_cases %}
+  <p class="muted">没有失败用例。</p>
+  {% endif %}
+  {% for case in failed_cases %}
+  <article class="failure-case">
+    <h3>{{ case.name }}</h3>
+    <p class="root-cause"><strong>Root cause:</strong> {{ case | root_cause }}</p>
+    {% for check in case.checks if not check.passed %}
+    <div class="check-fail">
+      <h4>{{ check.name }}</h4>
+      <p>{{ check.error or check.message }}</p>
+      {% if check.expected is not none or check.actual is not none %}
+      <div class="kv">
+        <div><span class="muted">expected</span>{{ check.expected | pretty_json }}</div>
+        <div><span class="muted">actual</span>{{ check.actual | pretty_json }}</div>
+      </div>
+      {% endif %}
+      {% if check.step_id or check.url %}
+      <p class="meta">step #{{ check.step_id }} {{ check.method }} {{ check.url }} trace_id={{ check.trace_id or '' }}</p>
+      {% endif %}
+      {% if check.evidence %}
+      <span class="muted">evidence</span>{{ check.evidence | pretty_json }}
+      {% endif %}
+      {% if check.curl %}
+      <span class="muted">request snippet</span>{{ check.curl | curl_block }}
+      {% endif %}
+    </div>
+    {% endfor %}
+    {% set case_steps = case | case_steps(records) %}
+    {% if case_steps %}
+    <table class="compact">
+      <thead><tr>
+        <th>#</th><th>Method</th><th>URL</th><th>Status</th>
+        <th>Duration (ms)</th><th>Trace ID</th><th>State Diff</th>
+      </tr></thead>
+      <tbody>
+        {% for step in case_steps %}
+        <tr>
+          <td>{{ step.seq }}</td>
+          <td>{{ step.method }}</td>
+          <td class="url">{{ step.url }}</td>
+          <td>{{ step.status }}</td>
+          <td class="num">{{ step.duration_ms }}</td>
+          <td>{{ step.trace_id or '' }}</td>
+          <td>{{ step.state_diff | pretty_json }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+  </article>
+  {% endfor %}
+</section>
+<section id="cases">
+  <h2>Cases</h2>
+  <table>
+    <thead><tr><th>Case</th><th>Status</th><th>Duration (ms)</th><th>Checks</th><th>Trace ID</th><th>Error</th></tr></thead>
+    <tbody>
+      {% for case in cases %}
+      <tr>
+        <td>{{ case.name }}</td>
+        <td><span class="badge {{ 'pass' if case.status == 'passed' else 'fail' }}">{{ case.status }}</span></td>
+        <td class="num">{{ case.duration_ms }}</td>
+        <td>{{ case.checks | check_ratio }}</td>
+        <td>{{ case.trace_id or '' }}</td>
+        <td>{{ case.error or '' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+<section id="steps">
+  <h2>Steps / Trace</h2>
+  <div class="filters">
+    <label>状态码
+      <select id="filter-status">
+        <option value="">全部状态码</option>
+        {% for value in statuses %}
+        <option value="{{ value }}">{{ value }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>接口<input id="filter-endpoint" type="text" placeholder="method 或 /api/..."></label>
+    <label>最小耗时 (ms)<input id="filter-min-duration" type="number" min="0" step="1"></label>
+    <label>最大耗时 (ms)<input id="filter-max-duration" type="number" min="0" step="1"></label>
+    <label>类型
+      <select id="filter-kind">
+        <option value="">全部类型</option>
+        {% for value in kinds %}
+        <option value="{{ value }}">{{ value }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button id="reset-filters" type="button">重置</button>
+    <span id="visible-count" class="muted"></span>
+  </div>
+  <table id="steps-table">
+    <thead><tr>
+      <th>#</th><th>Case</th><th>Kind</th><th>Method</th><th>URL</th><th>Status</th>
+      <th>Duration (ms)</th><th>Trace ID</th><th>OK</th>
+      <th>Request</th><th>Response</th><th>State Diff</th><th>Detail</th>
+    </tr></thead>
+    <tbody>
+      {% for record in records %}
+      <tr
+        data-status="{{ record.status if record.status is not none else '' }}"
+        data-endpoint="{{ (record.method ~ ' ' ~ record.url) | lower }}"
+        data-duration="{{ record.duration_ms if record.duration_ms is not none else '' }}"
+        data-kind="{{ record.kind or '' }}"
+        data-case="{{ (record.case or '') | lower }}">
+        <td>{{ record.seq }}</td>
+        <td>{{ record.case or '' }}</td>
+        <td><span class="kind kind-{{ record.kind or '-' }}">{{ record.kind or '-' }}</span></td>
+        <td>{{ record.method }}</td>
+        <td class="url">{{ record.url }}</td>
+        <td>{{ record.status if record.status is not none else '' }}</td>
+        <td class="num">{{ record.duration_ms if record.duration_ms is not none else '' }}</td>
+        <td>{{ record.trace_id or '' }}</td>
+        <td>{% if record.ok %}<span class="ok">ok</span>{% else %}<span class="fail">fail</span>{% endif %}</td>
+        <td>{{ record.request_summary | pretty_json }}</td>
+        <td>{{ record.response_summary | pretty_json }}</td>
+        <td>{{ record.state_diff | pretty_json }}</td>
+        <td>
+          {{ record.name | pretty_json }}
+          {% if record.get('curl') %}
+          {{ record.get('curl') | curl_block }}
+          {% endif %}
+          {% if record.error %}
+          <div class="error-text">{{ record.error }}</div>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% if mermaid %}
+<section id="mermaid">
+  <h2>调用时序</h2>
+  <pre class="mermaid">{{ mermaid }}</pre>
+</section>
+{% endif %}
+<script>
+(function () {
+  var statusSelect = document.getElementById('filter-status');
+  var endpointInput = document.getElementById('filter-endpoint');
+  var minDurationInput = document.getElementById('filter-min-duration');
+  var maxDurationInput = document.getElementById('filter-max-duration');
+  var kindSelect = document.getElementById('filter-kind');
+  var resetButton = document.getElementById('reset-filters');
+  var visibleCount = document.getElementById('visible-count');
+  var rows = Array.prototype.slice.call(document.querySelectorAll('#steps-table tbody tr'));
+  function applyFilters() {
+    var statusValue = statusSelect.value;
+    var endpointValue = endpointInput.value.trim().toLowerCase();
+    var minValue = minDurationInput.value === '' ? null : parseFloat(minDurationInput.value);
+    var maxValue = maxDurationInput.value === '' ? null : parseFloat(maxDurationInput.value);
+    var kindValue = kindSelect.value;
+    var shown = 0;
+    rows.forEach(function (row) {
+      var rowStatus = row.getAttribute('data-status') || '';
+      var rowEndpoint = row.getAttribute('data-endpoint') || '';
+      var rowDuration = parseFloat(row.getAttribute('data-duration') || '0');
+      var rowKind = row.getAttribute('data-kind') || '';
+      var visible = true;
+      if (statusValue !== '' && rowStatus !== statusValue) visible = false;
+      if (endpointValue !== '' && rowEndpoint.indexOf(endpointValue) === -1) visible = false;
+      if (minValue !== null && !(rowDuration >= minValue)) visible = false;
+      if (maxValue !== null && !(rowDuration <= maxValue)) visible = false;
+      if (kindValue !== '' && rowKind !== kindValue) visible = false;
+      row.classList.toggle('hidden', !visible);
+      if (visible) shown += 1;
+    });
+    visibleCount.textContent = '显示 ' + shown + ' / ' + rows.length + ' 条';
+  }
+  statusSelect.addEventListener('change', applyFilters);
+  endpointInput.addEventListener('input', applyFilters);
+  minDurationInput.addEventListener('input', applyFilters);
+  maxDurationInput.addEventListener('input', applyFilters);
+  kindSelect.addEventListener('change', applyFilters);
+  resetButton.addEventListener('click', function () {
+    statusSelect.value = '';
+    endpointInput.value = '';
+    minDurationInput.value = '';
+    maxDurationInput.value = '';
+    kindSelect.value = '';
+    applyFilters();
+  });
+  applyFilters();
+})();
+</script>
+</body>
+</html>

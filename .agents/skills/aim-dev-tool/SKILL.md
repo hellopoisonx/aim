@@ -461,6 +461,7 @@ python dev-tool/fixtures/generate_fixtures.py --count 5000   # 自定义数量
 
 ## 最近变更
 
+- 2026-12-22: `testsdk` 的 `report.html` 改用 Jinja2 渲染：新增模板 `dev-tool/testsdk/templates/report.html.j2`（内联 CSS/JS，保持单文件自包含），`testsdk/report.py` 通过 `Environment(FileSystemLoader)` + 自动转义 + `StrictUndefined` 渲染，JSON/curl 片段以自定义过滤器 `pretty_json` / `curl_block` 输出；`summary.md` 仍为纯 Python 拼接。`dev-tool/requirements.txt` 新增 `jinja2>=3.1`。69 个 unittest 通过。
 - 2026-12-21: benchmark 补齐产物：新增 `testsdk.BenchmarkArtifacts`，`benchmark.py`/`fanout_bench.py`/`mixed_bench.py` 每次运行默认写入 `test-artifacts/<run_id>/{trace.jsonl,summary.md,report.html}`（阶段指标 + 检查项 + 可筛选 HTML，仍保留 `--output` JSON 导出和 `--artifacts-root`）；HttpClient 响应中的敏感字段（token/password/cookie 等）自动登记到 Redactor，避免断言证据泄漏 Bot Token 等响应密钥。
 - 2026-12-21: 基于 `testsdk` 重建 e2e / 验收 / benchmark：新增 `e2e_suite.py`（auth、用户好友、标签、群管理、WS 收发/ACK/已读、时间线、搜索、附件上传下载、个人 Bot 与 Bot OpenAPI 全链路，8/8 用例通过）；重写 `rl_smoke.py`（独立用户池 T1-T5，6/6 通过）与 `benchmark.py`/`fanout_bench.py`/`mixed_bench.py`（统一使用 `testsdk` 轻量客户端与 `testsdk.bench` 指标，写扩散/游标拉取压测冒烟通过）。扩展 SDK：`Account`/`AccountStore`/auth helpers、`SdkApiError`、`testsdk.bench`（Metrics/RateLimiter/LoadGenerator/ReportPrinter/TokenBucket/UserSendPacer）、HTTP/WS `capture=False` 轻量模式、WS 心跳/重连/`last_pending_seq`；修复超过 50 条 checks/records 被 Redactor 截断导致报告崩溃的问题。69 个 unittest 通过，分支覆盖率 92%。
 

@@ -1,14 +1,23 @@
+"""Report rendering for the AIM test SDK.
+
+``report.html`` is rendered from the Jinja2 template in ``templates/report.html.j2``;
+``summary.md`` is built from plain Python string joins.
+"""
+
 from __future__ import annotations
 
-import html
 import json
 from collections import defaultdict
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
+from markupsafe import Markup
 
-def _esc(value: Any) -> str:
-    return html.escape("" if value is None else str(value), quote=True)
+TEMPLATE_DIR = Path(__file__).resolve().parent / "templates"
+TEMPLATE_NAME = "report.html.j2"
 
 
 def _pretty_json(value: Any, limit: int = 6000) -> str:
@@ -36,7 +45,13 @@ def _pre(value: Any, css_class: str = "json") -> str:
     text = _pretty_json(value)
     if not text:
         return '<span class="muted">—</span>'
-    return f'<pre class="{css_class}">{_esc(text)}</pre>'
+    escaped = (
+        text.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+    )
+    return f'<pre class="{css_class}">{escaped}</pre>'
 
 
 def _case_root_cause(case: dict[str, Any]) -> str:
@@ -77,6 +92,11 @@ def _case_steps(
         elif record.get("case") and record.get("case") == case.get("name"):
             selected.append(record)
     return selected
+
+
+def _check_ratio(checks: list[dict[str, Any]]) -> str:
+    failed = sum(1 for check in checks if not check.get("passed"))
+    return f"{len(checks) - failed}/{len(checks)}"
 
 
 def _call_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -265,137 +285,25 @@ def build_summary_markdown(payload: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def _step_rows_html(records: list[dict[str, Any]]) -> str:
-    rows = []
-    for record in records:
-        status = record.get("status")
-        status_text = "" if status is None else str(status)
-        method = str(record.get("method") or "")
-        url = str(record.get("url") or "")
-        endpoint = f"{method} {url}".strip().lower()
-        duration = record.get("duration_ms")
-        duration_attr = "" if duration is None else str(duration)
-        kind = str(record.get("kind") or "")
-        case_name = str(record.get("case") or "")
-        ok = bool(record.get("ok", True))
-        error = record.get("error")
-        extra = ""
-        if record.get("curl"):
-            extra += _pre(record.get("curl"), "curl")
-        if error:
-            extra += f'<div class="error-text">{_esc(error)}</div>'
-        rows.append(
-            "<tr "
-            f'data-status="{_esc(status_text)}" '
-            f'data-endpoint="{_esc(endpoint)}" '
-            f'data-duration="{_esc(duration_attr)}" '
-            f'data-kind="{_esc(kind)}" '
-            f'data-case="{_esc(case_name.lower())}">'
-            f"<td>{_esc(record.get('seq', ''))}</td>"
-            f"<td>{_esc(case_name)}</td>"
-            f'<td><span class="kind kind-{_esc(kind)}">{_esc(kind or "-")}</span></td>'
-            f"<td>{_esc(method)}</td>"
-            f'<td class="url">{_esc(url)}</td>'
-            f"<td>{_esc(status_text)}</td>"
-            f'<td class="num">{_esc(duration_attr)}</td>'
-            f"<td>{_esc(record.get('trace_id') or '')}</td>"
-            f"<td>{'<span class="ok">ok</span>' if ok else '<span class="fail">fail</span>'}</td>"
-            f"<td>{_pre(record.get('request_summary'))}</td>"
-            f"<td>{_pre(record.get('response_summary'))}</td>"
-            f"<td>{_pre(record.get('state_diff'))}</td>"
-            f"<td>{_pre(record.get('name'))}{extra}</td>"
-            "</tr>"
-        )
-    return "\n".join(rows)
-
-
-def _case_rows_html(cases: list[dict[str, Any]]) -> str:
-    rows = []
-    for case in cases:
-        checks = case.get("checks", [])
-        failed_checks = [check for check in checks if not check.get("passed")]
-        status = str(case.get("status", ""))
-        badge_class = "pass" if status == "passed" else "fail"
-        rows.append(
-            "<tr>"
-            f"<td>{_esc(case.get('name', ''))}</td>"
-            f'<td><span class="badge {badge_class}">{_esc(status)}</span></td>'
-            f'<td class="num">{_esc(case.get("duration_ms", 0))}</td>'
-            f"<td>{len(checks) - len(failed_checks)}/{len(checks)}</td>"
-            f"<td>{_esc(case.get('error') or '')}</td>"
-            "</tr>"
-        )
-    return "\n".join(rows)
-
-
-def _failures_html(cases: list[dict[str, Any]], records: list[dict[str, Any]]) -> str:
-    failed_cases = [case for case in cases if case.get("status") != "passed"]
-    if not failed_cases:
-        return '<p class="muted">没有失败用例。</p>'
-    blocks = []
-    for case in failed_cases:
-        failing_checks = [
-            check for check in case.get("checks", []) if not check.get("passed")
-        ]
-        check_blocks = []
-        for check in failing_checks:
-            parts = [
-                f"<h4>{_esc(check.get('name', 'check'))}</h4>",
-                f"<p>{_esc(check.get('error') or check.get('message') or '')}</p>",
-            ]
-            if check.get("expected") is not None or check.get("actual") is not None:
-                parts.append(
-                    '<div class="kv">'
-                    f'<div><span class="muted">expected</span>{_pre(check.get("expected"))}</div>'
-                    f'<div><span class="muted">actual</span>{_pre(check.get("actual"))}</div>'
-                    "</div>"
-                )
-            if check.get("step_id") or check.get("url"):
-                parts.append(
-                    f'<p class="meta">step #{_esc(check.get("step_id"))} '
-                    f"{_esc(check.get('method', ''))} {_esc(check.get('url', ''))} "
-                    f"trace_id={_esc(check.get('trace_id') or '')}</p>"
-                )
-            if check.get("evidence"):
-                parts.append(
-                    f'<span class="muted">evidence</span>{_pre(check.get("evidence"))}'
-                )
-            if check.get("curl"):
-                parts.append(
-                    f'<span class="muted">request snippet</span>{_pre(check.get("curl"), "curl")}'
-                )
-            check_blocks.append('<div class="check-fail">' + "".join(parts) + "</div>")
-        case_steps = _case_steps(case, records)
-        step_table = ""
-        if case_steps:
-            rows = []
-            for record in case_steps:
-                rows.append(
-                    "<tr>"
-                    f"<td>{_esc(record.get('seq'))}</td>"
-                    f"<td>{_esc(record.get('method', ''))}</td>"
-                    f'<td class="url">{_esc(record.get("url", ""))}</td>'
-                    f"<td>{_esc(record.get('status'))}</td>"
-                    f'<td class="num">{_esc(record.get("duration_ms"))}</td>'
-                    f"<td>{_esc(record.get('trace_id') or '')}</td>"
-                    f"<td>{_pre(record.get('state_diff'))}</td>"
-                    "</tr>"
-                )
-            step_table = (
-                '<table class="compact"><thead><tr>'
-                "<th>#</th><th>Method</th><th>URL</th><th>Status</th>"
-                "<th>Duration (ms)</th><th>Trace ID</th><th>State Diff</th>"
-                f"</tr></thead><tbody>{''.join(rows)}</tbody></table>"
-            )
-        blocks.append(
-            '<article class="failure-case">'
-            f"<h3>{_esc(case.get('name', ''))}</h3>"
-            f'<p class="root-cause"><strong>Root cause:</strong> {_esc(_case_root_cause(case))}</p>'
-            f"{''.join(check_blocks) if check_blocks else ''}"
-            f"{step_table}"
-            "</article>"
-        )
-    return "\n".join(blocks)
+@lru_cache(maxsize=1)
+def _template_env() -> Environment:
+    env = Environment(
+        loader=FileSystemLoader(str(TEMPLATE_DIR)),
+        autoescape=select_autoescape(
+            enabled_extensions=("html", "j2"),
+            default_for_string=True,
+            default=True,
+        ),
+        undefined=StrictUndefined,
+        trim_blocks=True,
+        lstrip_blocks=True,
+    )
+    env.filters["pretty_json"] = lambda value: Markup(_pre(value))
+    env.filters["curl_block"] = lambda value: Markup(_pre(value, "curl"))
+    env.filters["check_ratio"] = _check_ratio
+    env.filters["root_cause"] = _case_root_cause
+    env.filters["case_steps"] = _case_steps
+    return env
 
 
 def build_report_html(payload: dict[str, Any]) -> str:
@@ -415,169 +323,27 @@ def build_report_html(payload: dict[str, Any]) -> str:
         }
     )
     kinds = sorted({str(record.get("kind") or "") for record in records})
-    status_options = '<option value="">全部状态码</option>' + "".join(
-        f'<option value="{_esc(value)}">{_esc(value)}</option>' for value in statuses
+    template = _template_env().get_template(TEMPLATE_NAME)
+    return template.render(
+        name=name,
+        run_id=payload.get("run_id", ""),
+        status=status,
+        status_class="pass" if status == "passed" else "fail",
+        started_at=payload.get("started_at", ""),
+        duration_ms=payload.get("duration_ms", 0),
+        run_error=payload.get("run_error"),
+        stats={
+            "cases_passed": passed_cases,
+            "cases_total": len(cases),
+            "checks_passed": len(checks) - len(failed_checks),
+            "checks_total": len(checks),
+            "steps_total": len(records),
+            "failed_cases": len(failed_cases),
+        },
+        cases=cases,
+        failed_cases=failed_cases,
+        records=records,
+        statuses=statuses,
+        kinds=kinds,
+        mermaid=build_mermaid_diagram(payload),
     )
-    kind_options = '<option value="">全部类型</option>' + "".join(
-        f'<option value="{_esc(value)}">{_esc(value)}</option>' for value in kinds
-    )
-    status_class = "pass" if status == "passed" else "fail"
-    run_error_html = (
-        f'<div class="run-error">{_esc(payload.get("run_error"))}</div>'
-        if payload.get("run_error")
-        else ""
-    )
-    mermaid = build_mermaid_diagram(payload)
-    mermaid_html = (
-        f'<section id="mermaid"><h2>调用时序</h2><pre class="mermaid">{_esc(mermaid)}</pre></section>'
-        if mermaid
-        else ""
-    )
-    summary_html = f"""<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Test Report: {_esc(name)}</title>
-<style>
-:root {{ color-scheme: light dark; --bg: #f6f8fa; --fg: #1f2328; --card: #ffffff; --border: #d0d7de; --muted: #656d76; --pass: #1a7f37; --fail: #cf222e; --accent: #0969da; }}
-@media (prefers-color-scheme: dark) {{ :root {{ --bg: #0d1117; --fg: #e6edf3; --card: #161b22; --border: #30363d; --muted: #8b949e; --pass: #3fb950; --fail: #f85149; --accent: #58a6ff; }} }}
-* {{ box-sizing: border-box; }}
-body {{ margin: 0; padding: 24px; background: var(--bg); color: var(--fg); font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }}
-h1, h2, h3, h4 {{ margin: 0 0 12px; }}
-section {{ background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin: 0 0 16px; }}
-.meta {{ color: var(--muted); display: flex; flex-wrap: wrap; gap: 16px; }}
-.cards {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin: 0 0 16px; }}
-.card {{ background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 12px; }}
-.card .label {{ color: var(--muted); font-size: 12px; }}
-.card .value {{ font-size: 22px; font-weight: 600; }}
-.badge, .kind {{ display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; border: 1px solid var(--border); }}
-.badge.pass, .ok {{ color: var(--pass); }}
-.badge.fail, .fail {{ color: var(--fail); }}
-.badge.pass {{ border-color: var(--pass); }}
-.badge.fail {{ border-color: var(--fail); }}
-table {{ width: 100%; border-collapse: collapse; }}
-th, td {{ border-bottom: 1px solid var(--border); padding: 8px; text-align: left; vertical-align: top; }}
-th {{ position: sticky; top: 0; background: var(--card); z-index: 1; }}
-td.num {{ text-align: right; white-space: nowrap; }}
-td.url {{ word-break: break-all; min-width: 180px; }}
-pre, code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }}
-pre {{ margin: 4px 0; padding: 8px; border-radius: 6px; background: rgba(127, 127, 127, .12); overflow: auto; max-height: 220px; white-space: pre-wrap; word-break: break-word; }}
-pre.curl {{ background: rgba(9, 105, 218, .08); }}
-.muted {{ color: var(--muted); }}
-.filters {{ display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin: 0 0 12px; }}
-.filters label {{ display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 12px; }}
-.filters input, .filters select, .filters button {{ padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); color: var(--fg); }}
-.failure-case {{ border-top: 1px solid var(--border); padding-top: 12px; margin-top: 12px; }}
-.failure-case:first-of-type {{ border-top: 0; margin-top: 0; padding-top: 0; }}
-.check-fail {{ border-left: 3px solid var(--fail); padding: 4px 0 4px 12px; margin: 12px 0; }}
-.root-cause {{ color: var(--fail); }}
-.kv {{ display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }}
-table.compact th, table.compact td {{ padding: 4px 6px; font-size: 12px; }}
-table.compact pre {{ max-height: 120px; }}
-.run-error {{ color: var(--fail); font-weight: 600; margin-bottom: 12px; }}
-tr.hidden {{ display: none; }}
-</style>
-</head>
-<body>
-<header>
-  <h1>Test Report: {_esc(name)}</h1>
-  <div class="meta">
-    <span>Run ID: <code>{_esc(payload.get("run_id", ""))}</code></span>
-    <span>Status: <span class="badge {status_class}">{_esc(status)}</span></span>
-    <span>Started: {_esc(payload.get("started_at", ""))}</span>
-    <span>Duration: {_esc(payload.get("duration_ms", 0))} ms</span>
-  </div>
-  {run_error_html}
-</header>
-<div class="cards">
-  <div class="card"><div class="label">Cases</div><div class="value">{passed_cases}/{len(cases)} passed</div></div>
-  <div class="card"><div class="label">Checks</div><div class="value">{len(checks) - len(failed_checks)}/{len(checks)} passed</div></div>
-  <div class="card"><div class="label">Steps</div><div class="value">{len(records)}</div></div>
-  <div class="card"><div class="label">Failed cases</div><div class="value">{len(failed_cases)}</div></div>
-</div>
-<section id="failures">
-  <h2>Failures</h2>
-  {_failures_html(cases, records)}
-</section>
-<section id="cases">
-  <h2>Cases</h2>
-  <table>
-    <thead><tr><th>Case</th><th>Status</th><th>Duration (ms)</th><th>Checks</th><th>Trace ID</th><th>Error</th></tr></thead>
-    <tbody>{_case_rows_html(cases)}</tbody>
-  </table>
-</section>
-<section id="steps">
-  <h2>Steps / Trace</h2>
-  <div class="filters">
-    <label>状态码<select id="filter-status">{status_options}</select></label>
-    <label>接口<input id="filter-endpoint" type="text" placeholder="method 或 /api/..."></label>
-    <label>最小耗时 (ms)<input id="filter-min-duration" type="number" min="0" step="1"></label>
-    <label>最大耗时 (ms)<input id="filter-max-duration" type="number" min="0" step="1"></label>
-    <label>类型<select id="filter-kind">{kind_options}</select></label>
-    <button id="reset-filters" type="button">重置</button>
-    <span id="visible-count" class="muted"></span>
-  </div>
-  <table id="steps-table">
-    <thead><tr>
-      <th>#</th><th>Case</th><th>Kind</th><th>Method</th><th>URL</th><th>Status</th>
-      <th>Duration (ms)</th><th>Trace ID</th><th>OK</th>
-      <th>Request</th><th>Response</th><th>State Diff</th><th>Detail</th>
-    </tr></thead>
-    <tbody>{_step_rows_html(records)}</tbody>
-  </table>
-</section>
-{mermaid_html}
-<script>
-(function () {{
-  var statusSelect = document.getElementById('filter-status');
-  var endpointInput = document.getElementById('filter-endpoint');
-  var minDurationInput = document.getElementById('filter-min-duration');
-  var maxDurationInput = document.getElementById('filter-max-duration');
-  var kindSelect = document.getElementById('filter-kind');
-  var resetButton = document.getElementById('reset-filters');
-  var visibleCount = document.getElementById('visible-count');
-  var rows = Array.prototype.slice.call(document.querySelectorAll('#steps-table tbody tr'));
-  function applyFilters() {{
-    var statusValue = statusSelect.value;
-    var endpointValue = endpointInput.value.trim().toLowerCase();
-    var minValue = minDurationInput.value === '' ? null : parseFloat(minDurationInput.value);
-    var maxValue = maxDurationInput.value === '' ? null : parseFloat(maxDurationInput.value);
-    var kindValue = kindSelect.value;
-    var shown = 0;
-    rows.forEach(function (row) {{
-      var rowStatus = row.getAttribute('data-status') || '';
-      var rowEndpoint = row.getAttribute('data-endpoint') || '';
-      var rowDuration = parseFloat(row.getAttribute('data-duration') || '0');
-      var rowKind = row.getAttribute('data-kind') || '';
-      var visible = true;
-      if (statusValue !== '' && rowStatus !== statusValue) visible = false;
-      if (endpointValue !== '' && rowEndpoint.indexOf(endpointValue) === -1) visible = false;
-      if (minValue !== null && !(rowDuration >= minValue)) visible = false;
-      if (maxValue !== null && !(rowDuration <= maxValue)) visible = false;
-      if (kindValue !== '' && rowKind !== kindValue) visible = false;
-      row.classList.toggle('hidden', !visible);
-      if (visible) shown += 1;
-    }});
-    visibleCount.textContent = '显示 ' + shown + ' / ' + rows.length + ' 条';
-  }}
-  statusSelect.addEventListener('change', applyFilters);
-  endpointInput.addEventListener('input', applyFilters);
-  minDurationInput.addEventListener('input', applyFilters);
-  maxDurationInput.addEventListener('input', applyFilters);
-  kindSelect.addEventListener('change', applyFilters);
-  resetButton.addEventListener('click', function () {{
-    statusSelect.value = '';
-    endpointInput.value = '';
-    minDurationInput.value = '';
-    maxDurationInput.value = '';
-    kindSelect.value = '';
-    applyFilters();
-  }});
-  applyFilters();
-}})();
-</script>
-</body>
-</html>
-"""
-    return summary_html

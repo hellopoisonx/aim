@@ -19,6 +19,7 @@ pip install -r requirements.txt
 protobuf>=7.34.1
 websocket-client>=1.8
 requests>=2.28
+jinja2>=3.1
 ```
 
 ## Proto 编译
