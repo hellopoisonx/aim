@@ -476,6 +476,44 @@ A/B 通过临时切换 core `FocusFanoutThreshold`（50 ↔ 100000，重启 core
 
 产物：`test-artifacts/round5/`（各阶段 JSON、core 日志、Tempo 采样），
 图表报告 `test-artifacts/20261221-152850-cb8551c6/report.html`。
+### 第六轮：presence 批量化修复后的复跑（2026-12-21 傍晚）
+
+core 提交 e347005 将 `push.PartitionMembers` 的逐成员 presence 查询改为单次 Redis Pipeline
+（`PresenceDirectory.GetUserGatewayNodesBatch`，L1 命中不出内存），往返次数从 O(成员数) 降到 O(1)。
+复跑主场景（群 200 × 16 发送者 × 20 条 = 320 条、200 成员在线）与对照参数。每阶段独立进程；
+服务端 `FocusFanoutThreshold=50` 未动，写扩散口径用 `--focus-ratio 0.1`（关注设备数 < 阈值，
+服务端判定写扩散），游标口径 `--focus-ratio 1.0`。
+
+结果 vs 第五轮基线（可见/投递 p50/p95）：
+
+| 阶段 | 第五轮（修复前） | 第六轮（修复后） | 变化 |
+|------|----------------|----------------|------|
+| fanoutpure 200×16（fanout_bench，送达 100%） | 第四轮矩阵同参数：21,070 帧/s、p95 2.67s | 22,132 投递/s、p95 2.22s | 帧/s +5%、p95 −17% |
+| 写扩散 200×4 | 773/1129ms | 533/906ms | p95 −20% |
+| 写扩散 200×16（fanoutbase 口径） | 1605/2808ms | 1710/2770ms | 持平 |
+| 写扩散 50×16 | 513/870ms | 513/911ms | 持平 |
+| 游标 200×4 | 1223/1467ms、14,272 帧/s | 1100/1330ms、16,116 帧/s | 可见 −12%、帧/s +13% |
+| 游标 200×16 | 9006/11297ms、5,994 帧/s | 10760/12320ms、5,630 帧/s | 持平（±10% 噪声内，客户端 GIL 主导） |
+| 游标 nopull 200×16（纯服务端推送） | ~3.0s 推完 63,680 帧 | 19,857 帧/s（≈3.2s） | 持平 |
+
+benchmark.py：ws-message 20×50 端到端 p50/p95 = 23/39ms（0 错误）；presence 25/25 通过；
+mixed 100 用户/30s/200rps 实测 2,322 QPS、p95 12.3ms，19,246 个错误全部是已知 `api_42900`
+配额产物（目标 rps 超过每用户配额，与第四轮同样非服务故障）。
+
+结论：
+
+- **「在线状态查询串行化导致的消息挤压」已消除**：`PartitionMembers` 每条消息一次 pipeline
+  解析全部成员（core 日志确认批量路径生效：`wrote fan-out` / `pushes a cursor`，无慢日志无错误），
+  中负载阶段（群 200×4）端到端改善 12–20%，fanoutpure 200×16 投递 p95 从 2.67s 降到 2.22s。
+- **重载（200×16）的剩余积压与 presence 查询无关**：瓶颈是 gateway `PushConsumer`
+  （Concurrency=1）串行写帧的 ~2 万帧/s 上限（63,680 帧需 ~3s 排空）与游标链路的归档前置，
+  数值与第五轮一致；继续优化需提高推送消费并发或批量写帧。
+- mqadmin `consumerProgress` 在 gRPC proxy 部署下查不了 `%RETRY%` 路由（CODE: 17），
+  排空与否以送达率/可见率（全部 100%）为准。
+
+产物：`test-artifacts/round6/`（各阶段 JSON、场景快照），
+图表报告 `test-artifacts/20261221-161340-78906ca6/report.html`。
+
 ## 压测图表汇总（round_report.py）
 
 `dev-tool/bench/round_report.py` —— 把多阶段压测结果汇总成**一张单文件图表报告**
@@ -629,6 +667,7 @@ python dev-tool/fixtures/generate_fixtures.py --count 5000   # 自定义数量
 
 ## 最近变更
 
+- 2026-12-21: 第六轮压测复跑（详见「第六轮」小节）：验证 `push.PartitionMembers` presence 批量化（e347005）后积压是否消除。中负载（群 200×4）端到端改善 12–20%、fanoutpure 200×16 投递 p95 2.67s→2.22s；重载（200×16）与第五轮持平，剩余积压来自 gateway PushConsumer 串行写帧与游标链路归档前置，与 presence 查询无关；全部阶段送达率/可见率 100%。
 - 2026-12-21: 第五轮压测复跑（详见「第五轮」小节）：core 投递模式改为按**活跃关注设备数**判定后重跑 A/B。`mixed_bench.py` 新增 `--focus-ratio`（只让一部分成员上报 `FOCUS_CONVERSATION`）与 `--no-pull`（游标模式不拉时间线，用于诊断）。结论：大群「少数设备真在看」的场景不再退化（群 200/并发 16、关注 20 个设备：可见 p95 2808ms、21132 帧/s，与写扩散基线 2862ms/20811 帧/s 持平；旧规则下同一场景会被强制走游标，p95 11297ms、5994 帧/s）；全员关注的场景仍与第四轮一致地退化 3~4 倍。同时修正第四轮的结论偏差：游标帧到达的服务端耗时只比写扩散慢 0.3~0.9s（`--pull-workers 2` 时游标帧 p95 3060ms，与 Tempo 写帧时刻 2.9s 吻合），可见延迟的大头是压测客户端自身（200 个 WS 读线程 + 16 个拉取线程抢 GIL）与 gateway 每用户 100 次/60s 限流。
 - 2026-12-21: `mixed_bench.py` 适配按活跃关注设备数选择投递模式：连接建立后每个成员上报 `FRAME_TYPE_FOCUS_CONVERSATION` 关注当前群聊并每 40s 续报，模式判定改为按已连接（已上报关注）设备数与 `--threshold`（对应服务端 `core.FocusFanoutThreshold`）比较，不再按群规模预判。`fanout_bench.py` 不上报关注，因此仍命中写扩散（活跃关注数 0）路径，无需改动。
 - 2026-12-22: `report.html` 新增"统计图"区块：新增 `dev-tool/testsdk/charts.py`，以**内联 SVG**（无 CDN/无 JS 图表库，保持单文件自包含）渲染压测与端到端统计图——各阶段延迟分位对比（p50/p90/p95/p99）、各阶段吞吐量、各阶段成功/失败分布、错误类型环形图、延迟直方图，以及端到端的接口耗时分布、状态码分布、接口平均耗时 Top、调用耗时时间线；`testsdk/report.py` 通过 `build_charts(payload)` 注入模板（`chart_svg` 过滤器）。压测脚本新增同口径桶计数：`testsdk.histogram_counts()`，`benchmark.py` 输出 `latency_histogram`，`fanout_bench.py` / `mixed_bench.py` 输出 `latency/visible/push/pull/fanout_histogram`。新增 `dev-tool/tests/test_charts.py`，77 个 unittest 通过。
