@@ -2,10 +2,12 @@
 package ws
 
 import (
+	"context"
 	"fmt"
 	"time"
 
 	"github.com/hellopoisonx/aim/shared/proto/ws/pb"
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -126,6 +128,20 @@ func NewServerAckFrame(ack ServerAck) (*pb.WsFrame, error) {
 	}
 
 	return BuildFrame(pb.FrameType_FRAME_TYPE_SERVER_ACK, ack.Seq, data), nil
+}
+
+// StampTraceID records the active span's trace id on frame when the frame does
+// not carry one yet. Frames emitted by the gateway call this so clients can
+// correlate responses and pushes with the server-side trace. Frames that
+// already carry a trace id (for example replayed pending frames) are kept as-is.
+func StampTraceID(ctx context.Context, frame *pb.WsFrame) {
+	if frame == nil || frame.GetTraceId() != "" {
+		return
+	}
+
+	if sc := trace.SpanContextFromContext(ctx); sc.IsValid() {
+		frame.TraceId = sc.TraceID().String()
+	}
 }
 
 // BuildFrame creates a WsFrame with the given type, sequence number, payload, and current timestamp.

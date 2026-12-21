@@ -7,32 +7,41 @@ import (
 
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/authctx"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/ws"
+	sharedtracing "github.com/hellopoisonx/aim/app/shared/tracing"
 	pb "github.com/hellopoisonx/aim/shared/proto/ws/pb"
 
 	"github.com/coder/websocket"
 	"github.com/zeromicro/go-zero/core/logc"
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // Frame handlers for client-originated WebSocket frames.
 
 // handleFrame processes a single binary protobuf frame.
 func (h *WsHandler) handleFrame(ctx context.Context, conn *websocket.Conn, data []byte) error {
-	tracer := otel.Tracer("github.com/hellopoisonx/aim/app/gateway/api")
-	ctx, span := tracer.Start(ctx, "ws.handle_frame")
-	defer span.End()
-
-	// Decode the frame
 	frame, err := ws.DecodeFrame(data)
 	if err != nil {
+		_, span := startSpan(ctx, "ws.handle_frame")
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
+		span.End()
+
 		return err
 	}
 
-	span.SetAttributes(attribute.String("ws.frame_type", frame.GetType().String()))
+	// 请求帧可携带 W3C trace context：把本帧的 span 挂到客户端 trace 下，
+	// 下游 gRPC / MQ 调用自然沿用同一个 trace。格式非法时 Extract 会忽略。
+	ctx = sharedtracing.ExtractTraceContext(ctx, sharedtracing.TraceContextFields{
+		TraceParent: frame.GetTraceparent(),
+		TraceState:  frame.GetTracestate(),
+	})
+	ctx = withClientFrame(ctx, frame.GetSeq(), frame.GetTraceId())
+
+	ctx, span := startSpan(ctx, "ws.handle_frame",
+		trace.WithAttributes(attribute.String("ws.frame_type", frame.GetType().String())))
+	defer span.End()
 
 	switch frame.GetType() {
 	case pb.FrameType_FRAME_TYPE_HEARTBEAT:
@@ -55,8 +64,7 @@ func (h *WsHandler) handleFrame(ctx context.Context, conn *websocket.Conn, data 
 // The proto says ClientAck.ack_seq matches the server seq, so the gateway only
 // needs to advance LastAckedSeq for the connection. No SERVER_ACK is returned.
 func (h *WsHandler) handleClientAck(ctx context.Context, frame *pb.WsFrame) error {
-	tracer := otel.Tracer("github.com/hellopoisonx/aim/app/gateway/api")
-	ctx, span := tracer.Start(ctx, "ws.handle_client_ack")
+	ctx, span := startSpan(ctx, "ws.handle_client_ack")
 	defer span.End()
 
 	payload, err := ws.DecodePayload(frame)
@@ -94,8 +102,7 @@ func (h *WsHandler) handleClientAck(ctx context.Context, frame *pb.WsFrame) erro
 // HeartbeatPayload.last_seq 推进 LastAckedSeq + 补发 pending 队列中
 // seq > last_seq 的可重放帧。
 func (h *WsHandler) handleHeartbeat(ctx context.Context, conn *websocket.Conn, frame *pb.WsFrame) error {
-	tracer := otel.Tracer("github.com/hellopoisonx/aim/app/gateway/api")
-	ctx, span := tracer.Start(ctx, "ws.handle_heartbeat")
+	ctx, span := startSpan(ctx, "ws.handle_heartbeat")
 	defer span.End()
 
 	identity, hasIdentity := authctx.IdentityFromContext(ctx)

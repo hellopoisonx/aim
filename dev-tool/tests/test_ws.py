@@ -189,10 +189,12 @@ class WsTests(unittest.TestCase):
         frame.type = ws_pb2.FRAME_TYPE_PUSH_MESSAGE
         frame.seq = 5
         frame.payload = payload.SerializeToString()
+        frame.trace_id = "a" * 32
         client._on_message(None, frame.SerializeToString())
         self.assertEqual(len(client.frames), 1)
         received = client.wait_for_frame(frame_type="PUSH_MESSAGE", timeout=0.2)
         self.assertEqual(received.seq, 5)
+        self.assertEqual(received.trace_id, "a" * 32)
         self.assertEqual(received.payload.content, "pushed 13800138000")
         self.assertEqual(received.payload_dict["client_msg_id"], "cid-9")
         self.assertIsNotNone(received.step_id)
@@ -210,6 +212,7 @@ class WsTests(unittest.TestCase):
             record["response_summary"]["frame_type"], "FRAME_TYPE_PUSH_MESSAGE"
         )
         self.assertEqual(record["response_summary"]["seq"], 5)
+        self.assertEqual(record["trace_id"], "a" * 32)
         dumped = json.dumps(record, ensure_ascii=False)
         self.assertNotIn("13800138000", dumped)
         self.assertIn("<REDACTED>", dumped)
@@ -329,7 +332,15 @@ class WsTests(unittest.TestCase):
                 client.handshake_response_headers["tracestate"], "vendor=aim"
             )
             client.send_message(1, "hi")
-            self.assertIsNone(recorder.records[-1]["trace_id"])
+            send_record = recorder.records[-1]
+            self.assertEqual(send_record["trace_id"], root.trace_id)
+            sent_frame = ws_pb2.WsFrame()
+            sent_frame.ParseFromString(app.sent[-1])
+            self.assertTrue(
+                sent_frame.traceparent.startswith(f"00-{root.trace_id}-")
+            )
+            self.assertNotEqual(sent_frame.traceparent.split("-")[2], root.span_id)
+            self.assertEqual(sent_frame.tracestate, "vendor=aim")
             client.disconnect()
 
         with mock.patch.object(websocket, "WebSocketApp", _FakeWebSocketApp):

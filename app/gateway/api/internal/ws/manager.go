@@ -17,6 +17,11 @@ import (
 
 // Connection represents a single WebSocket connection with its context.
 type Connection struct {
+	// ID uniquely identifies this connection across the gateway fleet; it is
+	// stamped on every span/log produced for frames on this connection so
+	// traces of one long-lived WebSocket session can be aggregated even when
+	// each frame is its own trace.
+	ID       string
 	Identity authctx.Identity
 	Cancel   context.CancelFunc
 	Conn     *websocket.Conn

@@ -12,6 +12,7 @@ import (
 	wspb "github.com/hellopoisonx/aim/shared/proto/ws/pb"
 
 	"github.com/coder/websocket"
+	"github.com/google/uuid"
 	"github.com/zeromicro/go-zero/core/logc"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -46,6 +47,7 @@ func (r writeRequest) complete(err error) {
 
 func newConnection(identity authctx.Identity, conn *websocket.Conn, cancel context.CancelFunc, lastSeen int64) *Connection {
 	connection := &Connection{
+		ID:       uuid.NewString(),
 		Identity: identity,
 		Cancel:   cancel,
 		Conn:     conn,
@@ -150,6 +152,8 @@ func (c *Connection) writeQueuedFrame(ctx context.Context, frame *wspb.WsFrame) 
 	if frame.GetSeq() == 0 {
 		frame.Seq = c.nextServerSeq()
 	}
+
+	StampTraceID(ctx, frame)
 
 	data, err := EncodeFrame(frame)
 	if err != nil {
@@ -565,7 +569,10 @@ func (c *Connection) WriteFrame(ctx context.Context, frameType wspb.FrameType, p
 
 	tracer := otel.Tracer("github.com/hellopoisonx/aim/app/gateway/api")
 	ctx, span := tracer.Start(ctx, "ws.write_frame",
-		trace.WithAttributes(attribute.String("ws.frame_type", frameType.String())),
+		trace.WithAttributes(
+			attribute.String("ws.frame_type", frameType.String()),
+			attribute.String("ws.connection_id", c.ID),
+		),
 		trace.WithSpanKind(trace.SpanKindInternal),
 	)
 	defer span.End()

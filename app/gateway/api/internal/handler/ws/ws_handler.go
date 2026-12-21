@@ -106,6 +106,10 @@ func (h *WsHandler) ServeWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
+	if entry, err := h.manager.Get(identity); err == nil {
+		ctx = withConnectionID(ctx, entry.ID)
+	}
+
 	if presResult != nil && presResult.Switched && h.srv.PresencePub != nil {
 		if err := h.srv.PresencePub.PublishPresence(ctx, identity.UserID, presResult.Status); err != nil {
 			logc.Alert(ctx, fmt.Sprintf("failed to publish presence event on register: %v", err))

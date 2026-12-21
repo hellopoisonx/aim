@@ -19,6 +19,7 @@ import (
 	wspb "github.com/hellopoisonx/aim/shared/proto/ws/pb"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
@@ -895,4 +896,47 @@ func TestDeliverLocalCursorWithoutLocalConnectionsIsNotAnError(t *testing.T) {
 
 	err := server.DeliverLocalCursor(context.Background(), &wspb.PushTimelineCursorPayload{ConversationId: 1}, []int64{42}, 7, "device-a")
 	require.NoError(t, err)
+}
+
+func TestConnectionWriteFrameCarriesConnectionIDAndTraceID(t *testing.T) {
+	t.Parallel()
+
+	env := setupGatewayTest(t)
+	t.Cleanup(env.cleanup)
+
+	userID := int64(32345)
+	deviceID := "trace-device"
+	wsServer := newWSTestServer(t, env.manager, userID, deviceID)
+	t.Cleanup(wsServer.close)
+
+	conn, err := wsServer.dialWebSocket("test-token")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close(websocket.StatusNormalClosure, "test done") })
+
+	require.NoError(t, waitForRegistration(env.manager, userID, 500*time.Millisecond))
+
+	entry, err := env.manager.Get(authctx.Identity{UserID: userID, DeviceID: deviceID})
+	require.NoError(t, err)
+	require.NotEmpty(t, entry.ID)
+
+	traceID, err := trace.TraceIDFromHex("4bf92f3577b34da6a3ce929d0e0e4736")
+	require.NoError(t, err)
+	spanID, err := trace.SpanIDFromHex("00f067aa0ba902b7")
+	require.NoError(t, err)
+
+	ctx := trace.ContextWithSpanContext(context.Background(), trace.NewSpanContext(trace.SpanContextConfig{
+		TraceID:    traceID,
+		SpanID:     spanID,
+		TraceFlags: trace.FlagsSampled,
+	}))
+
+	require.NoError(t, entry.WriteFrame(ctx, wspb.FrameType_FRAME_TYPE_PUSH_PRESENCE, &wspb.PushPresencePayload{
+		UserId: userID,
+		Status: "online",
+	}))
+
+	frame, err := readFrame(context.Background(), conn)
+	require.NoError(t, err)
+	require.Equal(t, wspb.FrameType_FRAME_TYPE_PUSH_PRESENCE, frame.GetType())
+	require.Equal(t, "4bf92f3577b34da6a3ce929d0e0e4736", frame.GetTraceId())
 }

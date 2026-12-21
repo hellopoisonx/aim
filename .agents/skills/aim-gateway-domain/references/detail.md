@@ -33,6 +33,7 @@
 - 目录结构决策：gateway 作为 go-zero API 服务保留 `app/gateway/api` 布局；auth/core/logic 作为 go-zero RPC 服务保留 `app/{module}/rpc` 布局。不要为了“统一”机械搬迁 `api/`/`rpc/`，新增 REST handler/logic 应按 `gateway.api` 的 `group` 生成到对应分组目录（如 `internal/handler/users`、`internal/logic/users`）。
 - go-zero OTel/Tempo：`app/gateway/api/etc/gateway-api.yaml` 的顶层 `Telemetry` 块覆盖 REST 服务，`GatewayRpc.Telemetry` 块覆盖 GatewayService RPC 服务；两者均使用 `Batcher: otlphttp`、`Endpoint: tempo:4318`、`OtlpHttpPath: /v1/traces`。REST 依赖 `rest.RestConf` 内嵌的 `service.ServiceConf.Telemetry` 自动启动 trace agent，GatewayService 依赖 `zrpc.RpcServerConf.Telemetry` 自动接入 go-zero RPC tracing interceptor。
 - go-zero Prometheus：YAML 中 `Prometheus` 配置块（`Host: 0.0.0.0`、`Port: 9191`、`Path: /metrics`）由 `rest.RestConf` / `zrpc.RpcServerConf` 自动启动独立 HTTP server。REST/RPC middleware 默认开启，自动采集请求 QPS、延迟、错误率等指标。Grafana 仪表盘见 `deploy/grafana/dashboards/`。
+- WebSocket 帧级追踪：`app/gateway/api/internal/handler/ws/tracing.go` 用 ctx 携带 `ws.connection_id`/`ws.client_seq`/`ws.client_trace_id` 并在 `startSpan` 中统一附加；`handleFrame` 从帧的 `traceparent`/`tracestate` 提取父 span（`app/shared/tracing.ExtractTraceContext`）后再建 `ws.handle_frame`，因此每帧独立成链但可挂到客户端 trace；出站帧在 `ws.writeQueuedFrame`/`writeFrame` 通过 `ws.StampTraceID` 回写 `trace_id`（已有时保留，支持心跳重放帧）。握手 HTTP span 由 `DetachSpanContext` 主动断开，不参与帧 span 父子关系。
 - Core → GatewayService 的客户端位于 `app/core/rpc/internal/rpc/gateway_client.go`，不是 go-zero `zrpc` client；该 raw gRPC client 必须保留自定义 unary interceptor 注入 W3C trace metadata，使 `core.rocketmq.delivery.consume` 后续的 `PushMessage` 调用能进入 GatewayService trace。
 
 ### 闭环边界

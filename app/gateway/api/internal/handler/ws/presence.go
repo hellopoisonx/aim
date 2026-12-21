@@ -16,7 +16,6 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/zeromicro/go-zero/core/logc"
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 )
@@ -25,8 +24,7 @@ import (
 
 // handleTyping publishes a typing notice for fan-out by core.
 func (h *WsHandler) handleTyping(ctx context.Context, conn *websocket.Conn, frame *pb.WsFrame) error {
-	tracer := otel.Tracer("github.com/hellopoisonx/aim/app/gateway/api")
-	ctx, span := tracer.Start(ctx, "ws.handle_typing")
+	ctx, span := startSpan(ctx, "ws.handle_typing")
 	defer span.End()
 
 	payload, err := ws.DecodePayload(frame)
@@ -88,8 +86,7 @@ func (h *WsHandler) handleTyping(ctx context.Context, conn *websocket.Conn, fram
 // A SERVER_ACK is sent reflecting the upsert result. The fan-out push is
 // best-effort and does not block the ack.
 func (h *WsHandler) handleReadReceipt(ctx context.Context, conn *websocket.Conn, frame *pb.WsFrame) error {
-	tracer := otel.Tracer("github.com/hellopoisonx/aim/app/gateway/api")
-	ctx, span := tracer.Start(ctx, "ws.handle_read_receipt")
+	ctx, span := startSpan(ctx, "ws.handle_read_receipt")
 	defer span.End()
 
 	payload, err := ws.DecodePayload(frame)

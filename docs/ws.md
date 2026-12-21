@@ -40,6 +40,9 @@ message WsFrame {
   int64 seq = 2;          // 序列号
   bytes payload = 3;      // 按 type 反序列化
   int64 timestamp = 4;    // Unix milliseconds
+  string traceparent = 5; // W3C traceparent（客户端 → 网关请求帧可选携带）
+  string tracestate = 6;  // W3C tracestate
+  string trace_id = 7;    // 链路 id：响应/推送帧由网关回写；请求帧可由客户端填入自有值
 }
 ```
 
@@ -52,6 +55,14 @@ message WsFrame {
   - WebSocket handler 主动写出的 `SERVER_ACK` / `TOKEN_EXPIRED` 使用服务端本地单调 `seq`。
   - 通过内部 `GatewayService` gRPC 写出的推送帧会先以 `seq=0` 作为“待分配”哨兵，实际写出前由 per-connection writer 补齐为正数；客户端仍应兼容历史版本或异常实现中的 `seq=0`，可只对 `seq>0` 的服务端帧发送 `FRAME_TYPE_ACK`。
   - gateway 维护 per-connection `LastAckedSeq` 与短 TTL L1 pending 队列；客户端 `FRAME_TYPE_ACK.ack_seq` 或 `HeartbeatPayload.last_seq` 会推进该游标并清理已确认 pending 帧。该游标面向服务端白名单 pending 推送帧，客户端不要用心跳 ACK 等非 pending 帧的 `seq` 越过尚未处理的 pending 帧。
+
+### 2.2 链路追踪
+
+- 网关为每个收到的帧建立独立的 `ws.handle_frame` span（按帧类型再建 `ws.handle_send_message` / `ws.handle_typing` / `ws.handle_read_receipt` / `ws.handle_heartbeat` / `ws.handle_client_ack` 子 span），写回帧时建 `ws.write_frame` span。`/ws` 握手 HTTP span 不参与父子关系，连接建立后即被 detach。
+- 请求帧可选携带 W3C `traceparent` / `tracestate`：网关提取后把该帧的 span 挂到客户端 trace 下，下游 gRPC / RocketMQ 继续沿用同一 trace。格式非法或缺失时忽略，该帧自成 root trace（兼容旧客户端）。
+- 网关在响应帧与推送帧上回写产生该帧的 `trace_id`；客户端可将它写入日志或与自身请求记录对齐。请求帧里的 `trace_id` 由客户端自行填写，网关只读取并以 `ws.client_trace_id` 属性记录，不覆盖。
+- 所有帧 span 统一带 `ws.connection_id`（连接级唯一 id，跨帧稳定）、`ws.client_seq`（客户端帧 `seq`）与 `ws.client_trace_id`（客户端填入的 `trace_id`，若有），用于在 Tempo 中按连接聚合一条长连接的全部帧。
+- 采样：网关使用 go-zero 的 `ParentBased` 采样器，客户端 `traceparent` 的 sampled flag 决定该帧链路是否记录。
 
 ## 3. 帧类型总览
 

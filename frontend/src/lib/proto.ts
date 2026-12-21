@@ -34,6 +34,11 @@ export interface WsFrame {
   seq: number
   payload: Uint8Array
   timestamp: number
+  /** W3C trace context carried by client → gateway frames. */
+  traceparent?: string
+  tracestate?: string
+  /** Gateway → client echo of the trace that produced the frame. */
+  trace_id?: string
 }
 
 export interface SendMessagePayload {
@@ -297,6 +302,9 @@ export function encodeWsFrame(frame: WsFrame): Uint8Array<ArrayBuffer> {
   w.writeInt64Field(2, frame.seq)
   w.writeBytesField(3, frame.payload)
   w.writeInt64Field(4, frame.timestamp)
+  if (frame.traceparent) w.writeStringField(5, frame.traceparent)
+  if (frame.tracestate) w.writeStringField(6, frame.tracestate)
+  if (frame.trace_id) w.writeStringField(7, frame.trace_id)
   return w.finish()
 }
 
@@ -318,6 +326,12 @@ export function decodeWsFrame(buf: Uint8Array): WsFrame {
       frame.payload = r.readBytes()
     } else if (fieldNumber === 4 && wireType === 0) {
       frame.timestamp = r.readInt64()
+    } else if (fieldNumber === 5 && wireType === 2) {
+      frame.traceparent = r.readString()
+    } else if (fieldNumber === 6 && wireType === 2) {
+      frame.tracestate = r.readString()
+    } else if (fieldNumber === 7 && wireType === 2) {
+      frame.trace_id = r.readString()
     } else {
       r.skip(wireType)
     }

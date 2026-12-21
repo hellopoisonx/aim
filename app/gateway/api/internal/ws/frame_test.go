@@ -1,6 +1,7 @@
 package ws_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/hellopoisonx/aim/shared/proto/ws/pb"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -246,4 +248,38 @@ func TestBuildFrameTimestamp(t *testing.T) {
 
 	assert.GreaterOrEqual(t, frame.GetTimestamp(), before)
 	assert.LessOrEqual(t, frame.GetTimestamp(), after)
+}
+
+func TestStampTraceID(t *testing.T) {
+	t.Parallel()
+
+	traceID, err := trace.TraceIDFromHex("4bf92f3577b34da6a3ce929d0e0e4736")
+	require.NoError(t, err)
+	spanID, err := trace.SpanIDFromHex("00f067aa0ba902b7")
+	require.NoError(t, err)
+
+	ctx := trace.ContextWithSpanContext(context.Background(), trace.NewSpanContext(trace.SpanContextConfig{
+		TraceID:    traceID,
+		SpanID:     spanID,
+		TraceFlags: trace.FlagsSampled,
+	}))
+
+	// 空 trace_id 的帧取当前 span 的 trace id
+	frame := ws.BuildFrame(pb.FrameType_FRAME_TYPE_HEARTBEAT, 1, nil)
+	ws.StampTraceID(ctx, frame)
+	assert.Equal(t, "4bf92f3577b34da6a3ce929d0e0e4736", frame.GetTraceId())
+
+	// 已有 trace_id 的帧（如重放帧）保持不变
+	existing := ws.BuildFrame(pb.FrameType_FRAME_TYPE_HEARTBEAT, 2, nil)
+	existing.TraceId = "11111111111111111111111111111111"
+	ws.StampTraceID(ctx, existing)
+	assert.Equal(t, "11111111111111111111111111111111", existing.GetTraceId())
+
+	// 无活跃 span 时不写入
+	plain := ws.BuildFrame(pb.FrameType_FRAME_TYPE_HEARTBEAT, 3, nil)
+	ws.StampTraceID(context.Background(), plain)
+	assert.Empty(t, plain.GetTraceId())
+
+	// nil 帧不 panic
+	ws.StampTraceID(ctx, nil)
 }

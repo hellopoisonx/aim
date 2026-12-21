@@ -11,7 +11,6 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/zeromicro/go-zero/core/logc"
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
@@ -21,13 +20,14 @@ import (
 
 // writeFrame writes a WsFrame to the WebSocket connection with a 5s timeout.
 func (h *WsHandler) writeFrame(ctx context.Context, conn *websocket.Conn, frame *pb.WsFrame) error {
-	tracer := otel.Tracer("github.com/hellopoisonx/aim/app/gateway/api")
-	ctx, span := tracer.Start(
+	ctx, span := startSpan(
 		ctx, "ws.write_frame",
 		trace.WithAttributes(attribute.String("ws.frame_type", frame.GetType().String())),
 		trace.WithSpanKind(trace.SpanKindInternal),
 	)
 	defer span.End()
+
+	ws.StampTraceID(ctx, frame)
 
 	if identity, ok := authctx.IdentityFromContext(ctx); ok {
 		entry, err := h.manager.Get(identity)

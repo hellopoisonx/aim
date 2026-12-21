@@ -62,6 +62,16 @@ message WsFrame {
   int64 seq = 2;
   bytes payload = 3;
   int64 timestamp = 4;
+
+  // 链路追踪（W3C Trace Context）。
+  // 客户端 → 网关：请求帧可携带 traceparent/tracestate，网关据此把本帧的
+  // span 挂到客户端 trace 下并继续向下游传播。
+  // 网关 → 客户端：响应/推送帧回写产生该帧的 trace_id，便于客户端日志与
+  // 服务端链路对齐。trace_id 也可由客户端在请求帧填入自有链路 id，网关只
+  // 读取不覆盖。
+  string traceparent = 5;
+  string tracestate = 6;
+  string trace_id = 7;
 }
 
 // ============================================================

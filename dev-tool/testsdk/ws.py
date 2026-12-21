@@ -106,6 +106,10 @@ class ReceivedFrame:
     def type(self) -> int:
         return self.frame_type
 
+    @property
+    def trace_id(self) -> str | None:
+        return getattr(self.frame, "trace_id", "") or None
+
 
 def _frame_type_matches(received: ReceivedFrame, wanted: Any) -> bool:
     if wanted is None:
@@ -324,6 +328,7 @@ class WsClient:
                     frame_type=received.frame_name,
                     frame_seq=received.seq,
                     payload=payload_dict,
+                    trace_id=received.trace_id,
                 )
                 received.step_id = step.get("seq")
             if self.on_frame is not None:
@@ -365,6 +370,15 @@ class WsClient:
         payload_bytes, payload_dict = self._serialize_payload(payload_msg)
         if payload_bytes:
             frame.payload = payload_bytes
+        frame_trace_id: str | None = None
+        if self.propagate_trace:
+            base_context = self.trace_context or self.recorder.current_trace_context()
+            if base_context is not None:
+                request_context = base_context.child()
+                frame.traceparent = request_context.traceparent
+                if request_context.tracestate:
+                    frame.tracestate = request_context.tracestate
+                frame_trace_id = request_context.trace_id
         data = frame.SerializeToString()
         name = frame_type_name(int(frame_type))
         started = time.perf_counter()
@@ -382,6 +396,7 @@ class WsClient:
                 duration_ms=elapsed_ms,
                 ok=False,
                 error=error_text,
+                trace_id=frame_trace_id,
             )
             raise WsConnectionError(error_text) from exc
         elapsed_ms = (time.perf_counter() - started) * 1000.0
@@ -393,6 +408,7 @@ class WsClient:
                 frame_seq=frame.seq,
                 payload=payload_dict,
                 duration_ms=elapsed_ms,
+                trace_id=frame_trace_id,
             )
         return int(frame.seq)
 

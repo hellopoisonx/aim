@@ -16,7 +16,6 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/zeromicro/go-zero/core/logc"
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
@@ -25,8 +24,7 @@ import (
 // Message-frame handling and SERVER_ACK construction.
 
 func (h *WsHandler) handleSendMessage(ctx context.Context, conn *websocket.Conn, frame *pb.WsFrame) error {
-	tracer := otel.Tracer("github.com/hellopoisonx/aim/app/gateway/api")
-	ctx, span := tracer.Start(ctx, "ws.handle_send_message")
+	ctx, span := startSpan(ctx, "ws.handle_send_message")
 	defer span.End()
 
 	// Decode payload first (before any connection writes)

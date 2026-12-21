@@ -48,6 +48,14 @@ shared/proto/
   - `5` = `updated_at`（毫秒）
 - `ws.FrameType` 枚举：客户端→网关使用 `FRAME_TYPE_READ_RECEIPT (4)`；网关→客户端使用 `FRAME_TYPE_PUSH_READ_RECEIPT (109)`。`ReadReceiptPayload` 字段为 `conversation_id`、`last_msg_id`；`PushReadReceiptPayload` 字段为 `conversation_id`、`user_id`、`last_read_message_id`、`updated_at`。
 
+### WS 帧链路追踪字段
+
+- `WsFrame` 字段：`5 = traceparent`、`6 = tracestate`、`7 = trace_id`。
+- 客户端 → 网关：请求帧可携带 W3C `traceparent` / `tracestate`；网关据此把该帧 span 挂到客户端 trace 下并继续向下游传播。缺失或非法时退化为每帧独立 root trace。
+- 网关 → 客户端：响应/推送帧回写产生该帧的 `trace_id`；客户端在请求帧中填入的 `trace_id` 只作为 `ws.client_trace_id` 属性记录，网关回写时使用自身 trace id。
+- 网关帧 span 统一带 `ws.connection_id`（连接级稳定 id）、`ws.client_seq`、`ws.client_trace_id`，用于按连接聚合长连接上的所有帧（帧与帧之间 trace 不连续）。
+- 不要用 `trace_id` 字段替代 `WsFrame.seq` / `client_msg_id` 做业务幂等或 ACK 关联。
+
 ### 向后兼容规则
 
 - 服务端 `PushPresence` 收到 `target_user_id == 0` 时，自动回退到 `user_id` 寻址连接，保证旧版 caller（未设置 `target_user_id` 的 core 部署）行为不变。

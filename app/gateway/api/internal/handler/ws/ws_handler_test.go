@@ -430,6 +430,156 @@ func TestServeWSDetachesFrameSpansFromUpgradeSpan(t *testing.T) {
 	require.NotEmpty(t, wsSpanNames)
 }
 
+func TestServeWSFrameTracePropagation(t *testing.T) {
+	spans := tracetest.NewSpanRecorder()
+	tp := tracesdk.NewTracerProvider(tracesdk.WithSpanProcessor(spans))
+	prev := otel.GetTracerProvider()
+
+	otel.SetTracerProvider(tp)
+	t.Cleanup(func() {
+		otel.SetTracerProvider(prev)
+		require.NoError(t, tp.Shutdown(context.Background()))
+	})
+
+	serverCtx := newTestServiceContext(t)
+	handler := NewWsHandler(serverCtx, wsmanager.NewManager())
+	server := httptest.NewServer(http.HandlerFunc(handler.ServeWS))
+	t.Cleanup(server.Close)
+
+	token, _, err := jwt.NewManager(serverCtx.Config.Auth.AccessSecret).GenerateAccessToken(42, "desktop-1")
+	require.NoError(t, err)
+
+	ctx := context.Background()
+	conn, _, err := dialTestWebSocket(ctx, server.URL, token)
+	require.NoError(t, err)
+
+	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "test complete") }()
+
+	const (
+		clientTraceID = "4bf92f3577b34da6a3ce929d0e0e4736"
+		clientSpanID  = "00f067aa0ba902b7"
+	)
+
+	payload, err := wsmanager.EncodePayload(&pb.HeartbeatPayload{LastSeq: 7})
+	require.NoError(t, err)
+
+	frame := wsmanager.BuildFrame(pb.FrameType_FRAME_TYPE_HEARTBEAT, 21, payload)
+	frame.Traceparent = "00-" + clientTraceID + "-" + clientSpanID + "-01"
+	data, err := wsmanager.EncodeFrame(frame)
+	require.NoError(t, err)
+	require.NoError(t, conn.Write(ctx, websocket.MessageBinary, data))
+
+	_, ackData, err := conn.Read(ctx)
+	require.NoError(t, err)
+
+	ackFrame, err := wsmanager.DecodeFrame(ackData)
+	require.NoError(t, err)
+	require.Equal(t, pb.FrameType_FRAME_TYPE_SERVER_ACK, ackFrame.GetType())
+	// 响应帧回写产生该帧的 trace_id
+	require.Equal(t, clientTraceID, ackFrame.GetTraceId())
+
+	require.Eventually(t, func() bool {
+		var frameSpan, writeSpan bool
+
+		for _, span := range spans.Ended() {
+			switch span.Name() {
+			case "ws.handle_frame":
+				frameSpan = true
+			case "ws.write_frame":
+				writeSpan = true
+			}
+		}
+
+		return frameSpan && writeSpan
+	}, time.Second, 10*time.Millisecond)
+
+	var sawFrameSpan bool
+
+	for _, span := range spans.Ended() {
+		if !strings.HasPrefix(span.Name(), "ws.") {
+			continue
+		}
+
+		require.Equal(t, clientTraceID, span.SpanContext().TraceID().String(),
+			"span %s 应挂在客户端 trace 下", span.Name())
+
+		attrs := map[string]string{}
+		for _, kv := range span.Attributes() {
+			attrs[string(kv.Key)] = kv.Value.Emit()
+		}
+
+		require.NotEmpty(t, attrs["ws.connection_id"], "span %s 缺少 ws.connection_id", span.Name())
+
+		if span.Name() != "ws.handle_frame" {
+			continue
+		}
+
+		sawFrameSpan = true
+		require.Equal(t, clientSpanID, span.Parent().SpanID().String())
+		require.Equal(t, clientTraceID, span.Parent().TraceID().String())
+		require.Equal(t, "21", attrs["ws.client_seq"])
+		require.Equal(t, pb.FrameType_FRAME_TYPE_HEARTBEAT.String(), attrs["ws.frame_type"])
+	}
+
+	require.True(t, sawFrameSpan)
+}
+
+func TestServeWSFrameWithoutTraceparentStartsOwnTrace(t *testing.T) {
+	spans := tracetest.NewSpanRecorder()
+	tp := tracesdk.NewTracerProvider(tracesdk.WithSpanProcessor(spans))
+	prev := otel.GetTracerProvider()
+
+	otel.SetTracerProvider(tp)
+	t.Cleanup(func() {
+		otel.SetTracerProvider(prev)
+		require.NoError(t, tp.Shutdown(context.Background()))
+	})
+
+	serverCtx := newTestServiceContext(t)
+	handler := NewWsHandler(serverCtx, wsmanager.NewManager())
+	server := httptest.NewServer(http.HandlerFunc(handler.ServeWS))
+	t.Cleanup(server.Close)
+
+	token, _, err := jwt.NewManager(serverCtx.Config.Auth.AccessSecret).GenerateAccessToken(42, "desktop-1")
+	require.NoError(t, err)
+
+	ctx := context.Background()
+	conn, _, err := dialTestWebSocket(ctx, server.URL, token)
+	require.NoError(t, err)
+
+	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "test complete") }()
+
+	payload, err := wsmanager.EncodePayload(&pb.HeartbeatPayload{LastSeq: 7})
+	require.NoError(t, err)
+
+	frame := wsmanager.BuildFrame(pb.FrameType_FRAME_TYPE_HEARTBEAT, 22, payload)
+	data, err := wsmanager.EncodeFrame(frame)
+	require.NoError(t, err)
+	require.NoError(t, conn.Write(ctx, websocket.MessageBinary, data))
+
+	_, ackData, err := conn.Read(ctx)
+	require.NoError(t, err)
+
+	ackFrame, err := wsmanager.DecodeFrame(ackData)
+	require.NoError(t, err)
+	require.Equal(t, pb.FrameType_FRAME_TYPE_SERVER_ACK, ackFrame.GetType())
+	require.NotEmpty(t, ackFrame.GetTraceId(), "没有客户端 trace context 时网关仍应回写自有 trace_id")
+
+	require.Eventually(t, func() bool {
+		for _, span := range spans.Ended() {
+			if span.Name() == "ws.handle_frame" {
+				// 旧客户端不带 traceparent：每帧自成 root trace
+				require.False(t, span.Parent().IsValid())
+				require.Equal(t, ackFrame.GetTraceId(), span.SpanContext().TraceID().String())
+
+				return true
+			}
+		}
+
+		return false
+	}, time.Second, 10*time.Millisecond)
+}
+
 func TestHandleSendMessageRejectsInvalidPayload(t *testing.T) {
 	t.Parallel()
 
