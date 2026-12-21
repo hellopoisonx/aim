@@ -41,6 +41,7 @@ from testsdk import (  # noqa: E402
     TokenBucket,
     UserSendPacer,
     ensure_api_ok,
+    histogram_counts,
     latency_stats,
 )
 
@@ -292,6 +293,9 @@ class StageResult:
     visible_ms: Dict[str, float] = field(default_factory=dict)
     push_ms: Dict[str, float] = field(default_factory=dict)
     pull_ms: Dict[str, float] = field(default_factory=dict)
+    visible_histogram: Dict[str, int] = field(default_factory=dict)
+    push_histogram: Dict[str, int] = field(default_factory=dict)
+    pull_histogram: Dict[str, int] = field(default_factory=dict)
     pull_count: int = 0
     pull_msgs: int = 0
     pull_per_msg: float = 0.0
@@ -501,6 +505,18 @@ def run_stage(
     res.visible_ms = latency_stats(summary["visible_lats"])
     res.push_ms = latency_stats(summary["push_lats"] or summary["cursor_lats"])
     res.pull_ms = latency_stats(summary["pull_lats"])
+    res.visible_histogram = histogram_counts(
+        [sample * 1000 for sample in summary["visible_lats"]]
+    )
+    res.push_histogram = histogram_counts(
+        [
+            sample * 1000
+            for sample in (summary["push_lats"] or summary["cursor_lats"])
+        ]
+    )
+    res.pull_histogram = histogram_counts(
+        [sample * 1000 for sample in summary["pull_lats"]]
+    )
     res.pull_count = summary["pull_count"]
     res.pull_msgs = summary["pull_msgs"]
     res.pull_per_msg = (

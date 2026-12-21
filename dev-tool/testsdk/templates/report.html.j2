@@ -41,6 +41,12 @@ pre.curl { background: rgba(9, 105, 218, .08); }
 table.compact th, table.compact td { padding: 4px 6px; font-size: 12px; }
 table.compact pre { max-height: 120px; }
 .run-error { color: var(--fail); font-weight: 600; margin-bottom: 12px; }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
+.chart-card { border: 1px solid var(--border); border-radius: 8px; padding: 12px; overflow: hidden; }
+.chart-card h3 { font-size: 14px; margin-bottom: 4px; }
+.chart-subtitle { font-size: 12px; margin: 0 0 8px; }
+.chart-body svg { width: 100%; height: auto; }
+@media (max-width: 640px) { .charts { grid-template-columns: 1fr; } }
 tr.hidden { display: none; }
 </style>
 </head>
@@ -63,6 +69,20 @@ tr.hidden { display: none; }
   <div class="card"><div class="label">Steps</div><div class="value">{{ stats.steps_total }}</div></div>
   <div class="card"><div class="label">Failed cases</div><div class="value">{{ stats.failed_cases }}</div></div>
 </div>
+{% if charts %}
+<section id="charts">
+  <h2>统计图</h2>
+  <div class="charts">
+    {% for chart in charts %}
+    <article class="chart-card">
+      <h3>{{ chart.title }}</h3>
+      {% if chart.subtitle %}<p class="muted chart-subtitle">{{ chart.subtitle }}</p>{% endif %}
+      <div class="chart-body">{{ chart.svg | chart_svg }}</div>
+    </article>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
 <section id="failures">
   <h2>Failures</h2>
   {% if not failed_cases %}

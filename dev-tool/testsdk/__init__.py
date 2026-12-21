@@ -23,6 +23,7 @@ from .bench import (
     percentile,
     save_report,
 )
+from .charts import histogram_counts
 from .config import SDKConfig
 from .context import TestContext
 from .errors import SdkApiError, ensure_api_ok
@@ -111,6 +112,7 @@ __all__ = [
     "decode_payload",
     "ensure_api_ok",
     "ensure_redacted_text",
+    "histogram_counts",
     "extract_trace_id",
     "frame_type_name",
     "is_sensitive_key",

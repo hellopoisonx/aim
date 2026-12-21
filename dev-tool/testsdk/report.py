@@ -16,6 +16,8 @@ from urllib.parse import urlsplit
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
 from markupsafe import Markup
 
+from .charts import build_charts
+
 TEMPLATE_DIR = Path(__file__).resolve().parent / "templates"
 TEMPLATE_NAME = "report.html.j2"
 
@@ -303,6 +305,7 @@ def _template_env() -> Environment:
     env.filters["check_ratio"] = _check_ratio
     env.filters["root_cause"] = _case_root_cause
     env.filters["case_steps"] = _case_steps
+    env.filters["chart_svg"] = lambda value: Markup(value or "")
     return env
 
 
@@ -346,4 +349,5 @@ def build_report_html(payload: dict[str, Any]) -> str:
         statuses=statuses,
         kinds=kinds,
         mermaid=build_mermaid_diagram(payload),
+        charts=build_charts(payload),
     )

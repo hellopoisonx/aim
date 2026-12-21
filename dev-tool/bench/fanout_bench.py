@@ -47,6 +47,7 @@ from testsdk import (  # noqa: E402
     TokenBucket,
     UserSendPacer,
     WsConnectionError,
+    histogram_counts,
     latency_stats,
 )
 
@@ -181,6 +182,8 @@ class StageResult:
     delivery_ratio: float = 0.0
     latency_ms: Dict[str, float] = field(default_factory=dict)
     fanout_ms: Dict[str, float] = field(default_factory=dict)
+    latency_histogram: Dict[str, int] = field(default_factory=dict)
+    fanout_histogram: Dict[str, int] = field(default_factory=dict)
     send_duration_s: float = 0.0
     total_duration_s: float = 0.0
     msg_per_s: float = 0.0
@@ -338,6 +341,12 @@ def run_stage(
     )
     res.latency_ms = latency_stats(delivery_lats)
     res.fanout_ms = latency_stats(fanout_lats)
+    res.latency_histogram = histogram_counts(
+        [sample * 1000 for sample in delivery_lats]
+    )
+    res.fanout_histogram = histogram_counts(
+        [sample * 1000 for sample in fanout_lats]
+    )
     res.send_duration_s = send_t1 - send_t0
     res.total_duration_s = time.time() - stage_t0
     res.msg_per_s = sent_ok / res.send_duration_s if res.send_duration_s > 0 else 0.0

@@ -11,7 +11,7 @@
 |------|------|
 | `trace.jsonl` | 每行一步（HTTP / WS / 自定义 step / 断言），固定包含 `method`、`url`、`status`、`duration_ms`、`request_summary`、`response_summary`、`trace_id`、`state_diff`，另含 `seq`、`ts`、`case`、`kind`、`ok`、`error` 等 |
 | `summary.md` | 运行统计、用例表、失败用例根因摘要、失败证据与可复现 curl；存在链路调用（同用例 ≥2 次调用或带 `trace_id`）时生成 Mermaid 时序图 |
-| `report.html` | 自包含单文件报告，内联 CSS/JS，可按状态码、接口、最小/最大耗时、类型筛选步骤表；由 Jinja2 模板 `dev-tool/testsdk/templates/report.html.j2` 渲染 |
+| `report.html` | 自包含单文件报告，内联 CSS/JS，可按状态码、接口、最小/最大耗时、类型筛选步骤表；含"统计图"区块（内联 SVG 柱状图/折线图/环形图，见下文"报告统计图"）；由 Jinja2 模板 `dev-tool/testsdk/templates/report.html.j2` 渲染 |
 
 `TestRun` 支持上下文管理器，用例异常或运行崩溃时也会自动产出三件产物。
 
@@ -207,3 +207,18 @@ cd dev-tool
   - `case_steps`：按 `trace_seq_start/end` 或用例名挑出该用例的步骤记录。
 - `summary.md` 仍由 `build_summary_markdown(payload)` 纯 Python 拼接，不依赖模板。
 - 修改模板后无需重新生成产物，重新运行一次测试即可验证。
+
+## 报告统计图
+
+`report.html` 的"统计图"区块由 `dev-tool/testsdk/charts.py` 生成，全部是**内联 SVG**，不依赖 CDN 或图表库，保持单文件自包含。
+
+- 渲染入口：`testsdk/charts.py::build_charts(payload)`，结果在 `build_report_html()` 中以 `charts` 变量注入模板；模板用 `chart_svg` 过滤器输出未转义的 SVG。
+- 低层 SVG 构造器：`grouped_bar_chart`（分组柱状）、`horizontal_bar_chart`（横向柱状）、`line_chart`（折线）、`donut_chart`（环形）。
+- 压测（`kind="bench"` 阶段记录）图表：
+  - 各阶段延迟分位对比（p50/p90/p95/p99，取 `latency_ms` / `visible_ms` / `fanout_ms` / `push_ms` / `pull_ms`）。
+  - 各阶段吞吐量（`avg_qps` / `msg_per_s` / `deliveries_per_s` / `visible_per_s` / `push_per_s`）。
+  - 各阶段成功/失败分布（`total_requests`/`success`/`errors`/`sent`/`lost` 等）。
+  - 错误类型分布环形图（`error_types` / `ack_error_types` / `pull_errors`）。
+  - 延迟直方图：读取阶段指标里的 `*_histogram` 计数字典（`latency_histogram` / `visible_histogram` / `push_histogram` / `pull_histogram` / `fanout_histogram`），按 `histogram_counts()` 的桶口径聚合。
+- 端到端步骤（`kind="http"/"ws"`）图表：接口耗时分布、状态码分布、接口平均耗时 Top、调用耗时时间线。
+- 桶口径统一在 `testsdk/charts.py::LATENCY_BUCKETS`（`<5ms … >5s`），压测脚本用 `testsdk.histogram_counts()` 生成同口径计数。

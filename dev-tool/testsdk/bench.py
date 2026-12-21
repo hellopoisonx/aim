@@ -13,6 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from .charts import histogram_counts
 from .config import SDKConfig
 from .redact import Redactor
 from .report import build_report_html, build_summary_markdown
@@ -357,6 +358,9 @@ class ReportPrinter:
             "error_rate": snap.error_rate,
             "avg_qps": snap.qps,
             "latency_ms": snap.latency_stats(),
+            "latency_histogram": histogram_counts(
+                [sample * 1000 for sample in snap.latencies]
+            ),
             "error_types": snap.error_types,
         }
 
