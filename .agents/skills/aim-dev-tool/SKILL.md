@@ -8,13 +8,16 @@ description: AIM 开发测试工具（dev-tool）。Python CLI，覆盖 gateway 
 
 | 工具 | 文件 | 用途 |
 |------|------|------|
-| 功能测试 | `dev-tool/e2e/aim_test.py` | 单端点调试、冒烟测试、交互探索 |
+| 端到端测试 | `dev-tool/e2e/e2e_suite.py` | 基于 SDK 的全量 REST/WS/Bot/附件端到端测试套件（自动产出三件产物） |
+| 功能调试 | `dev-tool/e2e/aim_test.py` | 单端点调试、交互探索（legacy CLI） |
 | 压力测试 | `dev-tool/bench/benchmark.py` | 并发压测、QPS/延迟分布、容量评估 |
 | 写扩散压测 | `dev-tool/bench/fanout_bench.py` | 群规模/并发量阶梯扫描，定位写扩散推送的性能拐点 |
 | 读写混合压测 | `dev-tool/bench/mixed_bench.py` | 大群游标推送 + 时间线拉取的端到端表现，与纯写扩散 A/B 对照 |
 | 基础测试 SDK | `dev-tool/testsdk/` | 接口测试原语：产物/报告、trace、脱敏、状态 diff、断言、REST/WS 客户端、Tempo 查询 |
 | 链路冒烟 | `dev-tool/e2e/ws_trace_smoke.py` | 基于 SDK 的 WS 发送→推送→ACK/已读 trace 关联与 Tempo 校验 |
-两个工具共享 `RESTClient` / `WSClient` / `TokenManager` 和 Protobuf 编解码层。
+| 限流验收 | `dev-tool/e2e/rl_smoke.py` | 基于 SDK 的限流验收测试（T1-T5，自建独立用户池） |
+测试脚本与压测脚本共享 `dev-tool/testsdk` 的 HTTP/WS/账户/指标/报告原语与 Protobuf 编解码层；
+`aim_test.py` 仅保留为交互调试 CLI。
 新编写的接口测试脚本必须基于 `dev-tool/testsdk`（见 `references/testsdk.md`），自动产出
 `test-artifacts/<run_id>/` 下的 `trace.jsonl`、`summary.md`、`report.html`。
 
@@ -24,11 +27,13 @@ description: AIM 开发测试工具（dev-tool）。Python CLI，覆盖 gateway 
 - 再看 `references/commands.md`，了解所有可用命令和交互模式。
 - 编写接口测试脚本前看 `references/testsdk.md`，使用测试 SDK 原语与产物规范。
 - 改命令或新增端点时：改 `dev-tool/e2e/aim_test.py`，然后更新本 Skill 的 `references/commands.md`。
+- 端到端测试：`dev-tool/.venv/bin/python dev-tool/e2e/e2e_suite.py`（全量 REST/WS/Bot/附件，产出 `test-artifacts/<run_id>/`）。
+- 限流验收：`dev-tool/.venv/bin/python dev-tool/e2e/rl_smoke.py all`（T1-T5）。
 - 压测时：`python dev-tool/bench/benchmark.py <scenario>`，详见下方 "压力测试" 段落。
 
 ## 压力测试
 
-`dev-tool/bench/benchmark.py` — 并发压测工具，复用 `aim_test.py` 的 REST/WS 客户端。
+`dev-tool/bench/benchmark.py` — 并发压测工具，基于 `testsdk` 的 HTTP/WS 轻量原语（`capture=False`）与 `testsdk.bench` 指标引擎。
 
 ### 压测架构
 
@@ -455,6 +460,8 @@ python dev-tool/fixtures/generate_fixtures.py --count 5000   # 自定义数量
 - `dev-tool/fixtures/msg.txt`：随机消息字符串（每行一条，混合中文/英文/数字）
 
 ## 最近变更
+
+- 2026-12-21: 基于 `testsdk` 重建 e2e / 验收 / benchmark：新增 `e2e_suite.py`（auth、用户好友、标签、群管理、WS 收发/ACK/已读、时间线、搜索、附件上传下载、个人 Bot 与 Bot OpenAPI 全链路，8/8 用例通过）；重写 `rl_smoke.py`（独立用户池 T1-T5，6/6 通过）与 `benchmark.py`/`fanout_bench.py`/`mixed_bench.py`（统一使用 `testsdk` 轻量客户端与 `testsdk.bench` 指标，写扩散/游标拉取压测冒烟通过）。扩展 SDK：`Account`/`AccountStore`/auth helpers、`SdkApiError`、`testsdk.bench`（Metrics/RateLimiter/LoadGenerator/ReportPrinter/TokenBucket/UserSendPacer）、HTTP/WS `capture=False` 轻量模式、WS 心跳/重连/`last_pending_seq`；修复超过 50 条 checks/records 被 Redactor 截断导致报告崩溃的问题。67 个 unittest 通过，分支覆盖率 92%。
 
 - 2026-12-21: 测试 SDK 完善 WS 帧间链路关联（`ref_trace_id` / `origin_trace_id`）：`ref_trace_id` 帧的 `traceparent` 对齐目标 trace、收发帧摘要保留 trace 元数据；新增 `TempoClient`（`get_trace` / `wait_for_trace` / OTLP span 属性解析）与 `TestContext.tempo()`；新增 `dev-tool/e2e/ws_trace_smoke.py` 端到端验证发送→推送→ACK/已读→Tempo 链路。56 个 unittest 通过（分支覆盖率 91%），e2e 4/4 用例通过。
 - 2026-12-21: 测试 SDK 接入现有 OTel/Tempo trace 体系：W3C `traceparent`/`tracestate` 注入 HTTP、WS 握手与 WS 请求帧（`WsFrame.traceparent/tracestate`），从响应头/WS 响应帧回读实际 `trace_id`，用例级 trace ID 落盘到报告，并提供 `TestContext.tempo_trace_url()`（`AIM_TEMPO_URL`）。48 个 unittest 自测通过。

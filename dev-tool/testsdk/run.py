@@ -38,6 +38,7 @@ class CaseResult:
     trace_id: str = ""
 
     def to_dict(self, redactor: Redactor) -> dict[str, Any]:
+        checks = [redactor.redact(check.to_dict()) for check in self.checks]
         payload = {
             "name": self.name,
             "description": self.description,
@@ -45,12 +46,14 @@ class CaseResult:
             "started_at": self.started_at,
             "duration_ms": self.duration_ms,
             "error": self.error,
-            "checks": [check.to_dict() for check in self.checks],
+            "checks": [],
             "trace_seq_start": self.trace_seq_start,
             "trace_seq_end": self.trace_seq_end,
             "trace_id": self.trace_id,
         }
-        return redactor.redact(payload)
+        redacted = redactor.redact(payload)
+        redacted["checks"] = checks
+        return redacted
 
 
 class CaseHandle:
@@ -240,10 +243,15 @@ class TestRun:
             "started_at": self.started_at,
             "duration_ms": duration_ms,
             "run_error": self.run_error,
-            "cases": [case.to_dict(self.redactor) for case in self.cases],
-            "records": [dict(record) for record in self.recorder.records],
+            "cases": [],
+            "records": [],
         }
-        return self.redactor.redact(payload)
+        redacted = self.redactor.redact(payload)
+        redacted["cases"] = [
+            case.to_dict(self.redactor) for case in self.cases
+        ]
+        redacted["records"] = [dict(record) for record in self.recorder.records]
+        return redacted
 
     def finalize(self) -> "TestRun":
         with self._finalize_lock:

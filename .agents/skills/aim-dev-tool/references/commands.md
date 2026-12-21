@@ -1,6 +1,19 @@
 # Dev Tool 命令参考
 
-## CLI 模式
+## 端到端测试 / 限流验收（基于 testsdk）
+
+```bash
+# 全量端到端（REST + WS + Bot + 附件），产出 test-artifacts/<run_id>/
+dev-tool/.venv/bin/python dev-tool/e2e/e2e_suite.py
+
+# 限流验收（T1-T5，自建独立用户池；可选 t1/t2/t3/t4/t5/all）
+dev-tool/.venv/bin/python dev-tool/e2e/rl_smoke.py all
+
+# WS trace + Tempo 链路冒烟
+dev-tool/.venv/bin/python dev-tool/e2e/ws_trace_smoke.py
+```
+
+## CLI 模式（aim_test.py 调试/交互，legacy）
 
 ```bash
 cd dev-tool

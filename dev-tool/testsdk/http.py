@@ -145,6 +145,7 @@ class HttpClient:
         name: str = "",
         propagate_trace: bool = True,
         trace_context: TraceContext | None = None,
+        capture: bool = True,
     ):
         self.base_url = str(base_url).rstrip("/")
         self.recorder = recorder or TraceRecorder()
@@ -157,6 +158,7 @@ class HttpClient:
         self.name = name
         self.propagate_trace = propagate_trace
         self.trace_context = trace_context
+        self.capture = capture
 
     def set_token(self, token: Any) -> None:
         self.token = token
@@ -175,6 +177,44 @@ class HttpClient:
         if extra:
             merged.update(dict(extra))
         return merged
+        return merged
+
+    def _request_lightweight(
+        self,
+        method_upper: str,
+        url: str,
+        *,
+        json: Any = None,
+        data: Any = None,
+        headers: Mapping[str, Any] | None = None,
+        timeout: float | None = None,
+    ) -> ApiResponse:
+        started = time.perf_counter()
+        response = self.session.request(
+            method_upper,
+            url,
+            json=json,
+            data=data,
+            headers=dict(headers or {}),
+            timeout=timeout if timeout is not None else self.timeout,
+        )
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        raw_text = response.text or ""
+        try:
+            body = response.json() if raw_text.strip() else {}
+        except ValueError:
+            body = raw_text
+        headers_dict = dict(response.headers)
+        return ApiResponse(
+            method=method_upper,
+            url=getattr(response, "url", None) or url,
+            status_code=int(response.status_code),
+            headers=headers_dict,
+            body=body,
+            raw_text=raw_text,
+            elapsed_ms=elapsed_ms,
+            step={},
+        )
 
     def request(
         self,
@@ -195,6 +235,15 @@ class HttpClient:
             separator = "&" if "?" in url else "?"
             url = f"{url}{separator}{urlencode(params, doseq=True)}"
         merged_headers = self._merge_headers(headers)
+        if not self.capture:
+            return self._request_lightweight(
+                method_upper,
+                url,
+                json=json,
+                data=data,
+                headers=merged_headers,
+                timeout=timeout,
+            )
         enable_trace = (
             self.propagate_trace if propagate_trace is None else propagate_trace
         )

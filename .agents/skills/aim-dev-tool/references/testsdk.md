@@ -77,6 +77,8 @@ with TestRun(name="friend-flow") as run:
 - `wait_for_frame(predicate=None, frame_type=..., timeout=..., consume=True)` / `recv(...)`：按帧类型或谓词等待并匹配 Protobuf 解码后的 `ReceivedFrame`（`payload`、`payload_dict`、`seq`、`step_id`）。
 - 连接、收发帧都会写入 trace；收到的帧保存在 `client.frames` 历史中。
 - `connect()` 握手会注入当前 W3C `traceparent`/`tracestate`，并从 101 响应头提取 `trace_id`；`client.handshake_response_headers` / `client.trace_id` 可查看握手结果。
+- 压测/轻量模式：`capture=False` 跳过 trace、脱敏与状态快照（只保留原始请求与响应），`retain_frames=False` 不缓存收到的帧；`heartbeat_interval` 开启自动心跳，`reconnect(max_retries=...)` / `ensure_connected(...)` 显式重连，`last_pending_seq()` / `send_heartbeat()` 自动携带 `HeartbeatPayload.last_seq`。
+- 压测场景回调可直接使用 `ReceivedFrame.payload` 的 Protobuf 字段（`capture=False` 时 `payload_dict` 为空）。
 
 ### 断言 `Checks`（用例句柄直接代理）
 
@@ -95,6 +97,16 @@ with TestRun(name="friend-flow") as run:
 - `Redactor`：键名脱敏（token/password/cookie/phone/authorization 等）、字符串模式脱敏（Bearer/Basic、手机号、URL query 敏感参数），并自动登记请求中的敏感值，后续响应摘要、异常信息、证据、报告中的同值也会被替换。
 - `trace.jsonl` / `summary.md` / `report.html` 落盘前统一经过脱敏与截断（默认单字符串 2048 字符、单集合 50 项）。
 
+
+### 账户、错误与压测原语
+
+- `Account` / `AccountStore`（`testsdk.accounts`）：多 profile 凭据（兼容 `.aim_state*.json`），以及
+  `register_account` / `login_account` / `register_and_login` / `refresh_account` / `logout_account` 辅助函数。
+- `SdkApiError` / `ensure_api_ok(response)`（`testsdk.errors`）：把失败响应转成携带 `code` 的异常，供断言与压测错误分类使用。
+- `testsdk.bench`：`MetricsCollector` / `MetricsSnapshot` / `RateLimiter` / `LoadGenerator` / `ReportPrinter` /
+  `TokenBucket` / `UserSendPacer` / `latency_stats` / `save_report`，供 `benchmark.py`、`fanout_bench.py`、`mixed_bench.py` 复用。
+- `HttpClient(..., capture=False)` 与 `WsClient(..., capture=False)` 为压测提供低开销传输层；`TestContext.http/ws` 同步支持这些参数。
+- 报告构建保留全部 `cases` / `checks` / `records`，不会因 Redactor 的集合截断上限丢失检查结果或步骤。
 ## 与现有 Trace 体系（OTel → Tempo）接入
 
 现有后端使用 W3C TraceContext：gateway REST 的 go-zero `TraceHandler` 从请求头提取
@@ -135,7 +147,23 @@ with TestRun(name="friend-flow") as run:
 - **端到端链路**：只要 REST 入口注入了 `traceparent`，gateway → auth/logic/core RPC →
   RocketMQ 消费 → gateway push 的 span 都由后端现有传播机制挂到同一个 `trace_id` 下。
 
-## 端到端冒烟
+## 端到端测试与冒烟
+
+`dev-tool/e2e/e2e_suite.py` 是功能端到端套件（基于 SDK，自动产出三件产物）：
+
+```bash
+dev-tool/.venv/bin/python dev-tool/e2e/e2e_suite.py
+```
+
+覆盖 auth、用户/好友、好友标签、群聊/成员/管理员/转让、WS 收发/心跳/Typing/ACK/已读、历史/时间线/统一搜索、
+附件预签名上传下载、个人 Bot 管理、Bot OpenAPI 消息/已读/Webhook/附件下载。
+
+`dev-tool/e2e/rl_smoke.py` 是限流验收套件（T1 REST / T2 WS / T3 Bot / T4 共享桶 / T5 非 SEND_MESSAGE opcode），
+每个场景使用独立新用户池，无需依赖 `--setup` 或手工 profile：
+
+```bash
+dev-tool/.venv/bin/python dev-tool/e2e/rl_smoke.py all
+```
 
 `dev-tool/e2e/ws_trace_smoke.py` 使用 SDK 验证真实链路：
 
@@ -158,4 +186,5 @@ cd dev-tool
 .venv/bin/python -m coverage run --branch --source=testsdk -m unittest discover -s tests
 .venv/bin/python -m coverage report -m --include="testsdk/*"
 /usr/bin/ruff check testsdk tests --select E,F,W,I --ignore E501
+/usr/bin/ruff check bench e2e/e2e_suite.py e2e/rl_smoke.py e2e/ws_trace_smoke.py --select E,F,W,I --ignore E501
 ```

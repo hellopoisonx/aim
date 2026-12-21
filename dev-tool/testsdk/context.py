@@ -72,6 +72,7 @@ class TestContext:
         session: Any = None,
         propagate_trace: bool = True,
         trace_context: TraceContext | None = None,
+        capture: bool = True,
     ) -> HttpClient:
         client = HttpClient(
             base_url=base_url or self.base_url,
@@ -85,6 +86,7 @@ class TestContext:
             name=name,
             propagate_trace=propagate_trace,
             trace_context=trace_context,
+            capture=capture,
         )
         self._http_clients.append(client)
         return client
@@ -100,6 +102,11 @@ class TestContext:
         trace_frames: bool = True,
         propagate_trace: bool = True,
         trace_context: TraceContext | None = None,
+        capture: bool = True,
+        heartbeat_interval: float = 0.0,
+        reconnect_max_retries: int = 0,
+        reconnect_backoff: float = 1.0,
+        retain_frames: bool = True,
     ) -> WsClient:
         client = WsClient(
             url=url or self.ws_url,
@@ -113,6 +120,11 @@ class TestContext:
             trace_frames=trace_frames,
             propagate_trace=propagate_trace,
             trace_context=trace_context,
+            capture=capture,
+            heartbeat_interval=heartbeat_interval,
+            reconnect_max_retries=reconnect_max_retries,
+            reconnect_backoff=reconnect_backoff,
+            retain_frames=retain_frames,
         )
         self._ws_clients.append(client)
         return client
