@@ -61,7 +61,6 @@ func (a *memoryAdapter) RemoveFilteredPolicy(_ string, ptype string, fieldIndex 
 	}
 	a.rules = kept
 	return nil
-	return nil
 }
 
 func (a *memoryAdapter) AddPolicies(_ string, ptype string, rules [][]string) error {
