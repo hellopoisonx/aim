@@ -27,6 +27,21 @@ func (f fakePresenceDirectory) IsUserOnline(context.Context, int64) (bool, error
 	return false, nil
 }
 
+func (f fakePresenceDirectory) GetUserGatewayNodesBatch(_ context.Context, userIDs []int64) (map[int64][]string, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+
+	out := make(map[int64][]string, len(userIDs))
+	for _, userID := range userIDs {
+		if userID > 0 {
+			out[userID] = f.nodes
+		}
+	}
+
+	return out, nil
+}
+
 func newTestServiceContext(t *testing.T) *svc.ServiceContext {
 	t.Helper()
 

@@ -189,3 +189,21 @@ func (f fakePresenceStore) IsUserOnline(_ context.Context, userID int64) (bool, 
 	}
 	return f.online[userID], nil
 }
+
+func (f fakePresenceStore) GetUserGatewayNodesBatch(_ context.Context, userIDs []int64) (map[int64][]string, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+
+	out := make(map[int64][]string, len(userIDs))
+	for _, userID := range userIDs {
+		if userID <= 0 {
+			continue
+		}
+		if f.online[userID] {
+			out[userID] = f.nodes[userID]
+		}
+	}
+
+	return out, nil
+}

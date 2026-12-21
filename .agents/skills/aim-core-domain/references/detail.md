@@ -27,7 +27,7 @@
 1. `DeliveryConsumer` 消费 `aim-message-transfer`（FIFO，Key/MessageGroup = `conversation_id`）。
 2. 调 logic `ConversationService.GetConversationMembers` 取成员快照与 `conversation_type`（logic 不可达时退回只投递 sender）。
 3. 补 `SenderInfo`（logic `UserService.GetUserInfo`）。
-4. `push.PartitionMembers` 调用 `PresenceStore.IsUserOnline`：在线成员按 `GatewayNodes` 分组，离线成员收集为单独列表（presence 错误导致消费返回错误并重投）。
+4. `push.PartitionMembers` 调用一次 `PresenceStore.GetUserGatewayNodesBatch` 解析全部成员的网关节点（单次 Redis Pipeline，L1 命中免网络）：有节点的成员按 node 分组，映射为空的成员收集为离线列表（presence 错误导致消费返回错误并重投）。
 5. 按目标 node 发布 `aim-gateway-push`（`PushProducerConf`，group `aim-core-push`，tag = node id），每条消息体为 `events.GatewayPushBatch{GatewayNodeID, Events}`：
    - `direct`：batch 内每个在线成员一条 `PushEvent`，`target_user_id` 为该成员（写扩散，每人一份拷贝）。
    - 其它（`group`）：batch 内一条共享 `PushEvent`，`member_ids` 填该 node 上的在线成员（读扩散，接收侧本地扇出）。

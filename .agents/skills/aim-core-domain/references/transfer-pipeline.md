@@ -18,7 +18,7 @@
 ## Push Pipeline（core → gateway）
 
 1. `DeliveryConsumer` 消费 `aim-message-transfer`，查成员快照与 `conversation_type`。同组的 `ConversationEventConsumerConf` 也用同一个 `DeliveryConsumer` 处理器消费 `aim-conversation-events` 的系统消息事件（`is_system=true` + `target_user_ids`，始终全量正文推送）。错误策略按消息类型分流：用户消息失败返回错误让 broker 重投；系统消息失败不阻塞 FIFO 组——记 span 错误 + `logc.Alert` 后把原始 payload 封装为 `DeadLetterEnvelope` 发布到 NORMAL topic `aim-dead-letter` 并 ACK（DLQ 发布 best-effort，失败只记 Errorf）。会话查询失败但有 `target_user_ids` 时仍降级按 `group` 推送。
-2. `push.PartitionMembers` 对每个成员调用 `PresenceStore.IsUserOnline`，把在线成员按 `GatewayNodes` 得到的 node 分组，离线成员单独收集；presence 查询失败直接返回错误让 broker 重投。
+2. `push.PartitionMembers` 用一次 `PresenceStore.GetUserGatewayNodesBatch`（Redis Pipeline，L1 命中免网络）拿到每个成员的 node 列表，在线成员按 node 分组、映射为空的成员归入离线列表；批量查询失败直接返回错误让 broker 重投。不再逐成员 `IsUserOnline` + `GatewayNodes`。
 3. 每个 node 生成一个 `events.GatewayPushBatch`：单聊按该 node 的在线成员逐人放入 `PushEvent`（`target_user_id`），群聊放一条共享 `PushEvent`（`member_ids` 为该 node 的在线成员）；批次消息的 RocketMQ tag 为 node id，Key/ShardingKey 仍为 `conversation_id`。
 4. 离线成员（跳过发送者）每个发布一条 `events.OfflinePushEvent` 到 NORMAL topic `aim-offline-push`，Key 为 `target_user_id`，不走 WS 链路。
 5. gateway `PushConsumer` 按自身 node id tag 订阅，只收到发往本节点的 `GatewayPushBatch`；逐事件分流 `DeliverLocal`（单目标）或 `DeliverLocalMembers`（单次编码、本地成员扇出），并校验 `gateway_node_id` 与自身一致。

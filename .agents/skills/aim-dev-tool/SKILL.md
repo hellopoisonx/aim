@@ -458,6 +458,9 @@ A/B 通过临时切换 core `FocusFanoutThreshold`（50 ↔ 100000，重启 core
   跑在 `DeliveryConsumer`(Concurrency=1) / `TimelineConsumer`(Concurrency=4) /
   gateway `PushConsumer`(Concurrency=1) 的串行消费里。320 条 × 200 成员 ≈ 63,680 帧，
   gateway 推送消费者尾部积压约 2s（写扩散与游标模式同样存在，不是游标独有）。
+  **已修复（2026-12-21）**：`PresenceDirectory` 新增 `GetUserGatewayNodesBatch`，`PartitionMembers`
+  改为单次 Redis Pipeline 解析全部成员，往返次数从 O(成员数) 降到 O(1)；每个离线成员一条
+  `OfflinePushEvent` 与串行消费并发度仍是后续可优化点。
 - **客户端拉取是可见延迟的主要来源（第四轮结论需要修正的地方）**：
   第四轮「游标模式慢 4~5 倍」有相当一部分是压测客户端自身成为瓶颈——
   200 个 WS 读线程与 16 个拉取线程在同一个 Python 进程里抢 GIL。
