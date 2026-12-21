@@ -109,10 +109,14 @@ with TestRun(name="friend-flow") as run:
 - **显式覆盖/关闭**：请求头里已有合法 `traceparent` 时原样保留；要禁用注入可传
   `HttpClient(..., propagate_trace=False)` 或单次 `request(..., propagate_trace=False)`；
   也可通过 `HttpClient(..., trace_context=TraceContext.new_root())` 固定上下文。
-- **WS 握手**：`WsClient.connect()` 升级请求同样注入 `traceparent` 并捕获 101 响应头
-  `traceparent`（记录到 `WS_CONNECT` 的 `trace_id`）。注意 gateway 在升级完成后调用
-  `DetachSpanContext` 主动断开长连接上下文，后续逐帧 span 是独立 root trace，协议里
-  没有逐帧 trace 字段，因此 SDK 对 `WS_SEND`/`WS_RECV` 帧记录 `trace_id=null`。
+- **WS 握手与帧级链路**：`WsClient.connect()` 升级请求注入 `traceparent` 并捕获 101
+  响应头 `traceparent`（记录到 `WS_CONNECT` 的 `trace_id`）。每个请求帧（`WsFrame`
+  新增 `traceparent`/`tracestate` 字段）按当前用例 trace 生成新的子 span 注入，gateway
+  把该帧及下游 gRPC/MQ span 挂在同一 `trace_id` 下；响应/推送帧回写 `trace_id`，
+  SDK 将 `WS_SEND` 记录为注入的 trace id、`WS_RECV` 记录响应帧的 `trace_id`
+  （`ReceivedFrame.trace_id` 可直接读取）。未开启传播或旧服务端场景下请求帧不带
+  `traceparent`，gateway 自建 root trace 并在响应帧回写 `trace_id`。握手 HTTP span
+  仍由 gateway `DetachSpanContext` 与逐帧 span 解耦，但逐帧之间通过 `WsFrame` 字段对齐。
 - **Tempo 查询**：`TestContext.tempo_trace_url(trace_id)` 返回
   `<AIM_TEMPO_URL>/api/traces/<trace_id>`，可直接 `curl` 查询 Tempo。
 - **端到端链路**：只要 REST 入口注入了 `traceparent`，gateway → auth/logic/core RPC →

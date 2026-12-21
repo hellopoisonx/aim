@@ -336,9 +336,7 @@ class WsTests(unittest.TestCase):
             self.assertEqual(send_record["trace_id"], root.trace_id)
             sent_frame = ws_pb2.WsFrame()
             sent_frame.ParseFromString(app.sent[-1])
-            self.assertTrue(
-                sent_frame.traceparent.startswith(f"00-{root.trace_id}-")
-            )
+            self.assertTrue(sent_frame.traceparent.startswith(f"00-{root.trace_id}-"))
             self.assertNotEqual(sent_frame.traceparent.split("-")[2], root.span_id)
             self.assertEqual(sent_frame.tracestate, "vendor=aim")
             client.disconnect()
@@ -356,6 +354,11 @@ class WsTests(unittest.TestCase):
             client.connect()
             self.assertNotIn("traceparent", client._ws.header)
             self.assertIsNone(recorder.records[0]["trace_id"])
+            client.send_message(1, "no trace")
+            sent_frame = ws_pb2.WsFrame()
+            sent_frame.ParseFromString(client._ws.sent[-1])
+            self.assertEqual(sent_frame.traceparent, "")
+            self.assertIsNone(recorder.records[-1]["trace_id"])
             client.disconnect()
 
     def test_connect_failure_traced(self):

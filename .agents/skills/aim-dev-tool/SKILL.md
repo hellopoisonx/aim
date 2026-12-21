@@ -455,7 +455,7 @@ python dev-tool/fixtures/generate_fixtures.py --count 5000   # 自定义数量
 
 ## 最近变更
 
-- 2026-12-21: 测试 SDK 接入现有 OTel/Tempo trace 体系：W3C `traceparent`/`tracestate` 注入 HTTP 与 WS 握手、从响应头回读实际 `trace_id`、用例级 trace ID 落盘到报告，并提供 `TestContext.tempo_trace_url()`（`AIM_TEMPO_URL`）。WS 逐帧 span 因 gateway `DetachSpanContext` 仍为独立 root trace，帧记录 `trace_id=null`。48 个 unittest 自测通过。
+- 2026-12-21: 测试 SDK 接入现有 OTel/Tempo trace 体系：W3C `traceparent`/`tracestate` 注入 HTTP、WS 握手与 WS 请求帧（`WsFrame.traceparent/tracestate`），从响应头/WS 响应帧回读实际 `trace_id`，用例级 trace ID 落盘到报告，并提供 `TestContext.tempo_trace_url()`（`AIM_TEMPO_URL`）。48 个 unittest 自测通过。
 - 2026-12-21: 新增基础测试 SDK `dev-tool/testsdk/`（`TestRun` / `TestContext` / `HttpClient` / `WsClient` / `Checks` / `StateTracker` / `Redactor`），统一产出 `test-artifacts/<run_id>/trace.jsonl`、`summary.md`、`report.html`（支持按状态码/接口/耗时筛选、失败根因与可复现 curl、Mermaid 时序图），落盘前自动脱敏 Token/Cookie/手机号/密码；配套 40 个 unittest 自测（分支覆盖率 91%）。详见 `references/testsdk.md`。
 - 2026-12-20: 时间线窗口新增归档高水位（`prefix:conv:latest`，单调推进），系统消息并入 `ArchiveConsumer`/`DeliveryConsumer` 同一路径，窗口命中不再固定 `HasMore=true`；高水位缺失或落后时回退数据库。详见 `skills/aim-logic-domain/references/detail.md` §时间线 seq 与游标拉取。
 - 2026-12-19: 新增 `dev-tool/bench/mixed_bench.py` 读写混合压测脚本：模拟大群客户端「收到时间线游标 → 按游标拉时间线」，用统一的「消息可见」口径与纯写扩散 A/B 对照（`--threshold` 需与服务端 `core.GroupFanoutThreshold` 一致）；`ws_pb2.py` 重新生成以支持 `FRAME_TYPE_PUSH_TIMELINE_CURSOR`/`PushTimelineCursorPayload`，`aim_test.py` 新增 `RESTClient.get_timeline()`。实测结论见下方「读写混合压测」小节。
