@@ -102,6 +102,16 @@ class ChartBuilderTests(unittest.TestCase):
         self.assertIn("error-types", ids)
         self.assertIn("histogram-latency", ids)
 
+    def test_empty_histogram_is_skipped(self):
+        payload = _bench_payload()
+        for record in payload["records"]:
+            record["response_summary"]["latency_histogram"] = {
+                "<5ms": 0,
+                "5-10ms": 0,
+            }
+        ids = {chart["id"] for chart in build_charts(payload)}
+        self.assertNotIn("histogram-latency", ids)
+
     def test_trace_payload_yields_trace_charts(self):
         payload = {
             "run_id": "run-2",

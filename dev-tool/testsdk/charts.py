@@ -551,13 +551,14 @@ def _histogram_families(stages: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]
                 bucket[label] += count
     result: List[Dict[str, Any]] = []
     for family, counter in families.items():
+        if not sum(counter.values()):
+            # 该族直方图没有任何采样点（全零），不渲染空图
+            continue
         ordered = [
             (label, counter.get(label, 0))
             for _low, _high, label in LATENCY_BUCKETS
             if counter.get(label, 0)
         ]
-        if not ordered:
-            ordered = sorted(counter.items(), key=lambda item: -item[1])
         title, subtitle = HISTOGRAM_TITLES.get(
             family, (f"{family} 延迟分布", "延迟分布统计")
         )
