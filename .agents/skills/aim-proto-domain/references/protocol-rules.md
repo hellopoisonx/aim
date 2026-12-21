@@ -47,6 +47,7 @@ shared/proto/
   - `4` = `last_read_message_id`
   - `5` = `updated_at`（毫秒）
 - `ws.FrameType` 枚举：客户端→网关使用 `FRAME_TYPE_READ_RECEIPT (4)`；网关→客户端使用 `FRAME_TYPE_PUSH_READ_RECEIPT (109)`。`ReadReceiptPayload` 字段为 `conversation_id`、`last_msg_id`；`PushReadReceiptPayload` 字段为 `conversation_id`、`user_id`、`last_read_message_id`、`updated_at`。
+- `ws.FrameType` 客户端→网关追加 `FRAME_TYPE_FOCUS_CONVERSATION (6)`，payload `FocusConversationPayload.conversation_id (1)`：`>0` 表示正在查看该会话，`0` 表示已离开。服务端按设备写 Redis 并带 TTL，不返回 `SERVER_ACK`。
 
 ### WS 帧链路追踪字段
 

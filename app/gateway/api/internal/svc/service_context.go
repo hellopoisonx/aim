@@ -273,7 +273,7 @@ func NewServiceContext(c config.Config) *ServiceContext {
 
 	// Create WebSocket connection manager shared by HTTP handler and gRPC server.
 	// Use presence-aware manager when Redis and node ID are available.
-	wsManager := ws.NewManager(ws.WithPresence(redisClient, c.GatewayNodeID, c.Redis.PresenceTTL))
+	wsManager := ws.NewManager(ws.WithPresence(redisClient, c.GatewayNodeID, c.Redis.PresenceTTL), ws.WithFocusTTL(c.Redis.FocusTTL))
 
 	logicBotClient := botservice.NewBotService(logicClient)
 

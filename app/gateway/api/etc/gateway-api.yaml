@@ -39,6 +39,7 @@ Redis:
   Password: ""
   DB: 0
   PresenceTTL: 45
+  FocusTTL: 120
 RocketMQ:
   Endpoint: rocketmq-proxy:8081
   PresenceTopic: aim-presence-events

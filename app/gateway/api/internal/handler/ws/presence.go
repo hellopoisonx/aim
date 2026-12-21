@@ -20,8 +20,6 @@ import (
 	"go.opentelemetry.io/otel/codes"
 )
 
-// Typing and read-receipt frame handling with local fan-out.
-
 // handleTyping publishes a typing notice for fan-out by core.
 func (h *WsHandler) handleTyping(ctx context.Context, conn *websocket.Conn, frame *pb.WsFrame) error {
 	ctx, span := startSpan(ctx, "ws.handle_typing")
@@ -155,4 +153,35 @@ func (h *WsHandler) handleReadReceipt(ctx context.Context, conn *websocket.Conn,
 	}
 
 	return h.writeFrame(ctx, conn, ackFrame)
+}
+
+func (h *WsHandler) handleFocusConversation(ctx context.Context, frame *pb.WsFrame) error {
+	ctx, span := startSpan(ctx, "ws.handle_focus_conversation")
+	defer span.End()
+
+	payload, err := ws.DecodePayload(frame)
+	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		return err
+	}
+
+	focusPayload, ok := payload.(*pb.FocusConversationPayload)
+	if !ok {
+		return errors.New("invalid focus payload")
+	}
+
+	identity, ok := authctx.IdentityFromContext(ctx)
+	if !ok {
+		return errors.New("no identity in context")
+	}
+
+	span.SetAttributes(
+		attribute.Int64("ws.user_id", identity.UserID),
+		attribute.Int64("ws.conversation_id", focusPayload.GetConversationId()),
+	)
+
+	h.manager.RecordFocus(ctx, identity, focusPayload.GetConversationId())
+
+	return nil
 }

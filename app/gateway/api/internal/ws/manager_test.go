@@ -6,10 +6,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/authctx"
 
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/ws"
 	wspb "github.com/hellopoisonx/aim/shared/proto/ws/pb"
+	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
@@ -530,4 +532,61 @@ func TestManagerUnregisterDeletesReplayStore(t *testing.T) {
 	_, err = mgr.Unregister(context.Background(), identity)
 	require.NoError(t, err)
 	assert.Equal(t, 0, mgr.ReplayStore().Len(identity))
+}
+
+func TestManagerRecordFocus(t *testing.T) {
+	t.Parallel()
+
+	mr, err := miniredis.Run()
+	require.NoError(t, err)
+	t.Cleanup(mr.Close)
+
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+
+	mgr := ws.NewManager(ws.WithPresence(rdb, "node-1", 60), ws.WithFocusTTL(120))
+	identity := authctx.Identity{UserID: 7, DeviceID: "focus-device"}
+	_, cancel := context.WithCancel(context.Background())
+	_, err = mgr.Register(context.Background(), identity, nil, cancel)
+	require.NoError(t, err)
+
+	ctx := context.Background()
+	key := "aim:focus:7:focus-device"
+
+	mgr.RecordFocus(ctx, identity, 42)
+	val, err := rdb.Get(ctx, key).Result()
+	require.NoError(t, err)
+	assert.Equal(t, "42", val)
+	ttl := mr.TTL(key)
+	assert.True(t, ttl > 0 && ttl <= 120*time.Second, "focus TTL should be positive and <= 120s, got %v", ttl)
+
+	mgr.RecordFocus(ctx, identity, 43)
+	val, err = rdb.Get(ctx, key).Result()
+	require.NoError(t, err)
+	assert.Equal(t, "43", val)
+
+	mgr.RecordFocus(ctx, identity, 0)
+	assert.False(t, mr.Exists(key))
+
+	mgr.RecordFocus(ctx, identity, 44)
+	assert.True(t, mr.Exists(key))
+	_, err = mgr.Unregister(ctx, identity)
+	require.NoError(t, err)
+	assert.False(t, mr.Exists(key))
+}
+
+func TestManagerRecordFocusRedisDownIsNonFatal(t *testing.T) {
+	t.Parallel()
+
+	mr, err := miniredis.Run()
+	require.NoError(t, err)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr(), MaxRetries: -1})
+	t.Cleanup(func() { _ = rdb.Close() })
+	mr.Close()
+
+	mgr := ws.NewManager(ws.WithPresence(rdb, "node-1", 60))
+	identity := authctx.Identity{UserID: 8, DeviceID: "focus-redis-down"}
+
+	mgr.RecordFocus(context.Background(), identity, 42)
+	mgr.RecordFocus(context.Background(), identity, 0)
 }

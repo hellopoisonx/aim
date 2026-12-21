@@ -673,6 +673,15 @@ func TestHandleSendMessageRejectsInvalidPayload(t *testing.T) {
 	require.Error(t, handler.handleSendMessage(context.Background(), nil, frame))
 }
 
+func TestHandleFocusConversationRejectsInvalidPayload(t *testing.T) {
+	t.Parallel()
+
+	serverCtx := newTestServiceContext(t)
+	handler := NewWsHandler(serverCtx, wsmanager.NewManager())
+	frame := wsmanager.BuildFrame(pb.FrameType_FRAME_TYPE_FOCUS_CONVERSATION, 1, []byte{0xff})
+
+	require.Error(t, handler.handleFocusConversation(context.Background(), frame))
+}
 func TestServeWSTypingPushesToLocalPeer(t *testing.T) {
 	t.Parallel()
 
@@ -1749,4 +1758,54 @@ func TestTokenExpiryCleansUpOnDisconnect(t *testing.T) {
 		return err != nil
 	}, 5*time.Second, 10*time.Millisecond, "connection should be gone after disconnect")
 	require.Error(t, err) // connection should not exist
+}
+
+func TestServeWSFocusConversationWritesRedis(t *testing.T) {
+	t.Parallel()
+
+	sc, mr := newTestServiceContextWithRedis(t, &mockPresencePublisher{})
+	mgr := wsmanager.NewManager(wsmanager.WithPresence(sc.RedisClient, "test-node-1", 45), wsmanager.WithFocusTTL(90))
+	handler := NewWsHandler(sc, mgr)
+	server := httptest.NewServer(http.HandlerFunc(handler.ServeWS))
+	t.Cleanup(server.Close)
+
+	ctx := context.Background()
+	userID := int64(9010)
+	deviceID := "device-focus"
+	conn := dialUser(t, ctx, server.URL, userID, deviceID)
+
+	key := fmt.Sprintf("aim:focus:%d:%s", userID, deviceID)
+	var seq int64
+	sendFocus := func(conversationID int64) {
+		seq++
+		payload, err := wsmanager.EncodePayload(&pb.FocusConversationPayload{ConversationId: conversationID})
+		require.NoError(t, err)
+		frame := wsmanager.BuildFrame(pb.FrameType_FRAME_TYPE_FOCUS_CONVERSATION, seq, payload)
+		data, err := wsmanager.EncodeFrame(frame)
+		require.NoError(t, err)
+		require.NoError(t, conn.Write(ctx, websocket.MessageBinary, data))
+	}
+
+	sendFocus(100)
+	require.Eventually(t, func() bool {
+		v, err := sc.RedisClient.Get(ctx, key).Result()
+		return err == nil && v == "100"
+	}, time.Second, 10*time.Millisecond)
+	ttl := mr.TTL(key)
+	require.True(t, ttl > 0 && ttl <= 90*time.Second, "focus TTL should be positive and <= 90s, got %v", ttl)
+
+	sendFocus(0)
+	require.Eventually(t, func() bool {
+		return !mr.Exists(key)
+	}, time.Second, 10*time.Millisecond, "conversation_id=0 should clear focus")
+
+	sendFocus(101)
+	require.Eventually(t, func() bool {
+		return mr.Exists(key)
+	}, time.Second, 10*time.Millisecond)
+
+	require.NoError(t, conn.Close(websocket.StatusNormalClosure, "test complete"))
+	require.Eventually(t, func() bool {
+		return !mr.Exists(key)
+	}, 5*time.Second, 10*time.Millisecond, "disconnect should clear focus")
 }

@@ -60,6 +60,8 @@ func (h *WsHandler) handleFrame(ctx context.Context, conn *websocket.Conn, data 
 		return h.handleReadReceipt(ctx, conn, frame)
 	case pb.FrameType_FRAME_TYPE_ACK:
 		return h.handleClientAck(ctx, frame)
+	case pb.FrameType_FRAME_TYPE_FOCUS_CONVERSATION:
+		return h.handleFocusConversation(ctx, frame)
 	default:
 		// Unknown frame type - just ACK without action
 		return nil

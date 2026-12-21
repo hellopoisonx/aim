@@ -2,7 +2,7 @@
 // versions:
 // 	protoc-gen-go v1.36.11
 // 	protoc        v7.37.0
-// source: ws.proto
+// source: shared/proto/ws/ws.proto
 
 package pb
 
@@ -26,11 +26,12 @@ type FrameType int32
 const (
 	FrameType_FRAME_TYPE_UNSPECIFIED FrameType = 0
 	// ---- 客户端 → 网关 ----
-	FrameType_FRAME_TYPE_SEND_MESSAGE FrameType = 1 // 发送聊天消息
-	FrameType_FRAME_TYPE_HEARTBEAT    FrameType = 2 // 心跳保活
-	FrameType_FRAME_TYPE_TYPING       FrameType = 3 // 正在输入
-	FrameType_FRAME_TYPE_READ_RECEIPT FrameType = 4 // 已读回执
-	FrameType_FRAME_TYPE_ACK          FrameType = 5 // 客户端消息确认
+	FrameType_FRAME_TYPE_SEND_MESSAGE       FrameType = 1 // 发送聊天消息
+	FrameType_FRAME_TYPE_HEARTBEAT          FrameType = 2 // 心跳保活
+	FrameType_FRAME_TYPE_TYPING             FrameType = 3 // 正在输入
+	FrameType_FRAME_TYPE_READ_RECEIPT       FrameType = 4 // 已读回执
+	FrameType_FRAME_TYPE_ACK                FrameType = 5 // 客户端消息确认
+	FrameType_FRAME_TYPE_FOCUS_CONVERSATION FrameType = 6 // 当前正在查看某个会话
 	// ---- 网关 → 客户端 ----
 	FrameType_FRAME_TYPE_PUSH_MESSAGE            FrameType = 101 // 推送聊天消息
 	FrameType_FRAME_TYPE_PUSH_PRESENCE           FrameType = 102 // 推送在线状态
@@ -53,6 +54,7 @@ var (
 		3:   "FRAME_TYPE_TYPING",
 		4:   "FRAME_TYPE_READ_RECEIPT",
 		5:   "FRAME_TYPE_ACK",
+		6:   "FRAME_TYPE_FOCUS_CONVERSATION",
 		101: "FRAME_TYPE_PUSH_MESSAGE",
 		102: "FRAME_TYPE_PUSH_PRESENCE",
 		103: "FRAME_TYPE_PUSH_NOTIFICATION",
@@ -71,6 +73,7 @@ var (
 		"FRAME_TYPE_TYPING":                  3,
 		"FRAME_TYPE_READ_RECEIPT":            4,
 		"FRAME_TYPE_ACK":                     5,
+		"FRAME_TYPE_FOCUS_CONVERSATION":      6,
 		"FRAME_TYPE_PUSH_MESSAGE":            101,
 		"FRAME_TYPE_PUSH_PRESENCE":           102,
 		"FRAME_TYPE_PUSH_NOTIFICATION":       103,
@@ -95,11 +98,11 @@ func (x FrameType) String() string {
 }
 
 func (FrameType) Descriptor() protoreflect.EnumDescriptor {
-	return file_ws_proto_enumTypes[0].Descriptor()
+	return file_shared_proto_ws_ws_proto_enumTypes[0].Descriptor()
 }
 
 func (FrameType) Type() protoreflect.EnumType {
-	return &file_ws_proto_enumTypes[0]
+	return &file_shared_proto_ws_ws_proto_enumTypes[0]
 }
 
 func (x FrameType) Number() protoreflect.EnumNumber {
@@ -108,7 +111,7 @@ func (x FrameType) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FrameType.Descriptor instead.
 func (FrameType) EnumDescriptor() ([]byte, []int) {
-	return file_ws_proto_rawDescGZIP(), []int{0}
+	return file_shared_proto_ws_ws_proto_rawDescGZIP(), []int{0}
 }
 
 type AckStatus int32
@@ -147,11 +150,11 @@ func (x AckStatus) String() string {
 }
 
 func (AckStatus) Descriptor() protoreflect.EnumDescriptor {
-	return file_ws_proto_enumTypes[1].Descriptor()
+	return file_shared_proto_ws_ws_proto_enumTypes[1].Descriptor()
 }
 
 func (AckStatus) Type() protoreflect.EnumType {
-	return &file_ws_proto_enumTypes[1]
+	return &file_shared_proto_ws_ws_proto_enumTypes[1]
 }
 
 func (x AckStatus) Number() protoreflect.EnumNumber {
@@ -160,7 +163,7 @@ func (x AckStatus) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use AckStatus.Descriptor instead.
 func (AckStatus) EnumDescriptor() ([]byte, []int) {
-	return file_ws_proto_rawDescGZIP(), []int{1}
+	return file_shared_proto_ws_ws_proto_rawDescGZIP(), []int{1}
 }
 
 type WsFrame struct {
@@ -188,7 +191,7 @@ type WsFrame struct {
 
 func (x *WsFrame) Reset() {
 	*x = WsFrame{}
-	mi := &file_ws_proto_msgTypes[0]
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -200,7 +203,7 @@ func (x *WsFrame) String() string {
 func (*WsFrame) ProtoMessage() {}
 
 func (x *WsFrame) ProtoReflect() protoreflect.Message {
-	mi := &file_ws_proto_msgTypes[0]
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -213,7 +216,7 @@ func (x *WsFrame) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WsFrame.ProtoReflect.Descriptor instead.
 func (*WsFrame) Descriptor() ([]byte, []int) {
-	return file_ws_proto_rawDescGZIP(), []int{0}
+	return file_shared_proto_ws_ws_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *WsFrame) GetType() FrameType {
@@ -286,7 +289,7 @@ type SendMessagePayload struct {
 
 func (x *SendMessagePayload) Reset() {
 	*x = SendMessagePayload{}
-	mi := &file_ws_proto_msgTypes[1]
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -298,7 +301,7 @@ func (x *SendMessagePayload) String() string {
 func (*SendMessagePayload) ProtoMessage() {}
 
 func (x *SendMessagePayload) ProtoReflect() protoreflect.Message {
-	mi := &file_ws_proto_msgTypes[1]
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -311,7 +314,7 @@ func (x *SendMessagePayload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendMessagePayload.ProtoReflect.Descriptor instead.
 func (*SendMessagePayload) Descriptor() ([]byte, []int) {
-	return file_ws_proto_rawDescGZIP(), []int{1}
+	return file_shared_proto_ws_ws_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *SendMessagePayload) GetConversationId() int64 {
@@ -359,7 +362,7 @@ type HeartbeatPayload struct {
 
 func (x *HeartbeatPayload) Reset() {
 	*x = HeartbeatPayload{}
-	mi := &file_ws_proto_msgTypes[2]
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -371,7 +374,7 @@ func (x *HeartbeatPayload) String() string {
 func (*HeartbeatPayload) ProtoMessage() {}
 
 func (x *HeartbeatPayload) ProtoReflect() protoreflect.Message {
-	mi := &file_ws_proto_msgTypes[2]
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -384,7 +387,7 @@ func (x *HeartbeatPayload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HeartbeatPayload.ProtoReflect.Descriptor instead.
 func (*HeartbeatPayload) Descriptor() ([]byte, []int) {
-	return file_ws_proto_rawDescGZIP(), []int{2}
+	return file_shared_proto_ws_ws_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *HeartbeatPayload) GetLastSeq() int64 {
@@ -404,7 +407,7 @@ type TypingPayload struct {
 
 func (x *TypingPayload) Reset() {
 	*x = TypingPayload{}
-	mi := &file_ws_proto_msgTypes[3]
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -416,7 +419,7 @@ func (x *TypingPayload) String() string {
 func (*TypingPayload) ProtoMessage() {}
 
 func (x *TypingPayload) ProtoReflect() protoreflect.Message {
-	mi := &file_ws_proto_msgTypes[3]
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -429,7 +432,7 @@ func (x *TypingPayload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TypingPayload.ProtoReflect.Descriptor instead.
 func (*TypingPayload) Descriptor() ([]byte, []int) {
-	return file_ws_proto_rawDescGZIP(), []int{3}
+	return file_shared_proto_ws_ws_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *TypingPayload) GetConversationId() int64 {
@@ -451,7 +454,7 @@ type ReadReceiptPayload struct {
 
 func (x *ReadReceiptPayload) Reset() {
 	*x = ReadReceiptPayload{}
-	mi := &file_ws_proto_msgTypes[4]
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -463,7 +466,7 @@ func (x *ReadReceiptPayload) String() string {
 func (*ReadReceiptPayload) ProtoMessage() {}
 
 func (x *ReadReceiptPayload) ProtoReflect() protoreflect.Message {
-	mi := &file_ws_proto_msgTypes[4]
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -476,7 +479,7 @@ func (x *ReadReceiptPayload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadReceiptPayload.ProtoReflect.Descriptor instead.
 func (*ReadReceiptPayload) Descriptor() ([]byte, []int) {
-	return file_ws_proto_rawDescGZIP(), []int{4}
+	return file_shared_proto_ws_ws_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *ReadReceiptPayload) GetConversationId() int64 {
@@ -503,7 +506,7 @@ type ClientAckPayload struct {
 
 func (x *ClientAckPayload) Reset() {
 	*x = ClientAckPayload{}
-	mi := &file_ws_proto_msgTypes[5]
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -515,7 +518,7 @@ func (x *ClientAckPayload) String() string {
 func (*ClientAckPayload) ProtoMessage() {}
 
 func (x *ClientAckPayload) ProtoReflect() protoreflect.Message {
-	mi := &file_ws_proto_msgTypes[5]
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -528,12 +531,60 @@ func (x *ClientAckPayload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClientAckPayload.ProtoReflect.Descriptor instead.
 func (*ClientAckPayload) Descriptor() ([]byte, []int) {
-	return file_ws_proto_rawDescGZIP(), []int{5}
+	return file_shared_proto_ws_ws_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *ClientAckPayload) GetAckSeq() int64 {
 	if x != nil {
 		return x.AckSeq
+	}
+	return 0
+}
+
+// FocusConversationPayload — 当前正在查看某个会话（细粒度在线状态）。
+//
+// conversation_id > 0 表示该设备正在查看该会话；0 表示已离开会话，退回「仅在线」。
+// 服务端按设备记录并设置 TTL，客户端停留在会话期间需周期性重发以续约。
+type FocusConversationPayload struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	ConversationId int64                  `protobuf:"varint,1,opt,name=conversation_id,json=conversationId,proto3" json:"conversation_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *FocusConversationPayload) Reset() {
+	*x = FocusConversationPayload{}
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FocusConversationPayload) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FocusConversationPayload) ProtoMessage() {}
+
+func (x *FocusConversationPayload) ProtoReflect() protoreflect.Message {
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FocusConversationPayload.ProtoReflect.Descriptor instead.
+func (*FocusConversationPayload) Descriptor() ([]byte, []int) {
+	return file_shared_proto_ws_ws_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *FocusConversationPayload) GetConversationId() int64 {
+	if x != nil {
+		return x.ConversationId
 	}
 	return 0
 }
@@ -548,7 +599,7 @@ type SenderInfo struct {
 
 func (x *SenderInfo) Reset() {
 	*x = SenderInfo{}
-	mi := &file_ws_proto_msgTypes[6]
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -560,7 +611,7 @@ func (x *SenderInfo) String() string {
 func (*SenderInfo) ProtoMessage() {}
 
 func (x *SenderInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_ws_proto_msgTypes[6]
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -573,7 +624,7 @@ func (x *SenderInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SenderInfo.ProtoReflect.Descriptor instead.
 func (*SenderInfo) Descriptor() ([]byte, []int) {
-	return file_ws_proto_rawDescGZIP(), []int{6}
+	return file_shared_proto_ws_ws_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *SenderInfo) GetName() string {
@@ -613,7 +664,7 @@ type PushMessagePayload struct {
 
 func (x *PushMessagePayload) Reset() {
 	*x = PushMessagePayload{}
-	mi := &file_ws_proto_msgTypes[7]
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -625,7 +676,7 @@ func (x *PushMessagePayload) String() string {
 func (*PushMessagePayload) ProtoMessage() {}
 
 func (x *PushMessagePayload) ProtoReflect() protoreflect.Message {
-	mi := &file_ws_proto_msgTypes[7]
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -638,7 +689,7 @@ func (x *PushMessagePayload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PushMessagePayload.ProtoReflect.Descriptor instead.
 func (*PushMessagePayload) Descriptor() ([]byte, []int) {
-	return file_ws_proto_rawDescGZIP(), []int{7}
+	return file_shared_proto_ws_ws_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *PushMessagePayload) GetMessageId() int64 {
@@ -737,7 +788,7 @@ type PushPresencePayload struct {
 
 func (x *PushPresencePayload) Reset() {
 	*x = PushPresencePayload{}
-	mi := &file_ws_proto_msgTypes[8]
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -749,7 +800,7 @@ func (x *PushPresencePayload) String() string {
 func (*PushPresencePayload) ProtoMessage() {}
 
 func (x *PushPresencePayload) ProtoReflect() protoreflect.Message {
-	mi := &file_ws_proto_msgTypes[8]
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -762,7 +813,7 @@ func (x *PushPresencePayload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PushPresencePayload.ProtoReflect.Descriptor instead.
 func (*PushPresencePayload) Descriptor() ([]byte, []int) {
-	return file_ws_proto_rawDescGZIP(), []int{8}
+	return file_shared_proto_ws_ws_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *PushPresencePayload) GetUserId() int64 {
@@ -799,7 +850,7 @@ type PushNotificationPayload struct {
 
 func (x *PushNotificationPayload) Reset() {
 	*x = PushNotificationPayload{}
-	mi := &file_ws_proto_msgTypes[9]
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -811,7 +862,7 @@ func (x *PushNotificationPayload) String() string {
 func (*PushNotificationPayload) ProtoMessage() {}
 
 func (x *PushNotificationPayload) ProtoReflect() protoreflect.Message {
-	mi := &file_ws_proto_msgTypes[9]
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -824,7 +875,7 @@ func (x *PushNotificationPayload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PushNotificationPayload.ProtoReflect.Descriptor instead.
 func (*PushNotificationPayload) Descriptor() ([]byte, []int) {
-	return file_ws_proto_rawDescGZIP(), []int{9}
+	return file_shared_proto_ws_ws_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *PushNotificationPayload) GetNotificationType() string {
@@ -869,7 +920,7 @@ type PushFriendApplicationPayload struct {
 
 func (x *PushFriendApplicationPayload) Reset() {
 	*x = PushFriendApplicationPayload{}
-	mi := &file_ws_proto_msgTypes[10]
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -881,7 +932,7 @@ func (x *PushFriendApplicationPayload) String() string {
 func (*PushFriendApplicationPayload) ProtoMessage() {}
 
 func (x *PushFriendApplicationPayload) ProtoReflect() protoreflect.Message {
-	mi := &file_ws_proto_msgTypes[10]
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -894,7 +945,7 @@ func (x *PushFriendApplicationPayload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PushFriendApplicationPayload.ProtoReflect.Descriptor instead.
 func (*PushFriendApplicationPayload) Descriptor() ([]byte, []int) {
-	return file_ws_proto_rawDescGZIP(), []int{10}
+	return file_shared_proto_ws_ws_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *PushFriendApplicationPayload) GetUserId() int64 {
@@ -943,7 +994,7 @@ type PushTypingPayload struct {
 
 func (x *PushTypingPayload) Reset() {
 	*x = PushTypingPayload{}
-	mi := &file_ws_proto_msgTypes[11]
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -955,7 +1006,7 @@ func (x *PushTypingPayload) String() string {
 func (*PushTypingPayload) ProtoMessage() {}
 
 func (x *PushTypingPayload) ProtoReflect() protoreflect.Message {
-	mi := &file_ws_proto_msgTypes[11]
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -968,7 +1019,7 @@ func (x *PushTypingPayload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PushTypingPayload.ProtoReflect.Descriptor instead.
 func (*PushTypingPayload) Descriptor() ([]byte, []int) {
-	return file_ws_proto_rawDescGZIP(), []int{11}
+	return file_shared_proto_ws_ws_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *PushTypingPayload) GetUserId() int64 {
@@ -998,7 +1049,7 @@ type PushReadReceiptPayload struct {
 
 func (x *PushReadReceiptPayload) Reset() {
 	*x = PushReadReceiptPayload{}
-	mi := &file_ws_proto_msgTypes[12]
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1010,7 +1061,7 @@ func (x *PushReadReceiptPayload) String() string {
 func (*PushReadReceiptPayload) ProtoMessage() {}
 
 func (x *PushReadReceiptPayload) ProtoReflect() protoreflect.Message {
-	mi := &file_ws_proto_msgTypes[12]
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1023,7 +1074,7 @@ func (x *PushReadReceiptPayload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PushReadReceiptPayload.ProtoReflect.Descriptor instead.
 func (*PushReadReceiptPayload) Descriptor() ([]byte, []int) {
-	return file_ws_proto_rawDescGZIP(), []int{12}
+	return file_shared_proto_ws_ws_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *PushReadReceiptPayload) GetConversationId() int64 {
@@ -1078,7 +1129,7 @@ type PushTimelineCursorPayload struct {
 
 func (x *PushTimelineCursorPayload) Reset() {
 	*x = PushTimelineCursorPayload{}
-	mi := &file_ws_proto_msgTypes[13]
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1090,7 +1141,7 @@ func (x *PushTimelineCursorPayload) String() string {
 func (*PushTimelineCursorPayload) ProtoMessage() {}
 
 func (x *PushTimelineCursorPayload) ProtoReflect() protoreflect.Message {
-	mi := &file_ws_proto_msgTypes[13]
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1103,7 +1154,7 @@ func (x *PushTimelineCursorPayload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PushTimelineCursorPayload.ProtoReflect.Descriptor instead.
 func (*PushTimelineCursorPayload) Descriptor() ([]byte, []int) {
-	return file_ws_proto_rawDescGZIP(), []int{13}
+	return file_shared_proto_ws_ws_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *PushTimelineCursorPayload) GetConversationId() int64 {
@@ -1166,7 +1217,7 @@ type ReconnectPayload struct {
 
 func (x *ReconnectPayload) Reset() {
 	*x = ReconnectPayload{}
-	mi := &file_ws_proto_msgTypes[14]
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1178,7 +1229,7 @@ func (x *ReconnectPayload) String() string {
 func (*ReconnectPayload) ProtoMessage() {}
 
 func (x *ReconnectPayload) ProtoReflect() protoreflect.Message {
-	mi := &file_ws_proto_msgTypes[14]
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1191,7 +1242,7 @@ func (x *ReconnectPayload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReconnectPayload.ProtoReflect.Descriptor instead.
 func (*ReconnectPayload) Descriptor() ([]byte, []int) {
-	return file_ws_proto_rawDescGZIP(), []int{14}
+	return file_shared_proto_ws_ws_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *ReconnectPayload) GetReconnectDelayMs() int64 {
@@ -1219,7 +1270,7 @@ type TokenExpiredPayload struct {
 
 func (x *TokenExpiredPayload) Reset() {
 	*x = TokenExpiredPayload{}
-	mi := &file_ws_proto_msgTypes[15]
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1231,7 +1282,7 @@ func (x *TokenExpiredPayload) String() string {
 func (*TokenExpiredPayload) ProtoMessage() {}
 
 func (x *TokenExpiredPayload) ProtoReflect() protoreflect.Message {
-	mi := &file_ws_proto_msgTypes[15]
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1244,7 +1295,7 @@ func (x *TokenExpiredPayload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TokenExpiredPayload.ProtoReflect.Descriptor instead.
 func (*TokenExpiredPayload) Descriptor() ([]byte, []int) {
-	return file_ws_proto_rawDescGZIP(), []int{15}
+	return file_shared_proto_ws_ws_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *TokenExpiredPayload) GetExpiredAt() int64 {
@@ -1276,7 +1327,7 @@ type ServerAckPayload struct {
 
 func (x *ServerAckPayload) Reset() {
 	*x = ServerAckPayload{}
-	mi := &file_ws_proto_msgTypes[16]
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1288,7 +1339,7 @@ func (x *ServerAckPayload) String() string {
 func (*ServerAckPayload) ProtoMessage() {}
 
 func (x *ServerAckPayload) ProtoReflect() protoreflect.Message {
-	mi := &file_ws_proto_msgTypes[16]
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1301,7 +1352,7 @@ func (x *ServerAckPayload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServerAckPayload.ProtoReflect.Descriptor instead.
 func (*ServerAckPayload) Descriptor() ([]byte, []int) {
-	return file_ws_proto_rawDescGZIP(), []int{16}
+	return file_shared_proto_ws_ws_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ServerAckPayload) GetAckSeq() int64 {
@@ -1346,11 +1397,11 @@ func (x *ServerAckPayload) GetMessageId() int64 {
 	return 0
 }
 
-var File_ws_proto protoreflect.FileDescriptor
+var File_shared_proto_ws_ws_proto protoreflect.FileDescriptor
 
-const file_ws_proto_rawDesc = "" +
+const file_shared_proto_ws_ws_proto_rawDesc = "" +
 	"\n" +
-	"\bws.proto\x12\x02ws\"\xf5\x01\n" +
+	"\x18shared/proto/ws/ws.proto\x12\x02ws\"\xf5\x01\n" +
 	"\aWsFrame\x12!\n" +
 	"\x04type\x18\x01 \x01(\x0e2\r.ws.FrameTypeR\x04type\x12\x10\n" +
 	"\x03seq\x18\x02 \x01(\x03R\x03seq\x12\x18\n" +
@@ -1377,7 +1428,9 @@ const file_ws_proto_rawDesc = "" +
 	"\x0fconversation_id\x18\x01 \x01(\x03R\x0econversationId\x12/\n" +
 	"\x14last_read_message_id\x18\x02 \x01(\x03R\x11lastReadMessageId\"+\n" +
 	"\x10ClientAckPayload\x12\x17\n" +
-	"\aack_seq\x18\x01 \x01(\x03R\x06ackSeq\"6\n" +
+	"\aack_seq\x18\x01 \x01(\x03R\x06ackSeq\"C\n" +
+	"\x18FocusConversationPayload\x12'\n" +
+	"\x0fconversation_id\x18\x01 \x01(\x03R\x0econversationId\"6\n" +
 	"\n" +
 	"SenderInfo\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
@@ -1449,14 +1502,15 @@ const file_ws_proto_rawDesc = "" +
 	"\x03msg\x18\x04 \x01(\tR\x03msg\x12%\n" +
 	"\x06status\x18\x05 \x01(\x0e2\r.ws.AckStatusR\x06status\x12\x1d\n" +
 	"\n" +
-	"message_id\x18\x06 \x01(\x03R\tmessageId*\xe1\x03\n" +
+	"message_id\x18\x06 \x01(\x03R\tmessageId*\x84\x04\n" +
 	"\tFrameType\x12\x1a\n" +
 	"\x16FRAME_TYPE_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17FRAME_TYPE_SEND_MESSAGE\x10\x01\x12\x18\n" +
 	"\x14FRAME_TYPE_HEARTBEAT\x10\x02\x12\x15\n" +
 	"\x11FRAME_TYPE_TYPING\x10\x03\x12\x1b\n" +
 	"\x17FRAME_TYPE_READ_RECEIPT\x10\x04\x12\x12\n" +
-	"\x0eFRAME_TYPE_ACK\x10\x05\x12\x1b\n" +
+	"\x0eFRAME_TYPE_ACK\x10\x05\x12!\n" +
+	"\x1dFRAME_TYPE_FOCUS_CONVERSATION\x10\x06\x12\x1b\n" +
 	"\x17FRAME_TYPE_PUSH_MESSAGE\x10e\x12\x1c\n" +
 	"\x18FRAME_TYPE_PUSH_PRESENCE\x10f\x12 \n" +
 	"\x1cFRAME_TYPE_PUSH_NOTIFICATION\x10g\x12\x1a\n" +
@@ -1474,20 +1528,20 @@ const file_ws_proto_rawDesc = "" +
 	"\x14ACK_STATUS_RETRYABLE\x10\x03B0Z.github.com/hellopoisonx/aim/shared/proto/ws/pbb\x06proto3"
 
 var (
-	file_ws_proto_rawDescOnce sync.Once
-	file_ws_proto_rawDescData []byte
+	file_shared_proto_ws_ws_proto_rawDescOnce sync.Once
+	file_shared_proto_ws_ws_proto_rawDescData []byte
 )
 
-func file_ws_proto_rawDescGZIP() []byte {
-	file_ws_proto_rawDescOnce.Do(func() {
-		file_ws_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_ws_proto_rawDesc), len(file_ws_proto_rawDesc)))
+func file_shared_proto_ws_ws_proto_rawDescGZIP() []byte {
+	file_shared_proto_ws_ws_proto_rawDescOnce.Do(func() {
+		file_shared_proto_ws_ws_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_shared_proto_ws_ws_proto_rawDesc), len(file_shared_proto_ws_ws_proto_rawDesc)))
 	})
-	return file_ws_proto_rawDescData
+	return file_shared_proto_ws_ws_proto_rawDescData
 }
 
-var file_ws_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_ws_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
-var file_ws_proto_goTypes = []any{
+var file_shared_proto_ws_ws_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_shared_proto_ws_ws_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
+var file_shared_proto_ws_ws_proto_goTypes = []any{
 	(FrameType)(0),                       // 0: ws.FrameType
 	(AckStatus)(0),                       // 1: ws.AckStatus
 	(*WsFrame)(nil),                      // 2: ws.WsFrame
@@ -1496,21 +1550,22 @@ var file_ws_proto_goTypes = []any{
 	(*TypingPayload)(nil),                // 5: ws.TypingPayload
 	(*ReadReceiptPayload)(nil),           // 6: ws.ReadReceiptPayload
 	(*ClientAckPayload)(nil),             // 7: ws.ClientAckPayload
-	(*SenderInfo)(nil),                   // 8: ws.SenderInfo
-	(*PushMessagePayload)(nil),           // 9: ws.PushMessagePayload
-	(*PushPresencePayload)(nil),          // 10: ws.PushPresencePayload
-	(*PushNotificationPayload)(nil),      // 11: ws.PushNotificationPayload
-	(*PushFriendApplicationPayload)(nil), // 12: ws.PushFriendApplicationPayload
-	(*PushTypingPayload)(nil),            // 13: ws.PushTypingPayload
-	(*PushReadReceiptPayload)(nil),       // 14: ws.PushReadReceiptPayload
-	(*PushTimelineCursorPayload)(nil),    // 15: ws.PushTimelineCursorPayload
-	(*ReconnectPayload)(nil),             // 16: ws.ReconnectPayload
-	(*TokenExpiredPayload)(nil),          // 17: ws.TokenExpiredPayload
-	(*ServerAckPayload)(nil),             // 18: ws.ServerAckPayload
+	(*FocusConversationPayload)(nil),     // 8: ws.FocusConversationPayload
+	(*SenderInfo)(nil),                   // 9: ws.SenderInfo
+	(*PushMessagePayload)(nil),           // 10: ws.PushMessagePayload
+	(*PushPresencePayload)(nil),          // 11: ws.PushPresencePayload
+	(*PushNotificationPayload)(nil),      // 12: ws.PushNotificationPayload
+	(*PushFriendApplicationPayload)(nil), // 13: ws.PushFriendApplicationPayload
+	(*PushTypingPayload)(nil),            // 14: ws.PushTypingPayload
+	(*PushReadReceiptPayload)(nil),       // 15: ws.PushReadReceiptPayload
+	(*PushTimelineCursorPayload)(nil),    // 16: ws.PushTimelineCursorPayload
+	(*ReconnectPayload)(nil),             // 17: ws.ReconnectPayload
+	(*TokenExpiredPayload)(nil),          // 18: ws.TokenExpiredPayload
+	(*ServerAckPayload)(nil),             // 19: ws.ServerAckPayload
 }
-var file_ws_proto_depIdxs = []int32{
+var file_shared_proto_ws_ws_proto_depIdxs = []int32{
 	0, // 0: ws.WsFrame.type:type_name -> ws.FrameType
-	8, // 1: ws.PushMessagePayload.sender_info:type_name -> ws.SenderInfo
+	9, // 1: ws.PushMessagePayload.sender_info:type_name -> ws.SenderInfo
 	1, // 2: ws.ServerAckPayload.status:type_name -> ws.AckStatus
 	3, // [3:3] is the sub-list for method output_type
 	3, // [3:3] is the sub-list for method input_type
@@ -1519,27 +1574,27 @@ var file_ws_proto_depIdxs = []int32{
 	0, // [0:3] is the sub-list for field type_name
 }
 
-func init() { file_ws_proto_init() }
-func file_ws_proto_init() {
-	if File_ws_proto != nil {
+func init() { file_shared_proto_ws_ws_proto_init() }
+func file_shared_proto_ws_ws_proto_init() {
+	if File_shared_proto_ws_ws_proto != nil {
 		return
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ws_proto_rawDesc), len(file_ws_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_shared_proto_ws_ws_proto_rawDesc), len(file_shared_proto_ws_ws_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   17,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
-		GoTypes:           file_ws_proto_goTypes,
-		DependencyIndexes: file_ws_proto_depIdxs,
-		EnumInfos:         file_ws_proto_enumTypes,
-		MessageInfos:      file_ws_proto_msgTypes,
+		GoTypes:           file_shared_proto_ws_ws_proto_goTypes,
+		DependencyIndexes: file_shared_proto_ws_ws_proto_depIdxs,
+		EnumInfos:         file_shared_proto_ws_ws_proto_enumTypes,
+		MessageInfos:      file_shared_proto_ws_ws_proto_msgTypes,
 	}.Build()
-	File_ws_proto = out.File
-	file_ws_proto_goTypes = nil
-	file_ws_proto_depIdxs = nil
+	File_shared_proto_ws_ws_proto = out.File
+	file_shared_proto_ws_ws_proto_goTypes = nil
+	file_shared_proto_ws_ws_proto_depIdxs = nil
 }

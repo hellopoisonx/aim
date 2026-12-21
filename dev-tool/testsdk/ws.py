@@ -48,6 +48,7 @@ PAYLOAD_CLASSES: dict[int, Any] = {
     ws_pb2.FRAME_TYPE_TYPING: ws_pb2.TypingPayload,
     ws_pb2.FRAME_TYPE_READ_RECEIPT: ws_pb2.ReadReceiptPayload,
     ws_pb2.FRAME_TYPE_ACK: ws_pb2.ClientAckPayload,
+    ws_pb2.FRAME_TYPE_FOCUS_CONVERSATION: ws_pb2.FocusConversationPayload,
     ws_pb2.FRAME_TYPE_PUSH_MESSAGE: ws_pb2.PushMessagePayload,
     ws_pb2.FRAME_TYPE_PUSH_PRESENCE: ws_pb2.PushPresencePayload,
     ws_pb2.FRAME_TYPE_PUSH_NOTIFICATION: ws_pb2.PushNotificationPayload,
@@ -604,6 +605,16 @@ class WsClient:
         return self.send_frame(
             ws_pb2.FRAME_TYPE_ACK, payload, ref_trace_id=ref_trace_id
         )
+
+    def send_focus_conversation(self, conversation_id: int) -> int:
+        """Report which conversation this device is viewing; 0 leaves focus.
+
+        The server stores the value with a TTL, so a client staying in a
+        conversation must call this periodically (about every FocusTTL/3).
+        """
+        payload = ws_pb2.FocusConversationPayload()
+        payload.conversation_id = max(int(conversation_id), 0)
+        return self.send_frame(ws_pb2.FRAME_TYPE_FOCUS_CONVERSATION, payload)
 
     def wait_for_frame(
         self,

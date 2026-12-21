@@ -122,6 +122,7 @@ FRAME_TYPES = {
     "TYPING": ws_pb2.FRAME_TYPE_TYPING,
     "READ_RECEIPT": ws_pb2.FRAME_TYPE_READ_RECEIPT,
     "ACK": ws_pb2.FRAME_TYPE_ACK,
+    "FOCUS_CONVERSATION": ws_pb2.FRAME_TYPE_FOCUS_CONVERSATION,
     "PUSH_MESSAGE": ws_pb2.FRAME_TYPE_PUSH_MESSAGE,
     "PUSH_PRESENCE": ws_pb2.FRAME_TYPE_PUSH_PRESENCE,
     "PUSH_NOTIFICATION": ws_pb2.FRAME_TYPE_PUSH_NOTIFICATION,
@@ -784,6 +785,7 @@ class WSClient:
             ws_pb2.FRAME_TYPE_TYPING: ws_pb2.TypingPayload,
             ws_pb2.FRAME_TYPE_READ_RECEIPT: ws_pb2.ReadReceiptPayload,
             ws_pb2.FRAME_TYPE_ACK: ws_pb2.ClientAckPayload,
+            ws_pb2.FRAME_TYPE_FOCUS_CONVERSATION: ws_pb2.FocusConversationPayload,
             ws_pb2.FRAME_TYPE_PUSH_MESSAGE: ws_pb2.PushMessagePayload,
             ws_pb2.FRAME_TYPE_PUSH_PRESENCE: ws_pb2.PushPresencePayload,
             ws_pb2.FRAME_TYPE_PUSH_NOTIFICATION: ws_pb2.PushNotificationPayload,
@@ -872,6 +874,11 @@ class WSClient:
             if payload.ack_seq > self._last_pending_seq:
                 self._last_pending_seq = payload.ack_seq
         self._send_frame(ws_pb2.FRAME_TYPE_ACK, payload)
+
+    def send_focus_conversation(self, conversation_id: int):
+        payload = ws_pb2.FocusConversationPayload()
+        payload.conversation_id = max(int(conversation_id), 0)
+        self._send_frame(ws_pb2.FRAME_TYPE_FOCUS_CONVERSATION, payload)
 
 
 # ── Error ──────────────────────────────────────────────────────────────────────

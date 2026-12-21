@@ -60,6 +60,8 @@ func DecodePayload(frame *pb.WsFrame) (proto.Message, error) {
 		return decodeInto(frame, &pb.ReadReceiptPayload{})
 	case pb.FrameType_FRAME_TYPE_ACK:
 		return decodeInto(frame, &pb.ClientAckPayload{})
+	case pb.FrameType_FRAME_TYPE_FOCUS_CONVERSATION:
+		return decodeInto(frame, &pb.FocusConversationPayload{})
 	case pb.FrameType_FRAME_TYPE_PUSH_MESSAGE:
 		return decodeInto(frame, &pb.PushMessagePayload{})
 	case pb.FrameType_FRAME_TYPE_PUSH_PRESENCE:

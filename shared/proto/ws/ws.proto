@@ -17,6 +17,7 @@ enum FrameType {
   FRAME_TYPE_TYPING = 3;        // 正在输入
   FRAME_TYPE_READ_RECEIPT = 4;  // 已读回执
   FRAME_TYPE_ACK = 5;           // 客户端消息确认
+  FRAME_TYPE_FOCUS_CONVERSATION = 6; // 当前正在查看某个会话
 
   // ---- 网关 → 客户端 ----
   FRAME_TYPE_PUSH_MESSAGE = 101;      // 推送聊天消息
@@ -112,6 +113,14 @@ message ReadReceiptPayload {
 // ClientAckPayload — 客户端确认收到服务端推送
 message ClientAckPayload {
   int64 ack_seq = 1;
+}
+
+// FocusConversationPayload — 当前正在查看某个会话（细粒度在线状态）。
+//
+// conversation_id > 0 表示该设备正在查看该会话；0 表示已离开会话，退回「仅在线」。
+// 服务端按设备记录并设置 TTL，客户端停留在会话期间需周期性重发以续约。
+message FocusConversationPayload {
+  int64 conversation_id = 1;
 }
 
 // ============================================================

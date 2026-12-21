@@ -57,6 +57,16 @@ go test -run 'Test.*WebSocket|Test.*Gateway|Test.*Manager' ./app/gateway/api/...
 3. 发送者其他设备、其他会话成员设备继续接收 `FRAME_TYPE_PUSH_MESSAGE`
 
 
+## RecordFocus
+
+`FRAME_TYPE_FOCUS_CONVERSATION` → `handleFocusConversation`（`handler/ws/presence.go`）→ `Manager.RecordFocus(ctx, identity, conversationID)`。
+
+- key：`aim:focus:{user_id}:{device_id}`，值为十进制 `conversation_id` 字符串，TTL = `focusTTL`（`WithFocusTTL` 覆盖，`WithPresence` 默认 120s）。
+- `conversationID > 0`：`SET ... EX`；`== 0`：`DEL`（`clearFocus`）。`redisClient == nil` 时 no-op。
+- 不校验成员、不返回 SERVER_ACK；写失败 `logc.Alert` 不中断帧处理。
+- `Unregister` 在 `stopWriter` / `replay.Delete` 之后调用 `clearFocus`，无论是否 token 过期路径；重连后由客户端重新上报。
+- 故意不在 `RecordHeartbeat` / `RenewPresenceTTL` 里续约 focus TTL：心跳只能证明连接存活，不能证明用户仍在会话页。
+
 ## PushPresence
 
 向目标用户推送在线状态变更（`FRAME_TYPE_PUSH_PRESENCE`）。

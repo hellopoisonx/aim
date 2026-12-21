@@ -147,6 +147,8 @@ class WsTests(unittest.TestCase):
         self.assertEqual(seq4, 4)
         seq5 = client.send_ack(8)
         self.assertEqual(seq5, 5)
+        seq6 = client.send_focus_conversation(123)
+        self.assertEqual(seq6, 6)
         self.assertEqual(
             [
                 record["request_summary"]["frame_type"]
@@ -157,6 +159,7 @@ class WsTests(unittest.TestCase):
                 "FRAME_TYPE_TYPING",
                 "FRAME_TYPE_READ_RECEIPT",
                 "FRAME_TYPE_ACK",
+                "FRAME_TYPE_FOCUS_CONVERSATION",
             ],
         )
         heartbeat_payload = ws_pb2.HeartbeatPayload()

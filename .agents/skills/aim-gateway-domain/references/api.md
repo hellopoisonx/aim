@@ -339,6 +339,7 @@ enum FrameType {
   FRAME_TYPE_TYPING         = 3;  // 正在输入
   FRAME_TYPE_READ_RECEIPT  = 4;  // 已读回执
   FRAME_TYPE_ACK            = 5;  // 客户端消息确认
+  FRAME_TYPE_FOCUS_CONVERSATION = 6;  // 正在查看某个会话
 
   // ---- 网关 → 客户端 ----
   FRAME_TYPE_PUSH_MESSAGE      = 101; // 推送聊天消息

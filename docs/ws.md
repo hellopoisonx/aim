@@ -89,6 +89,7 @@ message WsFrame {
 | `FRAME_TYPE_TYPING` | 3 | `TypingPayload` | 仅拒绝时 | 输入状态，校验会话成员后 best-effort 发布 RocketMQ 并本节点即时 fan-out。 |
 | `FRAME_TYPE_READ_RECEIPT` | 4 | `ReadReceiptPayload` | 是 | 已读回执，持久化已读游标并 fan-out。 |
 | `FRAME_TYPE_ACK` | 5 | `ClientAckPayload` | 否 | 客户端确认收到服务端推送。 |
+| `FRAME_TYPE_FOCUS_CONVERSATION` | 6 | `FocusConversationPayload` | 否 | 上报当前正在查看的会话（细粒度在线状态），按设备写入 Redis 并带 TTL；见 §4.5.1。 |
 
 ### 3.2 Gateway → 客户端
 
@@ -206,6 +207,31 @@ message ClientAckPayload {
 - `ack_seq` 为客户端确认收到的服务端帧 `seq`。
 - gateway 记录每个连接的最大 `LastAckedSeq`，并清理 `seq <= ack_seq` 的 L1 pending 帧；该确认帧本身不返回 `SERVER_ACK`。
 - 当前实现会在写出前为 `seq=0` 的待分配服务端帧补齐正数；客户端仍应兼容历史版本或异常实现中的 `seq=0`，只对 `seq>0` 的服务端帧发送确认。
+
+### 4.5.1 关注会话：`FocusConversationPayload`
+
+```protobuf
+message FocusConversationPayload {
+  int64 conversation_id = 1;
+}
+```
+
+- `conversation_id > 0`：该设备正在查看此会话；gateway 写入 Redis `aim:focus:{user_id}:{device_id} = conversation_id`，TTL 为 `Redis.FocusTTL`（默认 120s）。
+- `conversation_id == 0`：客户端已离开会话，gateway 删除该 key，状态退回「仅在线」。
+- 不返回 `SERVER_ACK`；与 `TYPING` 一样是瞬时 best-effort 信号，Redis 写入失败只记告警不影响连接。
+- 连接断开（含 token 过期）时 gateway 主动删除该 key；客户端重连后若仍停留在会话内需重新上报。
+
+三态在线状态按设备维度聚合：
+
+| 状态 | 判定 |
+|---|---|
+| 关注某会话 | `aim:presence:{user_id}` 含该 device_id 且 `aim:focus:{user_id}:{device_id}` 存在 |
+| 仅在线 | `aim:presence:{user_id}` 含该 device_id，但无对应 focus key |
+| 离线 | `aim:presence:{user_id}` 不含该 device_id |
+
+查询某用户是否关注会话 X：`SMEMBERS aim:presence:{user_id}` 取设备列表，再 `MGET` 各设备的 focus key 比对；不要假设用户只有一个 focus。
+
+**为什么 TTL 不随心跳续约**：心跳只能证明连接活着，证明不了用户还停留在会话页。若用心跳续约 focus，客户端「切走但没发 `conversation_id=0`」时 focus 会永久不过期，恰好是 TTL 要兜底的场景。因此客户端停留在会话期间必须自行周期性重发 `FOCUS_CONVERSATION`（建议间隔 `FocusTTL / 3`，默认约 40s），TTL 过期即自动降级为「仅在线」。
 
 ### 4.6 推送消息：`PushMessagePayload`
 
@@ -466,6 +492,13 @@ message ServerAckPayload {
 1. 收到 `RECONNECT` 后，等待 `reconnect_delay_ms` 或立即启动新连接（按客户端策略）。
 2. 新连接成功后关闭旧连接。
 3. 若旧连接被服务端关闭，按普通断线重连流程处理。
+
+### 6.6 上报关注会话
+
+1. 用户进入会话页：发送 `FOCUS_CONVERSATION{ conversation_id = <会话ID> }`。
+2. 停留在会话页期间：每隔约 `FocusTTL / 3`（默认 40s）重发同一帧续约。
+3. 用户离开会话页（切会话、回列表、切后台）：发送 `FOCUS_CONVERSATION{ conversation_id = 0 }`。
+4. 该帧没有 `SERVER_ACK`，不要进入 pending/重试队列；漏发由服务端 TTL 自动降级兜底。
 
 ## 7. 编码注意事项
 

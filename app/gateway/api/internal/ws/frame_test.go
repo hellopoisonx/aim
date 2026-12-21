@@ -148,6 +148,12 @@ func TestDecodePayloadAllFrameTypes(t *testing.T) {
 			wantType:  &pb.ClientAckPayload{},
 		},
 		{
+			name:      "focus conversation",
+			frameType: pb.FrameType_FRAME_TYPE_FOCUS_CONVERSATION,
+			payload:   &pb.FocusConversationPayload{ConversationId: 6},
+			wantType:  &pb.FocusConversationPayload{},
+		},
+		{
 			name:      "push message",
 			frameType: pb.FrameType_FRAME_TYPE_PUSH_MESSAGE,
 			payload:   &pb.PushMessagePayload{MessageId: 7, ConversationId: 8, MessageType: "text", Content: "hello", SenderId: 9},

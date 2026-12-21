@@ -55,6 +55,7 @@ type Manager struct {
 	redisClient      *redis.Client
 	nodeID           string
 	presenceTTL      time.Duration
+	focusTTL         time.Duration
 	heartbeatTimeout time.Duration // max time without heartbeat before connection is considered stale
 	reconnectGrace   time.Duration // grace period after token-expired close for reconnection
 
@@ -68,7 +69,7 @@ type Manager struct {
 type ManagerOption func(*Manager)
 
 // WithPresence makes the manager synchronise Redis presence sets and applies the
-// production heartbeat and reconnect-grace defaults.
+// production heartbeat, reconnect-grace and focus-TTL defaults.
 func WithPresence(redisClient *redis.Client, nodeID string, ttlSeconds int) ManagerOption {
 	return func(m *Manager) {
 		m.redisClient = redisClient
@@ -76,6 +77,16 @@ func WithPresence(redisClient *redis.Client, nodeID string, ttlSeconds int) Mana
 		m.presenceTTL = time.Duration(ttlSeconds) * time.Second
 		m.heartbeatTimeout = 60 * time.Second
 		m.reconnectGrace = 30 * time.Second
+		m.focusTTL = defaultFocusTTL
+	}
+}
+
+const defaultFocusTTL = 120 * time.Second
+
+// WithFocusTTL overrides how long a focused-conversation key lives.
+func WithFocusTTL(ttlSeconds int) ManagerOption {
+	return func(m *Manager) {
+		m.focusTTL = time.Duration(ttlSeconds) * time.Second
 	}
 }
 
@@ -129,6 +140,38 @@ func userGatewayKey(userID int64) string {
 // userPresenceKey returns aim:presence:{user_id}.
 func userPresenceKey(userID int64) string {
 	return fmt.Sprintf("aim:presence:%d", userID)
+}
+
+func focusKey(userID int64, deviceID string) string {
+	return fmt.Sprintf("aim:focus:%d:%s", userID, deviceID)
+}
+
+// RecordFocus stores the conversation the device is currently viewing, or
+// clears it when conversationID is 0.
+func (m *Manager) RecordFocus(ctx context.Context, identity authctx.Identity, conversationID int64) {
+	if m.redisClient == nil {
+		return
+	}
+
+	key := focusKey(identity.UserID, identity.DeviceID)
+	if conversationID > 0 {
+		if err := m.redisClient.Set(ctx, key, conversationID, m.focusTTL).Err(); err != nil {
+			logc.Alert(ctx, fmt.Sprintf("focus SET failed for user_id=%d device_id=%s: %v", identity.UserID, identity.DeviceID, err))
+		}
+		return
+	}
+
+	m.clearFocus(ctx, identity.UserID, identity.DeviceID)
+}
+
+func (m *Manager) clearFocus(ctx context.Context, userID int64, deviceID string) {
+	if m.redisClient == nil {
+		return
+	}
+
+	if err := m.redisClient.Del(ctx, focusKey(userID, deviceID)).Err(); err != nil {
+		logc.Alert(ctx, fmt.Sprintf("focus DEL failed for user_id=%d device_id=%s: %v", userID, deviceID, err))
+	}
 }
 
 // Register adds a new connection for the given identity.
@@ -305,6 +348,7 @@ func (m *Manager) Unregister(ctx context.Context, identity authctx.Identity) (*P
 	if m.replay != nil {
 		m.replay.Delete(identity)
 	}
+	m.clearFocus(ctx, identity.UserID, identity.DeviceID)
 
 	if tokenExpired {
 		// Register reconnect grace instead of publishing offline.

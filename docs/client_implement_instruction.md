@@ -623,6 +623,7 @@ message WsFrame {
 | `FRAME_TYPE_TYPING` | 3 | `TypingPayload` | 否 | 输入状态通知 |
 | `FRAME_TYPE_READ_RECEIPT` | 4 | `ReadReceiptPayload` | 是（SERVER_ACK） | 已读游标更新 |
 | `FRAME_TYPE_ACK` | 5 | `ClientAckPayload` | 否 | 确认收到服务端推送 |
+| `FRAME_TYPE_FOCUS_CONVERSATION` | 6 | `FocusConversationPayload` | 否 | 上报正在查看的会话，服务端按设备记入 Redis 并带 TTL；离开时发 `conversation_id=0` |
 
 #### 服务端 → 客户端
 
@@ -870,6 +871,7 @@ message SenderInfo {
 - 设备 A 心跳正常、设备 B 断线 → 用户仍为 `online`
 - 所有设备都离线后才标记 `offline`
 - `FRAME_TYPE_PUSH_PRESENCE` 仅在 online↔offline 切换时推送
+- 「关注某会话 / 仅在线」是比 online/offline 更细的一层，按 **`device_id`** 维度记录（见 §10.4）：同一用户桌面端和手机端可以各自关注不同会话
 
 ### 6.4.6 Token 过期影响
 
@@ -1248,6 +1250,23 @@ PUSH_TYPING → { user_id, conversation_id }
 
 - 按 `conversation_id` 隔离
 - 如果 4s 内未再次收到同用户+会话的输入通知，清除 UI 状态
+
+### 10.4 关注会话（细粒度在线状态）
+
+用于区分「正在看某个会话」「在线但没在看」「离线」三种状态。服务端只存储，不下发推送；供后续业务（如免打扰判断、正在查看提示）读取 Redis `aim:focus:{user_id}:{device_id}`。
+
+**发送**：
+
+```
+type = FOCUS_CONVERSATION
+payload = FocusConversationPayload{ conversation_id = <会话ID> }   // 进入会话
+payload = FocusConversationPayload{ conversation_id = 0 }          // 离开会话
+```
+
+- 进入会话页发送一次；**停留期间每 ~40s 重发一次**（服务端 TTL 默认 120s，不续约会自动降级为「仅在线」）
+- 离开会话页（切会话 / 回列表 / 切后台）发送 `conversation_id = 0`
+- 没有 `SERVER_ACK`，不重试、不进 pending
+- 断线重连后若仍停留在会话页，重新发送一次 `conversation_id`
 
 ---
 

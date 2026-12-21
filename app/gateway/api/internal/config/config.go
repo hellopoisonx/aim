@@ -43,6 +43,8 @@ type Config struct {
 		DB int `json:",default=0"` //nolint:staticcheck // go-zero conf uses json tag options for defaults.
 		// PresenceTTL is the TTL for presence heartbeat in seconds.
 		PresenceTTL int `json:",default=45"` //nolint:staticcheck // go-zero conf uses json tag options for defaults.
+		// FocusTTL is the TTL for the per-device focused-conversation state in seconds.
+		FocusTTL int `json:",default=120"` //nolint:staticcheck // go-zero conf uses json tag options for defaults.
 	}
 	RocketMQ struct {
 		// Endpoint is the RocketMQ proxy gRPC address.

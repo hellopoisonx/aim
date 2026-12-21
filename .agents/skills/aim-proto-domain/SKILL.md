@@ -14,6 +14,7 @@ description: aim 的 Protobuf 协议域。定义跨端/跨服务线缆协议。�
 - `references/protocol-rules.md`
 
 ## 最近变更
+- 2026-12-21: 关注会话帧。`ws.proto` 客户端→网关新增 `FRAME_TYPE_FOCUS_CONVERSATION (6)` 与 `FocusConversationPayload.conversation_id (1)`：`>0` 正在查看该会话，`0` 已离开。服务端按设备写 Redis 带 TTL，不返回 SERVER_ACK。
 - 2026-12-21: 帧间链路关联。`ws.proto` `WsFrame` 新增 `ref_trace_id`(8)，后续动作帧（ACK/READ_RECEIPT）据此归入被引用 trace；`PushMessagePayload` 新增 `origin_trace_id`(12)、`PushTimelineCursorPayload` 新增 `origin_trace_id`(7)、`gateway.proto` `PushMessageReq` 新增 `origin_trace_id`(14)，承载消息原始发送 trace。网关 `ws.write_frame` span 增加 `ws.frame_seq` 及 payload 身份属性，`ws.handle_send_message` 增加 `ws.client_msg_id`/`ws.message_id`，实现 c→s 与 s→c 帧在同一 trace 内双向配对。
 - 2026-12-20: WS 帧链路追踪。`ws.proto` `WsFrame` 新增 `traceparent`(5)、`tracestate`(6)、`trace_id`(7)：请求帧可携带 W3C trace context，网关提取后把每帧 span 挂到客户端 trace 下继续向 gRPC/MQ 传播；响应/推送帧回写产生该帧的 `trace_id`。网关所有帧 span 带 `ws.connection_id`/`ws.client_seq`/`ws.client_trace_id` 用于按连接聚合长连接上的帧。缺失 `traceparent` 时保持每帧独立 root trace 的旧行为。
 - 2026-12-19: 群聊时间线游标。`ws.proto` 新增 `FRAME_TYPE_PUSH_TIMELINE_CURSOR (110)` 与 `PushTimelineCursorPayload`（conversation_id、timeline_cursor、message_id、sender_id、message_type、sent_at；`timeline_cursor` 单位是每会话 `seq`，不是已读游标）。`logic.proto` 新增 `ConversationService.GetConversationTimeline` 及 `GetConversationTimelineReq/Resp`（after_cursor、limit、messages、next_cursor、latest_cursor、has_more），`MessageItem` 新增 `seq=12`，`ConversationResponse` 新增 `timeline_cursor=9`。
