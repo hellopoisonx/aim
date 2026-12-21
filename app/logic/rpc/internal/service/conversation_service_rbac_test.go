@@ -160,14 +160,17 @@ func TestConversationService_LostRolesFailClosedThenRebuild(t *testing.T) {
 	assert.True(t, memberRole, "post-commit rebuild restores every member's role")
 }
 
-// assignFailingAuthorizer delegates every read to a real enforcer but cannot
-// persist assignments, the failure the role rebuild has to report.
-type assignFailingAuthorizer struct {
+// replaceFailingAuthorizer delegates every read to a real enforcer but cannot
+// persist role assignments, the failure the role rebuild has to report.
+type replaceFailingAuthorizer struct {
 	rbac.Authorizer
 	err error
 }
 
-func (a assignFailingAuthorizer) AssignRole(context.Context, string, string, sharedconversation.Role) error {
+func (a replaceFailingAuthorizer) ReplaceConversationRoles(ctx context.Context, dom string, _ []rbac.RoleAssignment) error {
+	if err := a.Authorizer.ClearConversation(ctx, dom); err != nil {
+		return err
+	}
 	return a.err
 }
 
@@ -178,7 +181,7 @@ func TestConversationService_RoleSyncFailureFailsClosed(t *testing.T) {
 	ctx := context.Background()
 
 	require.NoError(t, svc.GrantGroupAdmin(ctx, convID, 1, 3))
-	svc.authz = assignFailingAuthorizer{Authorizer: authz, err: errors.New("authorizer unavailable")}
+	svc.authz = replaceFailingAuthorizer{Authorizer: authz, err: errors.New("authorizer unavailable")}
 
 	require.Error(t, svc.RevokeGroupAdmin(ctx, convID, 1, 3))
 

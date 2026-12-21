@@ -127,6 +127,32 @@ func (s *Store) AddConversationMemberWithRole(ctx context.Context, conversationI
 	return result.RowsAffected, nil
 }
 
+// AddConversationMembersBatch inserts many members in batched multi-row inserts.
+func (s *Store) AddConversationMembersBatch(ctx context.Context, conversationID int64, members []orm.ConversationMember) (int64, error) {
+	if len(members) == 0 {
+		return 0, nil
+	}
+
+	rows := make([]orm.ConversationMember, len(members))
+	copy(rows, members)
+	for i := range rows {
+		rows[i].ConversationID = conversationID
+		if rows[i].Role == "" {
+			rows[i].Role = sharedconversation.RoleMember
+		}
+		if rows[i].JoinedAt.IsZero() {
+			rows[i].JoinedAt = time.Now()
+		}
+	}
+
+	result := s.db.WithContext(ctx).CreateInBatches(&rows, 500)
+	if result.Error != nil {
+		return 0, result.Error
+	}
+
+	return result.RowsAffected, nil
+}
+
 // GetConversationMembers lists all members of a conversation.
 func (s *Store) GetConversationMembers(ctx context.Context, conversationID int64) ([]orm.ConversationMember, error) {
 	var members []orm.ConversationMember
@@ -209,6 +235,16 @@ func (s *Store) DeactivateConversation(ctx context.Context, id int64) error {
 		Model(&orm.Conversation{}).
 		Where("id = ?", id).
 		Update("is_active", false).Error; err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// DeleteConversation removes a conversation row whose members have already
+// been removed. Callers wrap it in a transaction with member removal.
+func (s *Store) DeleteConversation(ctx context.Context, id int64) error {
+	if err := s.db.WithContext(ctx).Where("id = ?", id).Delete(&orm.Conversation{}).Error; err != nil {
 		return err
 	}
 

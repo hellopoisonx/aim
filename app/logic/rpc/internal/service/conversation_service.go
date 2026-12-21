@@ -94,6 +94,7 @@ type ConversationStore interface {
 	GetConversation(ctx context.Context, id int64) (orm.Conversation, error)
 	AddConversationMembers(ctx context.Context, conversationID, userID int64) (int64, error)
 	AddConversationMemberWithRole(ctx context.Context, conversationID, userID int64, role sharedconversation.Role) (int64, error)
+	AddConversationMembersBatch(ctx context.Context, conversationID int64, members []orm.ConversationMember) (int64, error)
 	GetConversationMembers(ctx context.Context, conversationID int64) ([]orm.ConversationMember, error)
 	GetConversationsByUserID(ctx context.Context, userID int64) ([]orm.Conversation, error)
 	ListMessagesByConversation(ctx context.Context, conversationID int64, cursor sharedconversation.MessageCursor, limit int32) ([]orm.Message, error)
@@ -105,6 +106,7 @@ type ConversationStore interface {
 	UpdateConversationCreator(ctx context.Context, conversationID, creatorID int64) error
 	UpdateConversationMemberRole(ctx context.Context, conversationID, userID int64, role sharedconversation.Role) (int64, error)
 	DeactivateConversation(ctx context.Context, id int64) error
+	DeleteConversation(ctx context.Context, id int64) error
 	GetConversationCreator(ctx context.Context, id int64) (int64, error)
 	IsConversationMember(ctx context.Context, conversationID, userID int64) (bool, error)
 	GetConversationMembersDetail(ctx context.Context, conversationID int64) ([]dao.ConversationMemberDetail, error)
@@ -114,6 +116,8 @@ type ConversationStore interface {
 	// GetUserType resolves the principal type (human/bot) that prefixes an RBAC
 	// subject.
 	GetUserType(ctx context.Context, id int64) (string, error)
+	// GetUserTypes resolves many principals in one query, keyed by user id.
+	GetUserTypes(ctx context.Context, ids []int64) (map[int64]string, error)
 }
 
 // ConversationTxRunner starts a transaction whose callback receives a store
@@ -462,27 +466,56 @@ func (s *ConversationService) syncRoles(ctx context.Context, conversationID int6
 		return err
 	}
 
-	if err := s.authz.ClearConversation(ctx, rbac.Domain(conversationID)); err != nil {
+	dom := rbac.Domain(conversationID)
+	if len(members) == 0 {
+		return s.authz.ReplaceConversationRoles(ctx, dom, nil)
+	}
+
+	ids := make([]int64, 0, len(members))
+	for _, member := range members {
+		ids = append(ids, member.UserID)
+	}
+	userTypes, err := s.store.GetUserTypes(ctx, ids)
+	if err != nil {
+		if clearErr := s.authz.ClearConversation(ctx, dom); clearErr != nil {
+			return errors.Join(err, clearErr)
+		}
 		return err
 	}
 
+	assignments := make([]rbac.RoleAssignment, 0, len(members))
 	var firstErr error
 	for _, member := range members {
-		role := member.Role
-		if role == "" {
-			role = sharedconversation.RoleMember
+		rawType, ok := userTypes[member.UserID]
+		if !ok {
+			firstErr = errors.Join(firstErr, fmt.Errorf("user %d: %w", member.UserID, ErrNotMember))
+			continue
 		}
-		subject, err := s.rbacSubject(ctx, member.UserID)
+		userType, err := shareduser.ParseType(rawType)
 		if err != nil {
 			firstErr = errors.Join(firstErr, err)
 			continue
 		}
-		if err := s.authz.AssignRole(ctx, subject, rbac.Domain(conversationID), role); err != nil {
+		subject, err := rbac.Subject(userType, member.UserID)
+		if err != nil {
 			firstErr = errors.Join(firstErr, err)
+			continue
 		}
+		role := member.Role
+		if role == "" {
+			role = sharedconversation.RoleMember
+		}
+		assignments = append(assignments, rbac.RoleAssignment{Subject: subject, Role: role})
 	}
 
-	return firstErr
+	if firstErr != nil {
+		if clearErr := s.authz.ClearConversation(ctx, dom); clearErr != nil {
+			return errors.Join(firstErr, clearErr)
+		}
+		return firstErr
+	}
+
+	return s.authz.ReplaceConversationRoles(ctx, dom, assignments)
 }
 
 func (s *ConversationService) CreateConversation(ctx context.Context, conversationType sharedconversation.Type, creatorID int64, memberIDs []int64, name string, avatar string) (orm.Conversation, error) {
@@ -559,23 +592,46 @@ func (s *ConversationService) CreateConversation(ctx context.Context, conversati
 		return orm.Conversation{}, errorx.NewCodeError(errorx.CodeInternal, "failed to generate conversation id")
 	}
 
-	conv, err := s.store.CreateConversation(ctx, conversationID, conversationType, name, avatar, creatorID)
+	var conv orm.Conversation
+	err = s.withStore(ctx, func(store ConversationStore) error {
+		created, err := store.CreateConversation(ctx, conversationID, conversationType, name, avatar, creatorID)
+		if err != nil {
+			return err
+		}
+		conv = created
+
+		now := time.Now()
+		members := make([]orm.ConversationMember, 0, len(memberIDs))
+		for _, memberID := range memberIDs {
+			role := sharedconversation.RoleMember
+			if memberID == creatorID {
+				role = sharedconversation.RoleOwner
+			}
+			members = append(members, orm.ConversationMember{
+				ConversationID: conv.ID,
+				UserID:         memberID,
+				Role:           role,
+				JoinedAt:       now,
+			})
+		}
+		if _, err := store.AddConversationMembersBatch(ctx, conv.ID, members); err != nil {
+			return err
+		}
+		return nil
+	})
 	if err != nil {
 		return orm.Conversation{}, err
 	}
 
-	for _, memberID := range memberIDs {
-		role := sharedconversation.RoleMember
-		if memberID == creatorID {
-			role = sharedconversation.RoleOwner
-		}
-		_, err := s.store.AddConversationMemberWithRole(ctx, conv.ID, memberID, role)
-		if err != nil {
-			return orm.Conversation{}, err
-		}
-	}
-
 	if err := s.postCommit(ctx, conv.ID, rolesFromMembers); err != nil {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = s.withStore(cleanupCtx, func(store ConversationStore) error {
+			if _, removeErr := store.RemoveConversationMembers(cleanupCtx, conv.ID, memberIDs); removeErr != nil {
+				return removeErr
+			}
+			return store.DeleteConversation(cleanupCtx, conv.ID)
+		})
 		return orm.Conversation{}, err
 	}
 
@@ -881,16 +937,25 @@ func (s *ConversationService) AddGroupMembers(ctx context.Context, conversationI
 			existingSet[m.UserID] = struct{}{}
 		}
 
+		now := time.Now()
+		pending := make([]orm.ConversationMember, 0, len(newMemberIDs))
 		for _, mid := range newMemberIDs {
 			if _, ok := existingSet[mid]; ok {
 				continue
 			}
-			if _, err := tx.AddConversationMemberWithRole(ctx, conversationID, mid, sharedconversation.RoleMember); err != nil {
-				return err
-			}
+			existingSet[mid] = struct{}{}
+			pending = append(pending, orm.ConversationMember{
+				ConversationID: conversationID,
+				UserID:         mid,
+				Role:           sharedconversation.RoleMember,
+				JoinedAt:       now,
+			})
 		}
-
-		return nil
+		if len(pending) == 0 {
+			return nil
+		}
+		_, err = tx.AddConversationMembersBatch(ctx, conversationID, pending)
+		return err
 	})
 	if err != nil {
 		return orm.Conversation{}, err
@@ -915,17 +980,31 @@ func (s *ConversationService) RemoveGroupMembers(ctx context.Context, conversati
 	if err := s.requireAct(ctx, conversationID, operatorID, rbac.ActionGroupManage); err != nil {
 		return err
 	}
-	operatorRole, err := s.memberRole(ctx, conversationID, operatorID)
+	// Recipients are everyone still in the group before the removal commits.
+	members, err := s.getConversationMemberRows(ctx, conversationID)
 	if err != nil {
 		return err
+	}
+
+	roles := make(map[int64]sharedconversation.Role, len(members))
+	for _, m := range members {
+		role := m.Role
+		if role == "" {
+			role = sharedconversation.RoleMember
+		}
+		roles[m.UserID] = role
+	}
+	operatorRole, ok := roles[operatorID]
+	if !ok {
+		return ErrNotMember
 	}
 	for _, uid := range removeMemberIDs {
 		if uid <= 0 {
 			return errorx.NewCodeError(errorx.CodeBadInput, "member_ids must contain positive user ids")
 		}
-		role, err := s.memberRole(ctx, conversationID, uid)
-		if err != nil {
-			return err
+		role, ok := roles[uid]
+		if !ok {
+			return ErrNotMember
 		}
 		if uid == operatorID {
 			return errorx.NewCodeError(errorx.CodeBadInput, "cannot remove yourself; use leave group")
@@ -936,12 +1015,6 @@ func (s *ConversationService) RemoveGroupMembers(ctx context.Context, conversati
 		if operatorRole == sharedconversation.RoleAdmin && role != sharedconversation.RoleMember {
 			return ErrNotAdmin
 		}
-	}
-
-	// Recipients are everyone still in the group before the removal commits.
-	members, err := s.GetConversationMembers(ctx, conversationID)
-	if err != nil {
-		return err
 	}
 
 	err = s.insertSystemMessageTx(ctx, conversationID, operatorID, "member_removed", removeMemberIDs, memberUserIDs(members), func(tx ConversationStore) error {

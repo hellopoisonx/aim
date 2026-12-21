@@ -151,3 +151,31 @@ func (s *Store) GetUserType(ctx context.Context, id int64) (string, error) {
 
 	return string(t), nil
 }
+
+// GetUserTypes returns the validated user_type marker for every found user in
+// ids, keyed by user id. Missing ids are simply absent from the map so callers
+// can distinguish them without one query per member.
+func (s *Store) GetUserTypes(ctx context.Context, ids []int64) (map[int64]string, error) {
+	if len(ids) == 0 {
+		return map[int64]string{}, nil
+	}
+
+	var rows []orm.UserInfo
+	if err := s.db.WithContext(ctx).
+		Select("id", "user_type").
+		Where("id IN ?", ids).
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+
+	result := make(map[int64]string, len(rows))
+	for _, row := range rows {
+		t, err := shareduser.ParseType(string(row.UserType))
+		if err != nil {
+			return nil, err
+		}
+		result[row.ID] = string(t)
+	}
+
+	return result, nil
+}

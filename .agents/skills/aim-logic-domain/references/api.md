@@ -88,7 +88,7 @@ message GetUserConversationsResp {
 - 响应：`CreateConversationResp`（包含 `ConversationResponse`：id, conversation_type, is_active, created_at, member_ids）
 - 业务逻辑：验证对话类型（direct 必须 2 人、group 可多人）、自动将 creator 加入成员列表。**对于 direct 类型，先查找是否已有两名成员相同的活跃会话（Find-or-Create）**，存在则直接返回已有会话；不存在才创建新会话。group 类型不做去重（成员可动态变化）。
 - 服务层：`ConversationService.CreateConversation` → `GetDirectConversationByMembers`（direct 去重） → DAO `CreateConversation` + `AddConversationMemberWithRole`
-- 错误码：40000（参数错误，如无效类型、空成员列表、direct 非 2 人）、40400（会话不存在）、40300（非成员）、50000（基础设施错误）
+- 服务层：`ConversationService.CreateConversation` → `GetDirectConversationByMembers`（direct 去重） → 单事务内 DAO `CreateConversation` + `AddConversationMembersBatch`（批量插入成员） → `postCommit` 调 `syncRoles`（`GetUserTypes` 批量查主体类型 + `Authorizer.ReplaceConversationRoles` 批量重建 Casbin 规则；失败时补偿删除刚创建的会话与成员）。`AddGroupMembers` 同样在事务内批量插入新成员，所有群管理角色重建均走批量路径。
 
 ### GetConversationHistory
 

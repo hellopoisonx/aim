@@ -15,6 +15,8 @@ import (
 // casbinPolicyColumns are the value columns of casbin_rule in Casbin's field order.
 var casbinPolicyColumns = [...]string{"v0", "v1", "v2", "v3", "v4", "v5"}
 
+var _ persist.BatchAdapter = (*Store)(nil)
+
 func (s *Store) LoadPolicy(m casbinmodel.Model) error {
 	if s == nil || s.db == nil {
 		return errors.New("logic dao: database is not configured")
@@ -54,6 +56,53 @@ func (s *Store) AddPolicy(_ string, ptype string, rule []string) error {
 	}
 
 	return nil
+}
+
+// AddPolicies inserts a batch of Casbin rules in as few multi-row inserts as
+// possible. It implements persist.BatchAdapter so Casbin's batch mutations do
+// not fall back to one INSERT per member.
+func (s *Store) AddPolicies(_ string, ptype string, rules [][]string) error {
+	if s == nil || s.db == nil {
+		return errors.New("logic dao: database is not configured")
+	}
+	if len(rules) == 0 {
+		return nil
+	}
+
+	rows := make([]orm.CasbinRule, 0, len(rules))
+	for _, rule := range rules {
+		rows = append(rows, casbinRuleRow(ptype, rule))
+	}
+	if err := s.db.WithContext(context.Background()).
+		Clauses(clause.OnConflict{DoNothing: true}).
+		CreateInBatches(&rows, 500).Error; err != nil {
+		return fmt.Errorf("logic dao: add casbin policies: %w", err)
+	}
+
+	return nil
+}
+
+// RemovePolicies deletes a batch of Casbin rules in one transaction.
+func (s *Store) RemovePolicies(_ string, ptype string, rules [][]string) error {
+	if s == nil || s.db == nil {
+		return errors.New("logic dao: database is not configured")
+	}
+	if len(rules) == 0 {
+		return nil
+	}
+
+	return s.db.WithContext(context.Background()).Transaction(func(tx *gorm.DB) error {
+		for _, rule := range rules {
+			query := tx.Where("ptype = ?", ptype)
+			for i, value := range trimTrailingEmpty(rule) {
+				query = query.Where(casbinPolicyColumns[i]+" = ?", value)
+			}
+			if err := query.Delete(&orm.CasbinRule{}).Error; err != nil {
+				return fmt.Errorf("logic dao: remove casbin policies: %w", err)
+			}
+		}
+		return nil
+	})
 }
 
 func (s *Store) RemovePolicy(_ string, ptype string, rule []string) error {

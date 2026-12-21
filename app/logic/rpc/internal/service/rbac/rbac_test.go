@@ -2,6 +2,7 @@ package rbac
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	casbinmodel "github.com/casbin/casbin/v3/model"
@@ -59,6 +60,21 @@ func (a *memoryAdapter) RemoveFilteredPolicy(_ string, ptype string, fieldIndex 
 		}
 	}
 	a.rules = kept
+	return nil
+	return nil
+}
+
+func (a *memoryAdapter) AddPolicies(_ string, ptype string, rules [][]string) error {
+	for _, rule := range rules {
+		a.rules = append(a.rules, append([]string{ptype}, rule...))
+	}
+	return nil
+}
+
+func (a *memoryAdapter) RemovePolicies(_ string, ptype string, rules [][]string) error {
+	for _, rule := range rules {
+		_ = a.RemovePolicy("", ptype, rule)
+	}
 	return nil
 }
 
@@ -216,5 +232,98 @@ func TestRoleMutationPersistsThroughAdapter(t *testing.T) {
 	}
 	if len(adapter.rules) != 0 {
 		t.Errorf("adapter still holds %d rules after clear", len(adapter.rules))
+	}
+}
+
+func TestReplaceConversationRolesReplacesDomainInBatch(t *testing.T) {
+	ctx := context.Background()
+	adapter := &memoryAdapter{}
+	enforcer := newTestEnforcer(t, adapter)
+
+	conv := Domain(31)
+	owner := testSubject(t, shareduser.TypeHuman, 1)
+	member := testSubject(t, shareduser.TypeHuman, 2)
+	if err := enforcer.AssignRole(ctx, owner, conv, sharedconversation.RoleAdmin); err != nil {
+		t.Fatalf("seed admin: %v", err)
+	}
+
+	err := enforcer.ReplaceConversationRoles(ctx, conv, []RoleAssignment{
+		{Subject: owner, Role: sharedconversation.RoleOwner},
+		{Subject: member, Role: sharedconversation.RoleMember},
+		{Subject: member, Role: sharedconversation.RoleMember}, // duplicate is ignored
+	})
+	if err != nil {
+		t.Fatalf("replace roles: %v", err)
+	}
+
+	if ok, _ := enforcer.HasRole(ctx, owner, conv, sharedconversation.RoleOwner); !ok {
+		t.Fatal("owner rule missing after replace")
+	}
+	if ok, _ := enforcer.HasRole(ctx, owner, conv, sharedconversation.RoleAdmin); ok {
+		t.Fatal("stale admin rule kept after replace")
+	}
+	if ok, _ := enforcer.HasRole(ctx, member, conv, sharedconversation.RoleMember); !ok {
+		t.Fatal("member rule missing after replace")
+	}
+	if got := len(adapter.rules); got != 2 {
+		t.Fatalf("adapter holds %d rules, want 2", got)
+	}
+
+	// The persisted rules survive a reload and stay scoped to this domain.
+	reloaded := newTestEnforcer(t, adapter)
+	if ok, _ := reloaded.HasRole(ctx, owner, conv, sharedconversation.RoleOwner); !ok {
+		t.Fatal("reloaded enforcer lost owner role")
+	}
+
+	if err := enforcer.ReplaceConversationRoles(ctx, conv, nil); err != nil {
+		t.Fatalf("clear via replace: %v", err)
+	}
+	if got := len(adapter.rules); got != 0 {
+		t.Fatalf("adapter holds %d rules after empty replace, want 0", got)
+	}
+	if ok, _ := enforcer.HasRole(ctx, owner, conv, sharedconversation.RoleOwner); ok {
+		t.Fatal("in-memory owner rule kept after empty replace")
+	}
+}
+
+type failingBatchAdapter struct {
+	*memoryAdapter
+	addErr error
+}
+
+func (a *failingBatchAdapter) AddPolicies(string, string, [][]string) error {
+	return a.addErr
+}
+
+// A failed batch insert after the clear must leave the domain without rules
+// (fail closed) in both memory and storage.
+func TestReplaceConversationRolesFailsClosedOnBatchWriteError(t *testing.T) {
+	ctx := context.Background()
+	base := &memoryAdapter{}
+	adapter := &failingBatchAdapter{memoryAdapter: base}
+	enforcer := newTestEnforcer(t, adapter)
+
+	conv := Domain(41)
+	owner := testSubject(t, shareduser.TypeHuman, 1)
+	member := testSubject(t, shareduser.TypeHuman, 2)
+	if err := enforcer.AssignRole(ctx, owner, conv, sharedconversation.RoleOwner); err != nil {
+		t.Fatalf("seed role: %v", err)
+	}
+
+	adapter.addErr = errors.New("db batch insert failed")
+	err := enforcer.ReplaceConversationRoles(ctx, conv, []RoleAssignment{
+		{Subject: owner, Role: sharedconversation.RoleOwner},
+		{Subject: member, Role: sharedconversation.RoleMember},
+	})
+	if err == nil {
+		t.Fatal("replace with failing batch write must return an error")
+	}
+
+	if ok, _ := enforcer.HasRole(ctx, owner, conv, sharedconversation.RoleOwner); ok {
+		t.Fatal("in-memory old role survived a failed replace")
+	}
+	reloaded := newTestEnforcer(t, base)
+	if ok, _ := reloaded.HasRole(ctx, owner, conv, sharedconversation.RoleOwner); ok {
+		t.Fatal("persisted old role survived a failed replace")
 	}
 }

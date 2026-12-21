@@ -91,6 +91,29 @@ func (f *ConversationStore) AddConversationMemberWithRole(ctx context.Context, c
 	return 1, nil
 }
 
+func (f *ConversationStore) AddConversationMembersBatch(_ context.Context, conversationID int64, members []orm.ConversationMember) (int64, error) {
+	if f.AddMemberErr != nil {
+		return 0, f.AddMemberErr
+	}
+	if len(members) == 0 {
+		return 0, nil
+	}
+	rows := make([]orm.ConversationMember, len(members))
+	copy(rows, members)
+	now := time.Now()
+	for i := range rows {
+		rows[i].ConversationID = conversationID
+		if rows[i].Role == "" {
+			rows[i].Role = sharedconversation.RoleMember
+		}
+		if rows[i].JoinedAt.IsZero() {
+			rows[i].JoinedAt = now
+		}
+	}
+	f.Members[conversationID] = append(f.Members[conversationID], rows...)
+	return int64(len(rows)), nil
+}
+
 func (f *ConversationStore) RemoveConversationMembers(ctx context.Context, conversationID int64, userIDs []int64) (int64, error) {
 	removeSet := make(map[int64]bool)
 	for _, uid := range userIDs {
@@ -153,6 +176,12 @@ func (f *ConversationStore) DeactivateConversation(ctx context.Context, id int64
 	}
 	conv.IsActive = false
 	f.Conversations[id] = conv
+	return nil
+}
+
+func (f *ConversationStore) DeleteConversation(ctx context.Context, id int64) error {
+	delete(f.Conversations, id)
+	delete(f.Members, id)
 	return nil
 }
 
@@ -292,6 +321,21 @@ func (f *ConversationStore) GetUserType(_ context.Context, id int64) (string, er
 	}
 
 	return string(shareduser.TypeHuman), nil
+}
+
+func (f *ConversationStore) GetUserTypes(_ context.Context, ids []int64) (map[int64]string, error) {
+	if f.UserTypeErr != nil {
+		return nil, f.UserTypeErr
+	}
+	result := make(map[int64]string, len(ids))
+	for _, id := range ids {
+		if _, ok := f.BotUserIDs[id]; ok {
+			result[id] = string(shareduser.TypeBot)
+			continue
+		}
+		result[id] = string(shareduser.TypeHuman)
+	}
+	return result, nil
 }
 
 func (f *ConversationStore) GetConversationsByUserID(ctx context.Context, userID int64) ([]orm.Conversation, error) {
