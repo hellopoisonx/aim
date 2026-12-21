@@ -40,10 +40,12 @@ from pb import ws_pb2  # noqa: E402
 from testsdk import (  # noqa: E402
     SKIP_METRICS,
     Account,
+    BenchmarkArtifacts,
     LoadGenerator,
     MetricsCollector,
     MetricsSnapshot,
     RateLimiter,
+    ReportPrinter,
     WsClient,
     WsConnectionError,
     ensure_api_ok,
@@ -864,6 +866,34 @@ def _add_common_args(parser: argparse.ArgumentParser) -> None:
         help="Disable fixture files (user.json/msg.txt)",
     )
     parser.add_argument("--gateway", type=str, default="", help="Gateway HTTP URL")
+    parser.add_argument("--artifacts-root", type=str, default="", help="Artifacts root directory")
+
+
+def _finish_benchmark(title, snap, args, base_url, extra=None):
+    metadata = {
+        "gateway": base_url,
+        "users": getattr(args, "users", None),
+        "rps": getattr(args, "rps", 0),
+        "duration": getattr(args, "duration", 0),
+        "ramp_up": getattr(args, "ramp_up", 0),
+    }
+    if extra:
+        metadata.update(extra)
+    writer = BenchmarkArtifacts(
+        f"benchmark:{title}",
+        artifacts_root=getattr(args, "artifacts_root", "") or None,
+        verbose=False,
+    )
+    writer.add_stage(
+        title,
+        ReportPrinter.to_json(snap, title),
+        description=f"AIM benchmark scenario: {title}",
+        metadata=metadata,
+    )
+    paths = writer.finalize()
+    if args.output:
+        save_report(snap, args.output, title)
+    print(f"  Artifacts: {paths['dir']}")
 
 
 def cmd_register(args: argparse.Namespace) -> None:
@@ -878,8 +908,7 @@ def cmd_register(args: argparse.Namespace) -> None:
         quiet=args.quiet,
     )
     snap = scenario.run()
-    if args.output:
-        save_report(snap, args.output, "register")
+    _finish_benchmark("register", snap, args, base_url)
 
 
 def cmd_login(args: argparse.Namespace) -> None:
@@ -894,8 +923,7 @@ def cmd_login(args: argparse.Namespace) -> None:
         quiet=args.quiet,
     )
     snap = scenario.run()
-    if args.output:
-        save_report(snap, args.output, "login")
+    _finish_benchmark("login", snap, args, base_url)
 
 
 def cmd_friend_chain(args: argparse.Namespace) -> None:
@@ -909,8 +937,7 @@ def cmd_friend_chain(args: argparse.Namespace) -> None:
         quiet=args.quiet,
     )
     snap = scenario.run()
-    if args.output:
-        save_report(snap, args.output, "friend-chain")
+    _finish_benchmark("friend-chain", snap, args, base_url)
 
 
 def cmd_presence(args: argparse.Namespace) -> None:
@@ -925,8 +952,7 @@ def cmd_presence(args: argparse.Namespace) -> None:
         quiet=args.quiet,
     )
     snap = scenario.run()
-    if args.output:
-        save_report(snap, args.output, "presence")
+    _finish_benchmark("presence", snap, args, base_url)
 
 
 def cmd_ws_message(args: argparse.Namespace) -> None:
@@ -944,8 +970,13 @@ def cmd_ws_message(args: argparse.Namespace) -> None:
         ws_url=ws_url,
     )
     snap = scenario.run()
-    if args.output:
-        save_report(snap, args.output, "ws-message")
+    _finish_benchmark(
+        "ws-message",
+        snap,
+        args,
+        base_url,
+        extra={"messages_per_user": getattr(args, "messages_per_user", 100)},
+    )
 
 
 def cmd_mixed(args: argparse.Namespace) -> None:
@@ -962,8 +993,13 @@ def cmd_mixed(args: argparse.Namespace) -> None:
         ws_url=ws_url,
     )
     snap = scenario.run()
-    if args.output:
-        save_report(snap, args.output, "mixed")
+    _finish_benchmark(
+        "mixed",
+        snap,
+        args,
+        base_url,
+        extra={"ws_ratio": getattr(args, "ws_ratio", 0.7)},
+    )
 
 
 def main() -> None:

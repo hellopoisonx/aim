@@ -357,7 +357,8 @@ python dev-tool/bench/benchmark.py <scenario> [--args]
 | `--rps` | float | 0 | 目标 RPS（0 = 不限） |
 | `--duration` | float | 0 | 持续时间秒（0 = 跑完即止） |
 | `--ramp-up` | float | 0 | 渐进加压秒数 |
-| `--output` | str | — | JSON 报告输出路径 |
+| `--output` | str | — | JSON 报告输出路径（额外导出；产物默认同时写入 `test-artifacts/<run_id>/`） |
+| `--artifacts-root` | str | `test-artifacts`（`AIM_TEST_ARTIFACTS`） | 压测产物根目录 |
 | `--quiet` | flag | — | 静默模式：拑制 WSClient 逓帧调试输出、setup-阶段 LoadGenerator 进度条/小计、websocket-client/urllib3 logger，只保留场景标题、步骤指示与最终报告。适用于所有场景。 |
 
 ### 场景特有参数

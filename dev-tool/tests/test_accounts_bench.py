@@ -11,6 +11,7 @@ from support import LocalHttpServer
 from testsdk import (
     SKIP_METRICS,
     AccountStore,
+    BenchmarkArtifacts,
     HttpClient,
     LoadGenerator,
     MetricsCollector,
@@ -342,6 +343,46 @@ class BenchTests(unittest.TestCase):
         with MuteContext(True, mute_stderr=True):
             print("muted")
 
+    def test_response_secrets_are_redacted_in_assertions(self):
+        def secret(request):
+            return (
+                200,
+                {"Set-Cookie": "sid=response-cookie"},
+                {
+                    "code": 0,
+                    "msg": "ok",
+                    "body": {
+                        "plaintext_token": "response-secret-token",
+                        "nested": {"password": "nested-secret-password"},
+                    },
+                },
+            )
+
+        with tempfile.TemporaryDirectory() as tmp, LocalHttpServer(
+            {("GET", "/api/secret"): secret}
+        ) as server:
+            with TestRun(name="resp-secret", artifacts_root=tmp, verbose=False) as run:
+                with TestContext(run, base_url=server.base_url) as ctx:
+                    http = ctx.http()
+                    with ctx.case("leak check") as case:
+                        resp = http.get("/api/secret")
+                        case.truthy(
+                            resp.data["plaintext_token"],
+                            evidence={"echo": resp.data},
+                        )
+            artifacts = Path(tmp) / run.run_id
+            trace = (artifacts / "trace.jsonl").read_text(encoding="utf-8")
+            summary = (artifacts / "summary.md").read_text(encoding="utf-8")
+            report = (artifacts / "report.html").read_text(encoding="utf-8")
+            for text in (trace, summary, report):
+                for value in (
+                    "response-secret-token",
+                    "nested-secret-password",
+                    "response-cookie",
+                ):
+                    self.assertNotIn(value, text)
+            self.assertIn("<REDACTED>", trace)
+
     def test_many_checks_are_not_truncated(self):
         def ping(request):
             return 200, {}, {"code": 0, "msg": "ok", "body": {"ok": True}}
@@ -360,6 +401,66 @@ class BenchTests(unittest.TestCase):
             report = (artifacts / "report.html").read_text(encoding="utf-8")
             self.assertIn("60 passed / 60 total", summary)
             self.assertIn("60/60", report)
+
+    def test_benchmark_artifacts_writer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            writer = BenchmarkArtifacts(
+                "bench:demo", artifacts_root=tmp, run_id="run-bench", verbose=False
+            )
+            writer.add_event(
+                "setup",
+                request_summary={"users": 2},
+                response_summary={"ready": 2},
+                duration_ms=5.0,
+            )
+            writer.add_stage(
+                "stage 1",
+                {"total_requests": 10, "success": 10, "errors": 0, "duration_s": 0.5},
+                metadata={"password": "artifact-secret", "users": 2},
+            )
+            paths = writer.finalize()
+            self.assertEqual(Path(paths["dir"]), Path(tmp) / "run-bench")
+            for key in ("trace", "summary", "report"):
+                self.assertTrue(Path(paths[key]).exists())
+            records = [
+                json.loads(line)
+                for line in Path(paths["trace"]).read_text(encoding="utf-8").splitlines()
+            ]
+            self.assertEqual(len(records), 2)
+            for record in records:
+                for key in (
+                    "method",
+                    "url",
+                    "status",
+                    "duration_ms",
+                    "request_summary",
+                    "response_summary",
+                    "trace_id",
+                    "state_diff",
+                ):
+                    self.assertIn(key, record)
+            summary = Path(paths["summary"]).read_text(encoding="utf-8")
+            report = Path(paths["report"]).read_text(encoding="utf-8")
+            self.assertIn("Cases: 1 passed / 1 total", summary)
+            self.assertIn("Checks: 2 passed / 2 total", summary)
+            self.assertIn("stage 1", report)
+            for text in (
+                Path(paths["trace"]).read_text(encoding="utf-8"),
+                summary,
+                report,
+            ):
+                self.assertNotIn("artifact-secret", text)
+
+            writer2 = BenchmarkArtifacts(
+                "bench:fail", artifacts_root=tmp, run_id="run-fail", verbose=False
+            )
+            writer2.add_stage(
+                "stage bad", {"total_requests": 0, "errors": 1}, error="boom"
+            )
+            paths2 = writer2.finalize()
+            summary2 = Path(paths2["summary"]).read_text(encoding="utf-8")
+            self.assertIn("**FAILED**", summary2)
+            self.assertIn("Failed Cases", summary2)
 
 if __name__ == "__main__":
     unittest.main()

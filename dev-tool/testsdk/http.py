@@ -317,6 +317,8 @@ class HttpClient:
         except ValueError:
             body = raw_text
         response_headers = dict(response.headers)
+        self.redactor.add_secrets_from(response_headers)
+        self.redactor.add_secrets_from(body)
         response_trace = trace_context_from_headers(response_headers)
         trace_id = (
             response_trace.trace_id

@@ -10,6 +10,7 @@ from .accounts import (
 from .assertions import CheckResult, Checks, SdkAssertionError
 from .bench import (
     SKIP_METRICS,
+    BenchmarkArtifacts,
     LoadGenerator,
     MetricsCollector,
     MetricsSnapshot,
@@ -88,6 +89,7 @@ __all__ = [
     "SDKConfig",
     "SdkApiError",
     "SdkAssertionError",
+    "BenchmarkArtifacts",
     "SKIP_METRICS",
     "StateTracker",
     "TempoClient",

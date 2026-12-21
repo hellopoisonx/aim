@@ -36,6 +36,7 @@ from common import (  # noqa: E402
 from pb import ws_pb2  # noqa: E402
 from testsdk import (  # noqa: E402
     Account,
+    BenchmarkArtifacts,
     SdkApiError,
     TokenBucket,
     UserSendPacer,
@@ -632,11 +633,17 @@ def main() -> None:
     parser.add_argument("--stage-cooldown", type=float, default=0.0)
     parser.add_argument("--output", type=str, default="")
     parser.add_argument("--gateway", type=str, default="")
+    parser.add_argument("--artifacts-root", type=str, default="")
     parser.add_argument("--keep-groups", action="store_true")
     parser.add_argument("--quiet", action="store_true")
     args = parser.parse_args()
 
     args.base_url, args.ws_url = resolve_urls(args.gateway)
+    writer = BenchmarkArtifacts(
+        "benchmark:mixed",
+        artifacts_root=args.artifacts_root or None,
+        verbose=False,
+    )
     group_sizes = parse_int_list(args.group_sizes)
     concurrency = parse_int_list(args.concurrency)
     if args.mode == "group":
@@ -650,6 +657,15 @@ def main() -> None:
         max_group = max(group_sizes) if group_sizes else args.group_size
     if not plan:
         print("  x 没有可执行的阶段，请检查 --group-sizes / --concurrency")
+        writer.add_event(
+            "invalid_plan",
+            request_summary={"mode": args.mode},
+            response_summary={"error": "no stages"},
+            ok=False,
+            status=400,
+            error="no benchmark stages",
+        )
+        writer.finalize()
         return
 
     print(
@@ -657,6 +673,7 @@ def main() -> None:
         f"每发送者消息数={args.messages}, payload={args.payload_bytes}B, "
         f"阈值={args.threshold}"
     )
+    pool_t0 = time.perf_counter()
     print(f"  [1/2] 注册用户池（{max_group} 个）...")
     pool = build_user_pool(
         max_group,
@@ -665,8 +682,17 @@ def main() -> None:
         quiet=args.quiet,
         timeout=30.0,
     )
+    writer.add_event(
+        "register_user_pool",
+        request_summary={"users": max_group, "gateway": args.base_url},
+        response_summary={"ready": len(pool), "requested": max_group},
+        ok=len(pool) >= 2,
+        status=200 if len(pool) >= 2 else 500,
+        duration_ms=(time.perf_counter() - pool_t0) * 1000.0,
+    )
     if len(pool) < 2:
         print("  x 用户池不足，无法继续（请确认 gateway 可访问）")
+        writer.finalize()
         return
     if args.sync_wait > 0:
         print(f"  ... 等待用户事件同步到 logic 库（{args.sync_wait:.0f}s）...")
@@ -681,6 +707,59 @@ def main() -> None:
         )
         res = run_stage(pool, group_size, senders, args.messages, args, pacer=pacer)
         results.append(res)
+        writer.add_stage(
+            f"stage {index}: group={group_size} senders={senders}",
+            asdict(res),
+            description=f"读写混合压测阶段 group={group_size} senders={senders}",
+            checks=[
+                {
+                    "name": "stage_completed",
+                    "passed": not bool(res.error),
+                    "message": res.error or "stage completed",
+                    "expected": "no error",
+                    "actual": res.error or "ok",
+                },
+                {
+                    "name": "visible_ratio",
+                    "passed": (not res.error)
+                    and res.expected_visible > 0
+                    and res.visible_ratio >= 0.99,
+                    "message": "消息可见率满足阈值",
+                    "expected": ">= 0.99",
+                    "actual": res.visible_ratio,
+                    "evidence": {
+                        "expected_visible": res.expected_visible,
+                        "visible_pairs": res.visible_pairs,
+                    },
+                },
+                {
+                    "name": "no_send_errors",
+                    "passed": (not res.error) and res.send_errors == 0,
+                    "message": "无发送错误",
+                    "expected": 0,
+                    "actual": res.send_errors,
+                },
+                {
+                    "name": "no_pull_errors",
+                    "passed": (not res.error) and not res.pull_errors,
+                    "message": "无时间线拉取错误",
+                    "expected": {},
+                    "actual": res.pull_errors,
+                },
+            ],
+            metadata={
+                "mode": args.mode,
+                "group_size": group_size,
+                "senders": senders,
+                "messages_per_sender": args.messages,
+                "payload_bytes": args.payload_bytes,
+                "threshold": args.threshold,
+                "rps": args.rps,
+                "gateway": args.base_url,
+            },
+            duration_ms=res.total_duration_s * 1000.0,
+            error=res.error,
+        )
         print_stage(res)
         if args.stage_cooldown > 0 and index < len(plan):
             time.sleep(args.stage_cooldown)
@@ -705,6 +784,8 @@ def main() -> None:
         with open(args.output, "w", encoding="utf-8") as handle:
             json.dump(report, handle, indent=2, ensure_ascii=False)
         print(f"\n  报告已保存: {args.output}")
+    paths = writer.finalize()
+    print(f"  Artifacts: {paths['dir']}")
 
 
 if __name__ == "__main__":

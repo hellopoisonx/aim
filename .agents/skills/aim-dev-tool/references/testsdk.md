@@ -104,9 +104,12 @@ with TestRun(name="friend-flow") as run:
   `register_account` / `login_account` / `register_and_login` / `refresh_account` / `logout_account` 辅助函数。
 - `SdkApiError` / `ensure_api_ok(response)`（`testsdk.errors`）：把失败响应转成携带 `code` 的异常，供断言与压测错误分类使用。
 - `testsdk.bench`：`MetricsCollector` / `MetricsSnapshot` / `RateLimiter` / `LoadGenerator` / `ReportPrinter` /
-  `TokenBucket` / `UserSendPacer` / `latency_stats` / `save_report`，供 `benchmark.py`、`fanout_bench.py`、`mixed_bench.py` 复用。
+  `TokenBucket` / `UserSendPacer` / `latency_stats` / `save_report`，以及 `BenchmarkArtifacts`（压测产物写入
+  `test-artifacts/<run_id>/{trace.jsonl,summary.md,report.html}`，支持 `add_event` / `add_stage` / `finalize`），
+  供 `benchmark.py`、`fanout_bench.py`、`mixed_bench.py` 复用。
 - `HttpClient(..., capture=False)` 与 `WsClient(..., capture=False)` 为压测提供低开销传输层；`TestContext.http/ws` 同步支持这些参数。
 - 报告构建保留全部 `cases` / `checks` / `records`，不会因 Redactor 的集合截断上限丢失检查结果或步骤。
+- `HttpClient` 会把响应头/响应体中的敏感字段（`access_token`、`plaintext_token`、`password`、`Set-Cookie` 等）自动登记进 Redactor，后续断言证据与报告同样脱敏。
 ## 与现有 Trace 体系（OTel → Tempo）接入
 
 现有后端使用 W3C TraceContext：gateway REST 的 go-zero `TraceHandler` 从请求头提取
