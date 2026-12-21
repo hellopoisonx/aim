@@ -16,6 +16,12 @@ from .redact import Redactor
 from .report import build_report_html, build_summary_markdown
 from .state import StateTracker
 from .trace import TraceRecorder, reset_current_case, set_current_case, utc_now
+from .tracing import (
+    TraceContext,
+    current_trace_context,
+    reset_trace_context,
+    set_trace_context,
+)
 
 
 @dataclass
@@ -29,6 +35,7 @@ class CaseResult:
     checks: list[CheckResult] = field(default_factory=list)
     trace_seq_start: int = 0
     trace_seq_end: int = 0
+    trace_id: str = ""
 
     def to_dict(self, redactor: Redactor) -> dict[str, Any]:
         payload = {
@@ -41,6 +48,7 @@ class CaseResult:
             "checks": [check.to_dict() for check in self.checks],
             "trace_seq_start": self.trace_seq_start,
             "trace_seq_end": self.trace_seq_end,
+            "trace_id": self.trace_id,
         }
         return redactor.redact(payload)
 
@@ -92,7 +100,9 @@ class TestRun:
         self.summary_path = self.artifacts_dir / "summary.md"
         self.report_path = self.artifacts_dir / "report.html"
         self._trace_fh = open(self.trace_path, "w", encoding="utf-8")
+        self.trace_context = TraceContext.new_root()
         self.recorder = TraceRecorder(self.redactor, self.state, sink=self._write_trace)
+        self.recorder.default_trace_context = self.trace_context
         self._finalized = False
         self._finalize_lock = threading.Lock()
 
@@ -102,6 +112,9 @@ class TestRun:
             return
         handle.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
         handle.flush()
+
+    def current_trace_context(self) -> TraceContext:
+        return current_trace_context() or self.trace_context
 
     def close_trace(self) -> None:
         handle = self._trace_fh
@@ -126,6 +139,8 @@ class TestRun:
         started = time.perf_counter()
         seq_start = self.recorder.current_seq + 1
         token = set_current_case(name)
+        case_trace_context = TraceContext.new_root()
+        trace_token = set_trace_context(case_trace_context)
         error: str | None = None
         status = "passed"
         try:
@@ -139,6 +154,7 @@ class TestRun:
         finally:
             seq_end = self.recorder.current_seq
             reset_current_case(token)
+            reset_trace_context(trace_token)
             if checks.failures:
                 status = "failed"
                 if not error:
@@ -159,6 +175,7 @@ class TestRun:
                 checks=list(checks.results),
                 trace_seq_start=seq_start,
                 trace_seq_end=seq_end,
+                trace_id=case_trace_context.trace_id,
             )
             self.cases.append(result)
             if self.verbose:

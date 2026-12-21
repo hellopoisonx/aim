@@ -20,6 +20,7 @@
 - `AIM_TEST_ARTIFACTS`：产物根目录，默认 `test-artifacts`（建议在仓库根目录运行）。
 - `AIM_GATEWAY_HTTP` / `AIM_GATEWAY_WS`：gateway REST / WS 地址，默认 `http://127.0.0.1:8888`、`ws://127.0.0.1:8888/ws`。
 - `AIM_TEST_TIMEOUT`：HTTP / WS 默认超时秒数，默认 `15`。
+- `AIM_TEMPO_URL`：Tempo HTTP API 地址，默认 `http://127.0.0.1:3200`（dev compose 已映射）。
 
 ## 最小示例
 
@@ -75,6 +76,7 @@ with TestRun(name="friend-flow") as run:
 - `connect()/disconnect()`、`send_frame(type, payload)`、`send_message(...)`、`send_heartbeat/send_typing/send_read_receipt/send_ack`。
 - `wait_for_frame(predicate=None, frame_type=..., timeout=..., consume=True)` / `recv(...)`：按帧类型或谓词等待并匹配 Protobuf 解码后的 `ReceivedFrame`（`payload`、`payload_dict`、`seq`、`step_id`）。
 - 连接、收发帧都会写入 trace；收到的帧保存在 `client.frames` 历史中。
+- `connect()` 握手会注入当前 W3C `traceparent`/`tracestate`，并从 101 响应头提取 `trace_id`；`client.handshake_response_headers` / `client.trace_id` 可查看握手结果。
 
 ### 断言 `Checks`（用例句柄直接代理）
 
@@ -92,6 +94,29 @@ with TestRun(name="friend-flow") as run:
 - `StateTracker`：`set/get/update/remove/snapshot`，步骤前后自动产出 `state_diff`（`added/changed/removed`）。
 - `Redactor`：键名脱敏（token/password/cookie/phone/authorization 等）、字符串模式脱敏（Bearer/Basic、手机号、URL query 敏感参数），并自动登记请求中的敏感值，后续响应摘要、异常信息、证据、报告中的同值也会被替换。
 - `trace.jsonl` / `summary.md` / `report.html` 落盘前统一经过脱敏与截断（默认单字符串 2048 字符、单集合 50 项）。
+
+## 与现有 Trace 体系（OTel → Tempo）接入
+
+现有后端使用 W3C TraceContext：gateway REST 的 go-zero `TraceHandler` 从请求头提取
+`traceparent`/`tracestate`，并在响应头回注 `traceparent`；gRPC metadata 与 RocketMQ
+事件载荷（`TraceContextFields`）继续向下游传播。测试 SDK 已对接这套机制：
+
+- **用例级 trace**：每个 `run.case(...)` 自动生成一个 32 位 W3C `trace_id`（记录在
+  `CaseResult.trace_id` / `summary.md` / `report.html` 的 Trace ID 列）；用例内每次 HTTP
+  请求生成新的子 `span_id`，`traceparent` 自动注入请求头并记入 `request_summary`。
+- **响应关联**：`HttpClient` 优先从响应 `traceparent` 提取实际服务端 trace id（与注入的
+  `trace_id` 一致），写入 `trace.jsonl` 的 `trace_id`；`ApiResponse.trace_id` 同步可读。
+- **显式覆盖/关闭**：请求头里已有合法 `traceparent` 时原样保留；要禁用注入可传
+  `HttpClient(..., propagate_trace=False)` 或单次 `request(..., propagate_trace=False)`；
+  也可通过 `HttpClient(..., trace_context=TraceContext.new_root())` 固定上下文。
+- **WS 握手**：`WsClient.connect()` 升级请求同样注入 `traceparent` 并捕获 101 响应头
+  `traceparent`（记录到 `WS_CONNECT` 的 `trace_id`）。注意 gateway 在升级完成后调用
+  `DetachSpanContext` 主动断开长连接上下文，后续逐帧 span 是独立 root trace，协议里
+  没有逐帧 trace 字段，因此 SDK 对 `WS_SEND`/`WS_RECV` 帧记录 `trace_id=null`。
+- **Tempo 查询**：`TestContext.tempo_trace_url(trace_id)` 返回
+  `<AIM_TEMPO_URL>/api/traces/<trace_id>`，可直接 `curl` 查询 Tempo。
+- **端到端链路**：只要 REST 入口注入了 `traceparent`，gateway → auth/logic/core RPC →
+  RocketMQ 消费 → gateway push 的 span 都由后端现有传播机制挂到同一个 `trace_id` 下。
 
 ## 自测
 

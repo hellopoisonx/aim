@@ -172,8 +172,8 @@ def build_summary_markdown(payload: dict[str, Any]) -> str:
             "",
             "## Cases",
             "",
-            "| Case | Status | Duration (ms) | Checks | Error |",
-            "| --- | --- | ---: | --- | --- |",
+            "| Case | Status | Duration (ms) | Checks | Trace ID | Error |",
+            "| --- | --- | ---: | --- | --- | --- |",
         ]
     )
     for case in cases:
@@ -183,7 +183,8 @@ def build_summary_markdown(payload: dict[str, Any]) -> str:
         error_text = _inline(case.get("error", ""), 160) or "—"
         lines.append(
             f"| {_inline(case.get('name', ''), 120)} | {case.get('status', '')} | "
-            f"{case.get('duration_ms', 0)} | {check_text} | {error_text} |"
+            f"{case.get('duration_ms', 0)} | {check_text} | "
+            f"{case.get('trace_id', '')} | {error_text} |"
         )
     if failed_cases:
         lines.extend(["", "## Failed Cases"])
@@ -192,6 +193,8 @@ def build_summary_markdown(payload: dict[str, Any]) -> str:
             if case.get("description"):
                 lines.append(f"{case['description']}")
             lines.append(f"- Root cause: {_case_root_cause(case)}")
+            if case.get("trace_id"):
+                lines.append(f"- Trace ID: `{case.get('trace_id')}`")
             failing_checks = [
                 check for check in case.get("checks", []) if not check.get("passed")
             ]
@@ -500,7 +503,7 @@ tr.hidden {{ display: none; }}
 <section id="cases">
   <h2>Cases</h2>
   <table>
-    <thead><tr><th>Case</th><th>Status</th><th>Duration (ms)</th><th>Checks</th><th>Error</th></tr></thead>
+    <thead><tr><th>Case</th><th>Status</th><th>Duration (ms)</th><th>Checks</th><th>Trace ID</th><th>Error</th></tr></thead>
     <tbody>{_case_rows_html(cases)}</tbody>
   </table>
 </section>

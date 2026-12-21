@@ -272,6 +272,81 @@ class RunAndReportTests(unittest.TestCase):
             self.assertIn('"counter": 1', trace)
             self.assertIn("FAILED", summary)
 
+    def test_case_trace_context_propagation_and_report(self):
+        def trace_echo(request):
+            incoming = request["headers"].get("traceparent", "")
+            parts = incoming.split("-")
+            response_tp = f"00-{parts[1]}-{'1' * 16}-01" if len(parts) == 4 else ""
+            headers = {"traceparent": response_tp} if response_tp else {}
+            return (
+                200,
+                headers,
+                {"code": 0, "msg": "ok", "body": {"traceparent": incoming}},
+            )
+
+        routes = {("GET", "/api/trace"): trace_echo}
+        with tempfile.TemporaryDirectory() as tmp, LocalHttpServer(routes) as server:
+            with TestRun(
+                name="trace-run",
+                artifacts_root=tmp,
+                run_id="run-trace",
+                verbose=False,
+            ) as run:
+                with TestContext(run, base_url=server.base_url) as ctx:
+                    with ctx.case("traced case") as case:
+                        http = ctx.http()
+                        first = http.get("/api/trace")
+                        second = http.get("/api/trace")
+                        case.api_ok(first)
+                        case.api_ok(second)
+                        self.assertTrue(
+                            ctx.tempo_trace_url(
+                                run.cases[0].trace_id if run.cases else ""
+                            )
+                            is not None
+                        )
+            case_result = run.cases[0]
+            self.assertRegex(case_result.trace_id, r"^[0-9a-f]{32}$")
+            records = [
+                json.loads(line)
+                for line in (Path(tmp) / "run-trace" / "trace.jsonl")
+                .read_text(encoding="utf-8")
+                .splitlines()
+            ]
+            call_records = [
+                record
+                for record in records
+                if record["kind"] == "http" and record["url"].endswith("/api/trace")
+            ]
+            self.assertEqual(len(call_records), 2)
+            for record in call_records:
+                self.assertEqual(record["trace_id"], case_result.trace_id)
+                self.assertTrue(
+                    record["request_summary"]["headers"]["traceparent"].startswith(
+                        f"00-{case_result.trace_id}-"
+                    )
+                )
+            self.assertNotEqual(
+                call_records[0]["request_summary"]["headers"]["traceparent"].split("-")[
+                    2
+                ],
+                call_records[1]["request_summary"]["headers"]["traceparent"].split("-")[
+                    2
+                ],
+            )
+            summary = (Path(tmp) / "run-trace" / "summary.md").read_text(
+                encoding="utf-8"
+            )
+            report = (Path(tmp) / "run-trace" / "report.html").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn(case_result.trace_id, summary)
+            self.assertIn(case_result.trace_id, report)
+            self.assertIn(
+                "| Case | Status | Duration (ms) | Checks | Trace ID | Error |", summary
+            )
+            self.assertIn("<th>Trace ID</th>", report)
+
     def test_config_from_env(self):
         with mock.patch.dict(
             os.environ,

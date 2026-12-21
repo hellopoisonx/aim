@@ -21,7 +21,12 @@ from .auth import auth_headers
 from .config import SDKConfig
 from .redact import Redactor
 from .state import StateTracker
-from .trace import TraceRecorder
+from .trace import TraceRecorder, extract_trace_id
+from .tracing import (
+    TraceContext,
+    apply_trace_headers,
+    trace_context_from_headers,
+)
 
 
 class WsError(RuntimeError):
@@ -127,6 +132,8 @@ class WsClient:
         timeout: float = 15.0,
         on_frame: Callable[[ReceivedFrame], None] | None = None,
         trace_frames: bool = True,
+        propagate_trace: bool = True,
+        trace_context: TraceContext | None = None,
     ):
         config = SDKConfig.from_env()
         self.url = url or config.ws_url
@@ -138,6 +145,10 @@ class WsClient:
         self.timeout = timeout
         self.on_frame = on_frame
         self.trace_frames = trace_frames
+        self.propagate_trace = propagate_trace
+        self.trace_context = trace_context
+        self.trace_id: str | None = None
+        self.handshake_response_headers: dict[str, Any] = {}
 
         self._ws: Any = None
         self._thread: threading.Thread | None = None
@@ -181,6 +192,18 @@ class WsClient:
         headers = self._connection_headers()
         self._connecting_error = None
         self._connected_event.clear()
+        self.handshake_response_headers = {}
+        self.trace_id = None
+        if self.propagate_trace:
+            base_context = self.trace_context or self.recorder.current_trace_context()
+            if base_context is not None:
+                headers, handshake_trace = apply_trace_headers(headers, base_context)
+                if handshake_trace is not None:
+                    self.trace_id = handshake_trace.trace_id
+        if self.trace_id is None:
+            existing_trace = trace_context_from_headers(headers)
+            if existing_trace is not None:
+                self.trace_id = existing_trace.trace_id
         try:
             self._ws = websocket.WebSocketApp(
                 self.url,
@@ -234,6 +257,8 @@ class WsClient:
             error=error,
             ok=ok,
             state_diff=self.state.diff(before),
+            trace_id=self.trace_id,
+            response_headers=self.handshake_response_headers,
         )
 
     def _run_forever(self) -> None:
@@ -244,6 +269,21 @@ class WsClient:
             self._connected_event.set()
 
     def _on_open(self, ws: Any) -> None:
+        sock = getattr(ws, "sock", None)
+        raw_headers = getattr(sock, "headers", None) if sock is not None else None
+        if raw_headers:
+            try:
+                self.handshake_response_headers = {
+                    str(key): value for key, value in dict(raw_headers).items()
+                }
+            except Exception:
+                self.handshake_response_headers = {}
+        if self.handshake_response_headers:
+            response_trace = trace_context_from_headers(self.handshake_response_headers)
+            if response_trace is not None:
+                self.trace_id = response_trace.trace_id
+            elif extract_trace_id(self.handshake_response_headers):
+                self.trace_id = extract_trace_id(self.handshake_response_headers)
         self._connected = True
         self._connecting_error = None
         self._connected_event.set()

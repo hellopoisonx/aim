@@ -9,6 +9,7 @@ from typing import Any, Callable, Mapping
 
 from .redact import Redactor
 from .state import StateTracker
+from .tracing import TraceContext, current_trace_context
 
 _CURRENT_CASE: contextvars.ContextVar[str] = contextvars.ContextVar(
     "testsdk_current_case", default=""
@@ -63,6 +64,7 @@ class TraceRecorder:
         self.records: list[dict[str, Any]] = []
         self._seq = 0
         self._lock = threading.RLock()
+        self.default_trace_context: TraceContext | None = None
 
     @property
     def current_seq(self) -> int:
@@ -72,6 +74,9 @@ class TraceRecorder:
     @property
     def current_case(self) -> str:
         return get_current_case()
+
+    def current_trace_context(self) -> TraceContext | None:
+        return current_trace_context() or self.default_trace_context
 
     def record(
         self,
@@ -173,6 +178,8 @@ class TraceRecorder:
         ok: bool = True,
         name: str = "",
         state_diff: Any = None,
+        trace_id: str | None = None,
+        response_headers: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         summary = {"frame_type": frame_type, "seq": frame_seq, "payload": payload}
         if direction == "recv":
@@ -181,7 +188,10 @@ class TraceRecorder:
             method = "WS_RECV"
         elif direction == "connect":
             request_summary = {"headers": payload or {}}
-            response_summary = {"connected": ok}
+            response_summary = {
+                "connected": ok,
+                "headers": dict(response_headers or {}),
+            }
             method = "WS_CONNECT"
         else:
             request_summary = summary
@@ -196,7 +206,7 @@ class TraceRecorder:
             duration_ms=duration_ms,
             request_summary=request_summary,
             response_summary=response_summary,
-            trace_id=None,
+            trace_id=trace_id,
             state_diff=state_diff if state_diff is not None else {},
             ok=ok,
             error=error,

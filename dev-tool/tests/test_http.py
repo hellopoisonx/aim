@@ -5,7 +5,14 @@ import unittest
 import requests
 from support import LocalHttpServer
 
-from testsdk import HttpClient, Redactor, StateTracker, TraceRecorder, build_curl
+from testsdk import (
+    HttpClient,
+    Redactor,
+    StateTracker,
+    TraceContext,
+    TraceRecorder,
+    build_curl,
+)
 
 
 class _Token:
@@ -252,6 +259,82 @@ class HttpClientTests(unittest.TestCase):
             )
             response = client.get("/api/text")
             self.assertEqual(response.step["state_diff"]["added"]["user_id"], 7)
+            client.close()
+
+    def test_tracecontext_propagation_and_override(self):
+        state = StateTracker()
+        recorder = TraceRecorder(Redactor(), state)
+        root = TraceContext.new_root(tracestate="vendor=aim")
+        recorder.default_trace_context = root
+
+        def echo_trace(request):
+            incoming = request["headers"].get("traceparent", "")
+            parts = incoming.split("-")
+            response_tp = ""
+            if len(parts) == 4:
+                response_tp = f"00-{parts[1]}-{'1' * 16}-01"
+            headers = {}
+            if response_tp:
+                headers["traceparent"] = response_tp
+            return (
+                200,
+                headers,
+                {
+                    "code": 0,
+                    "msg": "ok",
+                    "body": {
+                        "traceparent": incoming,
+                        "tracestate": request["headers"].get("tracestate", ""),
+                    },
+                },
+            )
+
+        routes = self._routes()
+        routes[("GET", "/api/trace")] = echo_trace
+        with LocalHttpServer(routes) as server:
+            client = HttpClient(
+                server.base_url,
+                recorder=recorder,
+                state=state,
+                timeout=5.0,
+            )
+            first = client.get("/api/trace")
+            second = client.get("/api/trace")
+            self.assertEqual(first.trace_id, root.trace_id)
+            self.assertEqual(second.trace_id, root.trace_id)
+            first_traceparent = first.data["traceparent"]
+            second_traceparent = second.data["traceparent"]
+            self.assertTrue(first_traceparent.startswith(f"00-{root.trace_id}-"))
+            self.assertTrue(second_traceparent.startswith(f"00-{root.trace_id}-"))
+            self.assertNotEqual(
+                first_traceparent.split("-")[2], second_traceparent.split("-")[2]
+            )
+            self.assertEqual(first.data["tracestate"], "vendor=aim")
+            self.assertIn("traceparent", recorder.records[0]["curl"])
+            self.assertEqual(
+                recorder.records[0]["request_summary"]["headers"]["traceparent"],
+                first_traceparent,
+            )
+            self.assertEqual(
+                recorder.records[0]["response_summary"]["headers"]["traceparent"],
+                first.trace_id and f"00-{root.trace_id}-{'1' * 16}-01",
+            )
+
+            explicit = TraceContext.new_root()
+            response = client.get(
+                "/api/trace",
+                headers={"Traceparent": explicit.traceparent},
+            )
+            self.assertEqual(response.trace_id, explicit.trace_id)
+            self.assertEqual(response.data["traceparent"], explicit.traceparent)
+
+            invalid = client.get("/api/trace", headers={"traceparent": "invalid"})
+            self.assertEqual(invalid.data["traceparent"], "invalid")
+            self.assertIsNone(invalid.trace_id)
+
+            no_trace = client.get("/api/trace", propagate_trace=False)
+            self.assertEqual(no_trace.data["traceparent"], "")
+            self.assertIsNone(no_trace.trace_id)
             client.close()
 
     def test_build_curl(self):

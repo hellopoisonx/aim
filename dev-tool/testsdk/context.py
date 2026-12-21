@@ -7,6 +7,7 @@ from .config import SDKConfig
 from .http import HttpClient
 from .run import CaseHandle, TestRun
 from .state import StateTracker
+from .tracing import TraceContext, tempo_trace_url
 from .ws import WsClient
 
 
@@ -40,6 +41,13 @@ class TestContext:
     def redactor(self):
         return self.run.redactor
 
+    @property
+    def trace_context(self) -> TraceContext:
+        return self.run.current_trace_context()
+
+    def tempo_trace_url(self, trace_id: str) -> str:
+        return tempo_trace_url(trace_id, self.config.tempo_url)
+
     def http(
         self,
         *,
@@ -49,6 +57,8 @@ class TestContext:
         timeout: float | None = None,
         name: str = "",
         session: Any = None,
+        propagate_trace: bool = True,
+        trace_context: TraceContext | None = None,
     ) -> HttpClient:
         client = HttpClient(
             base_url=base_url or self.base_url,
@@ -60,6 +70,8 @@ class TestContext:
             timeout=timeout if timeout is not None else self.config.timeout,
             session=session,
             name=name,
+            propagate_trace=propagate_trace,
+            trace_context=trace_context,
         )
         self._http_clients.append(client)
         return client
@@ -73,6 +85,8 @@ class TestContext:
         timeout: float | None = None,
         on_frame: Any = None,
         trace_frames: bool = True,
+        propagate_trace: bool = True,
+        trace_context: TraceContext | None = None,
     ) -> WsClient:
         client = WsClient(
             url=url or self.ws_url,
@@ -84,6 +98,8 @@ class TestContext:
             timeout=timeout if timeout is not None else self.config.timeout,
             on_frame=on_frame,
             trace_frames=trace_frames,
+            propagate_trace=propagate_trace,
+            trace_context=trace_context,
         )
         self._ws_clients.append(client)
         return client

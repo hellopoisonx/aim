@@ -13,6 +13,11 @@ from .auth import auth_headers
 from .redact import REDACTED, Redactor, is_sensitive_key, redact_string
 from .state import StateTracker
 from .trace import TraceRecorder, extract_trace_id
+from .tracing import (
+    TraceContext,
+    apply_trace_headers,
+    trace_context_from_headers,
+)
 
 
 @dataclass
@@ -138,6 +143,8 @@ class HttpClient:
         timeout: float = 15.0,
         session: requests.Session | None = None,
         name: str = "",
+        propagate_trace: bool = True,
+        trace_context: TraceContext | None = None,
     ):
         self.base_url = str(base_url).rstrip("/")
         self.recorder = recorder or TraceRecorder()
@@ -148,6 +155,8 @@ class HttpClient:
         self.timeout = timeout
         self.session = session or requests.Session()
         self.name = name
+        self.propagate_trace = propagate_trace
+        self.trace_context = trace_context
 
     def set_token(self, token: Any) -> None:
         self.token = token
@@ -178,6 +187,7 @@ class HttpClient:
         headers: Mapping[str, Any] | None = None,
         timeout: float | None = None,
         label: str | None = None,
+        propagate_trace: bool | None = None,
     ) -> ApiResponse:
         method_upper = str(method or "GET").upper()
         url = self._full_url(path)
@@ -185,6 +195,21 @@ class HttpClient:
             separator = "&" if "?" in url else "?"
             url = f"{url}{separator}{urlencode(params, doseq=True)}"
         merged_headers = self._merge_headers(headers)
+        enable_trace = (
+            self.propagate_trace if propagate_trace is None else propagate_trace
+        )
+        request_trace: TraceContext | None = None
+        if enable_trace:
+            base_context = self.trace_context or self.recorder.current_trace_context()
+            if base_context is not None:
+                merged_headers, request_trace = apply_trace_headers(
+                    merged_headers, base_context
+                )
+            else:
+                request_trace = trace_context_from_headers(merged_headers)
+        else:
+            request_trace = trace_context_from_headers(merged_headers)
+        request_trace_id = request_trace.trace_id if request_trace else None
         request_body_label = json if json is not None else data
         self.redactor.add_secrets_from(merged_headers)
         self.redactor.add_secrets_from(request_body_label)
@@ -222,7 +247,7 @@ class HttpClient:
                 duration_ms=elapsed_ms,
                 request_summary=request_summary,
                 response_summary=None,
-                trace_id=None,
+                trace_id=request_trace_id,
                 state_diff=self.state.diff(before),
                 ok=False,
                 error=error_text,
@@ -243,7 +268,12 @@ class HttpClient:
         except ValueError:
             body = raw_text
         response_headers = dict(response.headers)
-        trace_id = extract_trace_id(response_headers)
+        response_trace = trace_context_from_headers(response_headers)
+        trace_id = (
+            response_trace.trace_id
+            if response_trace is not None
+            else (extract_trace_id(response_headers) or request_trace_id)
+        )
         actual_url = getattr(response, "url", None) or url
         response_summary = {"headers": response_headers, "body": body}
         status_code = int(response.status_code)

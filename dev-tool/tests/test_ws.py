@@ -2,6 +2,7 @@ import json
 import threading
 import time
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 import websocket
@@ -10,6 +11,7 @@ from pb import ws_pb2
 from testsdk import (
     Redactor,
     StateTracker,
+    TraceContext,
     TraceRecorder,
     WsClient,
     WsConnectionError,
@@ -52,7 +54,12 @@ class _FakeWebSocketApp:
         self.on_error = on_error
         self.on_close = on_close
         self.closed = threading.Event()
+        self.sock = None
+        self.sent = []
         self.instances.append(self)
+
+    def send(self, data, opcode=None):
+        self.sent.append(data)
 
     def run_forever(self):
         self.on_open(self)
@@ -275,6 +282,70 @@ class WsTests(unittest.TestCase):
             self.assertEqual(recorder.records[-1]["method"], "WS_DISCONNECT")
             client.disconnect()
             _FakeWebSocketApp.on_open_hook = None
+
+    def test_connect_handshake_tracecontext(self):
+        class _TracingFakeApp(_FakeWebSocketApp):
+            def __init__(self, url, header=None, **kwargs):
+                super().__init__(url, header=header, **kwargs)
+                traceparent = (header or {}).get("traceparent", "")
+                if traceparent:
+                    parts = traceparent.split("-")
+                    self.sock = SimpleNamespace(
+                        headers={
+                            "traceparent": f"00-{parts[1]}-{'1' * 16}-01",
+                            "tracestate": "vendor=aim",
+                        }
+                    )
+
+        _FakeWebSocketApp.instances = []
+        _TracingFakeApp.instances = []
+        with mock.patch.object(websocket, "WebSocketApp", _TracingFakeApp):
+            recorder = TraceRecorder()
+            root = TraceContext.new_root(tracestate="vendor=aim")
+            recorder.default_trace_context = root
+            client = WsClient(
+                url="ws://127.0.0.1:8888/ws",
+                recorder=recorder,
+                timeout=1.0,
+            )
+            client.connect()
+            app = client._ws
+            sent_traceparent = app.header["traceparent"]
+            self.assertTrue(sent_traceparent.startswith(f"00-{root.trace_id}-"))
+            self.assertNotEqual(sent_traceparent.split("-")[2], root.span_id)
+            self.assertEqual(app.header["tracestate"], "vendor=aim")
+            connect_record = recorder.records[0]
+            self.assertEqual(connect_record["trace_id"], root.trace_id)
+            self.assertEqual(
+                connect_record["request_summary"]["headers"]["traceparent"],
+                sent_traceparent,
+            )
+            self.assertEqual(
+                connect_record["response_summary"]["headers"]["traceparent"],
+                f"00-{root.trace_id}-{'1' * 16}-01",
+            )
+            self.assertEqual(client.trace_id, root.trace_id)
+            self.assertEqual(
+                client.handshake_response_headers["tracestate"], "vendor=aim"
+            )
+            client.send_message(1, "hi")
+            self.assertIsNone(recorder.records[-1]["trace_id"])
+            client.disconnect()
+
+        with mock.patch.object(websocket, "WebSocketApp", _FakeWebSocketApp):
+            _FakeWebSocketApp.instances = []
+            recorder = TraceRecorder()
+            recorder.default_trace_context = TraceContext.new_root()
+            client = WsClient(
+                url="ws://127.0.0.1:8888/ws",
+                recorder=recorder,
+                timeout=1.0,
+                propagate_trace=False,
+            )
+            client.connect()
+            self.assertNotIn("traceparent", client._ws.header)
+            self.assertIsNone(recorder.records[0]["trace_id"])
+            client.disconnect()
 
     def test_connect_failure_traced(self):
         with mock.patch.object(websocket, "WebSocketApp", _FailingWebSocketApp):
