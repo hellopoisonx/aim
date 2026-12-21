@@ -296,6 +296,10 @@ API 契约定义在 [`app/gateway/api/gateway.api`](app/gateway/api/gateway.api)
 
 内置 `aim-dev-tool`（Python CLI），支持 REST/WS 调试、并发压测。详见 [aim-dev-tool Skill](skills/aim-dev-tool/SKILL.md)。
 
+后端接口测试脚本基于 `dev-tool/testsdk/` 测试 SDK 编写，运行产物固定写入
+`test-artifacts/<run_id>/`（`trace.jsonl`、`summary.md`、`report.html`），落盘前自动脱敏。
+详见 [测试 SDK 文档](skills/aim-dev-tool/references/testsdk.md)。
+
 ---
 
 ## 测试与代码质量

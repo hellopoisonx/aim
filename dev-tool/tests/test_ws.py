@@ -1,0 +1,371 @@
+import json
+import threading
+import time
+import unittest
+from unittest import mock
+
+import websocket
+
+from pb import ws_pb2
+from testsdk import (
+    Redactor,
+    StateTracker,
+    TraceRecorder,
+    WsClient,
+    WsConnectionError,
+    WsTimeoutError,
+    decode_payload,
+    frame_type_name,
+    payload_to_dict,
+)
+
+
+class _FakeWs:
+    def __init__(self):
+        self.sent = []
+        self.closed = False
+
+    def send(self, data, opcode=None):
+        self.sent.append(data)
+
+    def close(self):
+        self.closed = True
+
+
+class _FakeWebSocketApp:
+    instances = []
+    on_open_hook = None
+
+    def __init__(
+        self,
+        url,
+        header=None,
+        on_open=None,
+        on_message=None,
+        on_error=None,
+        on_close=None,
+    ):
+        self.url = url
+        self.header = header
+        self.on_open = on_open
+        self.on_message = on_message
+        self.on_error = on_error
+        self.on_close = on_close
+        self.closed = threading.Event()
+        self.instances.append(self)
+
+    def run_forever(self):
+        self.on_open(self)
+        if _FakeWebSocketApp.on_open_hook is not None:
+            _FakeWebSocketApp.on_open_hook()
+        self.closed.wait(timeout=2.0)
+
+    def close(self):
+        self.on_close(self, 1000, "bye")
+        self.closed.set()
+
+
+class _FailingWebSocketApp:
+    def __init__(
+        self,
+        url,
+        header=None,
+        on_open=None,
+        on_message=None,
+        on_error=None,
+        on_close=None,
+    ):
+        self.on_error = on_error
+        self.on_close = on_close
+
+    def run_forever(self):
+        self.on_error(self, "connection refused")
+        self.on_close(self, None, "refused")
+
+    def close(self):
+        return
+
+
+def _connected_client(**kwargs):
+    state = kwargs.pop("state", StateTracker())
+    recorder = kwargs.pop("recorder", TraceRecorder(Redactor(), state))
+    client = WsClient(
+        url="ws://127.0.0.1:8888/ws",
+        recorder=recorder,
+        state=state,
+        **kwargs,
+    )
+    fake = _FakeWs()
+    client._ws = fake
+    client._connected = True
+    return client, fake, recorder, state
+
+
+class WsTests(unittest.TestCase):
+    def test_send_message_and_frames_are_traced_and_redacted(self):
+        client, fake, recorder, _ = _connected_client(token="ws-secret-token")
+        client_msg_id = client.send_message(
+            123, "hello 13800138000", client_msg_id="cid-1", mentions=["5", "6"]
+        )
+        self.assertEqual(client_msg_id, "cid-1")
+        self.assertEqual(len(fake.sent), 1)
+        frame = ws_pb2.WsFrame()
+        frame.ParseFromString(fake.sent[0])
+        self.assertEqual(frame.type, ws_pb2.FRAME_TYPE_SEND_MESSAGE)
+        self.assertEqual(frame.seq, 1)
+        payload = ws_pb2.SendMessagePayload()
+        payload.ParseFromString(frame.payload)
+        self.assertEqual(payload.conversation_id, 123)
+        self.assertEqual(payload.content, "hello 13800138000")
+        self.assertEqual(payload.client_msg_id, "cid-1")
+        self.assertEqual(list(payload.mentions), ["5", "6"])
+        record = recorder.records[0]
+        self.assertEqual(record["kind"], "ws")
+        self.assertEqual(record["method"], "WS_SEND")
+        self.assertEqual(
+            record["request_summary"]["frame_type"], "FRAME_TYPE_SEND_MESSAGE"
+        )
+        self.assertEqual(record["request_summary"]["seq"], 1)
+        self.assertIsNone(record["status"])
+        self.assertEqual(record["state_diff"], {})
+        dumped = json.dumps(record, ensure_ascii=False)
+        self.assertNotIn("13800138000", dumped)
+        self.assertIn("<REDACTED>", dumped)
+
+        seq2 = client.send_heartbeat(last_seq=9)
+        self.assertEqual(seq2, 2)
+        seq3 = client.send_typing(123)
+        self.assertEqual(seq3, 3)
+        seq4 = client.send_read_receipt(123, 44)
+        self.assertEqual(seq4, 4)
+        seq5 = client.send_ack(8)
+        self.assertEqual(seq5, 5)
+        self.assertEqual(
+            [
+                record["request_summary"]["frame_type"]
+                for record in recorder.records[1:]
+            ],
+            [
+                "FRAME_TYPE_HEARTBEAT",
+                "FRAME_TYPE_TYPING",
+                "FRAME_TYPE_READ_RECEIPT",
+                "FRAME_TYPE_ACK",
+            ],
+        )
+        heartbeat_payload = ws_pb2.HeartbeatPayload()
+        frame = ws_pb2.WsFrame()
+        frame.ParseFromString(fake.sent[1])
+        heartbeat_payload.ParseFromString(frame.payload)
+        self.assertEqual(heartbeat_payload.last_seq, 9)
+
+    def test_send_frame_not_connected_and_edge_payloads(self):
+        client = WsClient(url="ws://x/ws", recorder=TraceRecorder())
+        with self.assertRaises(WsConnectionError):
+            client.send_message(1, "hi")
+        client._ws = _FakeWs()
+        client._connected = True
+        self.assertEqual(client._serialize_payload(None), (b"", {}))
+        self.assertEqual(client._serialize_payload(b"raw"), (b"raw", {"raw": "raw"}))
+        with self.assertRaises(TypeError):
+            client._serialize_payload(object())
+        seq = client.send_frame(999)
+        self.assertEqual(seq, 1)
+        self.assertEqual(frame_type_name(999), "UNKNOWN(999)")
+
+    def test_receive_decode_wait_and_trace(self):
+        client, fake, recorder, _ = _connected_client()
+        payload = ws_pb2.PushMessagePayload()
+        payload.conversation_id = 10
+        payload.content = "pushed 13800138000"
+        payload.client_msg_id = "cid-9"
+        frame = ws_pb2.WsFrame()
+        frame.type = ws_pb2.FRAME_TYPE_PUSH_MESSAGE
+        frame.seq = 5
+        frame.payload = payload.SerializeToString()
+        client._on_message(None, frame.SerializeToString())
+        self.assertEqual(len(client.frames), 1)
+        received = client.wait_for_frame(frame_type="PUSH_MESSAGE", timeout=0.2)
+        self.assertEqual(received.seq, 5)
+        self.assertEqual(received.payload.content, "pushed 13800138000")
+        self.assertEqual(received.payload_dict["client_msg_id"], "cid-9")
+        self.assertIsNotNone(received.step_id)
+        with self.assertRaises(WsTimeoutError):
+            client.wait_for_frame(frame_type="PUSH_MESSAGE", timeout=0.02)
+        again = client.wait_for_frame(
+            lambda item: item.payload_dict.get("client_msg_id") == "cid-9",
+            timeout=0.05,
+            consume=False,
+        )
+        self.assertEqual(again.seq, 5)
+        record = recorder.records[-1]
+        self.assertEqual(record["method"], "WS_RECV")
+        self.assertEqual(
+            record["response_summary"]["frame_type"], "FRAME_TYPE_PUSH_MESSAGE"
+        )
+        self.assertEqual(record["response_summary"]["seq"], 5)
+        dumped = json.dumps(record, ensure_ascii=False)
+        self.assertNotIn("13800138000", dumped)
+        self.assertIn("<REDACTED>", dumped)
+
+        with self.assertRaises(WsTimeoutError):
+            client.wait_for_frame(timeout=0.01)
+
+        client._on_message(None, b"not-a-frame")
+        parse_error = recorder.records[-1]
+        self.assertEqual(parse_error["frame_type"], "PARSE_ERROR")
+        self.assertFalse(parse_error["ok"])
+        self.assertIsNotNone(parse_error["error"])
+
+    def test_wait_for_frame_wakes_on_background_receive(self):
+        client, _, _, _ = _connected_client()
+        result = {}
+
+        def waiter():
+            try:
+                result["frame"] = client.wait_for_frame(timeout=1.0)
+            except Exception as exc:
+                result["error"] = exc
+
+        thread = threading.Thread(target=waiter)
+        thread.start()
+        time.sleep(0.05)
+        payload = ws_pb2.PushTypingPayload()
+        payload.user_id = 3
+        frame = ws_pb2.WsFrame()
+        frame.type = ws_pb2.FRAME_TYPE_PUSH_TYPING
+        frame.seq = 1
+        frame.payload = payload.SerializeToString()
+        client._on_message(None, frame.SerializeToString())
+        thread.join(timeout=2.0)
+        self.assertNotIn("error", result)
+        self.assertEqual(result["frame"].payload.user_id, 3)
+
+    def test_connect_success_and_disconnect_trace(self):
+        _FakeWebSocketApp.instances = []
+        _FakeWebSocketApp.on_open_hook = None
+        with mock.patch.object(websocket, "WebSocketApp", _FakeWebSocketApp):
+            state = StateTracker()
+            recorder = TraceRecorder(Redactor(), state)
+            client = WsClient(
+                url="ws://127.0.0.1:8888/ws?token=ws-query",
+                recorder=recorder,
+                state=state,
+                token="ws-secret-token",
+                headers={"X-Test": "1"},
+                timeout=1.0,
+            )
+            _FakeWebSocketApp.on_open_hook = lambda: state.set("connected", True)
+            client.connect()
+            self.assertTrue(client.is_connected())
+            self.assertEqual(len(_FakeWebSocketApp.instances), 1)
+            app = _FakeWebSocketApp.instances[0]
+            self.assertEqual(app.header["Authorization"], "Bearer ws-secret-token")
+            self.assertEqual(app.header["X-Test"], "1")
+            connect_record = recorder.records[0]
+            self.assertEqual(connect_record["method"], "WS_CONNECT")
+            self.assertEqual(connect_record["status"], 101)
+            self.assertTrue(connect_record["ok"])
+            self.assertEqual(connect_record["state_diff"]["added"], {"connected": True})
+            dumped = json.dumps(connect_record, ensure_ascii=False)
+            self.assertNotIn("ws-secret-token", dumped)
+            self.assertNotIn("ws-query", dumped)
+            self.assertIn("<REDACTED>", dumped)
+            client.disconnect()
+            self.assertFalse(client.is_connected())
+            self.assertEqual(recorder.records[-1]["method"], "WS_DISCONNECT")
+            client.disconnect()
+            _FakeWebSocketApp.on_open_hook = None
+
+    def test_connect_failure_traced(self):
+        with mock.patch.object(websocket, "WebSocketApp", _FailingWebSocketApp):
+            recorder = TraceRecorder()
+            client = WsClient(
+                url="ws://127.0.0.1:8888/ws",
+                recorder=recorder,
+                token="ws-secret",
+                timeout=1.0,
+            )
+            with self.assertRaises(WsConnectionError):
+                client.connect()
+            record = recorder.records[-1]
+            self.assertEqual(record["method"], "WS_CONNECT")
+            self.assertIsNone(record["status"])
+            self.assertFalse(record["ok"])
+            self.assertIn("refused", record["error"])
+            dumped = json.dumps(record, ensure_ascii=False)
+            self.assertNotIn("ws-secret", dumped)
+
+    def test_send_failure_and_connect_timeout(self):
+        class _BoomWs:
+            def send(self, data, opcode=None):
+                raise OSError("send failed")
+
+            def close(self):
+                return
+
+        recorder = TraceRecorder()
+        client = WsClient(url="ws://x/ws", recorder=recorder)
+        client._ws = _BoomWs()
+        client._connected = True
+        with self.assertRaises(WsConnectionError):
+            client.send_message(1, "hi")
+        record = recorder.records[-1]
+        self.assertEqual(record["method"], "WS_SEND")
+        self.assertFalse(record["ok"])
+        self.assertIn("send failed", record["error"])
+
+        class _SilentApp:
+            def __init__(
+                self,
+                url,
+                header=None,
+                on_open=None,
+                on_message=None,
+                on_error=None,
+                on_close=None,
+            ):
+                self.closed = threading.Event()
+
+            def run_forever(self):
+                self.closed.wait(timeout=0.5)
+
+            def close(self):
+                self.closed.set()
+
+        with mock.patch.object(websocket, "WebSocketApp", _SilentApp):
+            timeout_recorder = TraceRecorder()
+            timeout_client = WsClient(
+                url="ws://x/ws", recorder=timeout_recorder, timeout=0.05
+            )
+            with self.assertRaises(WsConnectionError):
+                timeout_client.connect(timeout=0.05)
+            connect_record = timeout_recorder.records[-1]
+            self.assertEqual(connect_record["method"], "WS_CONNECT")
+            self.assertFalse(connect_record["ok"])
+            self.assertIn("timed out", connect_record["error"])
+
+    def test_proto_helpers(self):
+        payload = ws_pb2.SendMessagePayload()
+        payload.content = "hi"
+        frame = ws_pb2.WsFrame()
+        frame.type = ws_pb2.FRAME_TYPE_SEND_MESSAGE
+        frame.payload = payload.SerializeToString()
+        decoded = decode_payload(frame)
+        self.assertEqual(decoded.content, "hi")
+        self.assertEqual(payload_to_dict(decoded), {"content": "hi"})
+        self.assertEqual(payload_to_dict(None), {})
+        self.assertEqual(payload_to_dict({"a": 1}), {"a": 1})
+        self.assertEqual(payload_to_dict("raw"), {"raw": "raw"})
+        empty = ws_pb2.WsFrame()
+        empty.type = ws_pb2.FRAME_TYPE_SEND_MESSAGE
+        self.assertIsNone(decode_payload(empty))
+        unknown = ws_pb2.WsFrame()
+        unknown.type = 999
+        self.assertIsNone(decode_payload(unknown))
+        self.assertEqual(
+            frame_type_name(ws_pb2.FRAME_TYPE_HEARTBEAT), "FRAME_TYPE_HEARTBEAT"
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

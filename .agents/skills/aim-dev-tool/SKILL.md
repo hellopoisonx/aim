@@ -12,12 +12,16 @@ description: AIM 开发测试工具（dev-tool）。Python CLI，覆盖 gateway 
 | 压力测试 | `dev-tool/bench/benchmark.py` | 并发压测、QPS/延迟分布、容量评估 |
 | 写扩散压测 | `dev-tool/bench/fanout_bench.py` | 群规模/并发量阶梯扫描，定位写扩散推送的性能拐点 |
 | 读写混合压测 | `dev-tool/bench/mixed_bench.py` | 大群游标推送 + 时间线拉取的端到端表现，与纯写扩散 A/B 对照 |
+| 基础测试 SDK | `dev-tool/testsdk/` | 接口测试原语：产物/报告、trace、脱敏、状态 diff、断言、REST/WS 客户端 |
 两个工具共享 `RESTClient` / `WSClient` / `TokenManager` 和 Protobuf 编解码层。
+新编写的接口测试脚本必须基于 `dev-tool/testsdk`（见 `references/testsdk.md`），自动产出
+`test-artifacts/<run_id>/` 下的 `trace.jsonl`、`summary.md`、`report.html`。
 
 ## 使用顺序
 
 - 先看 `references/setup.md`，确认 Python 环境和依赖就绪。
 - 再看 `references/commands.md`，了解所有可用命令和交互模式。
+- 编写接口测试脚本前看 `references/testsdk.md`，使用测试 SDK 原语与产物规范。
 - 改命令或新增端点时：改 `dev-tool/e2e/aim_test.py`，然后更新本 Skill 的 `references/commands.md`。
 - 压测时：`python dev-tool/bench/benchmark.py <scenario>`，详见下方 "压力测试" 段落。
 
@@ -451,6 +455,7 @@ python dev-tool/fixtures/generate_fixtures.py --count 5000   # 自定义数量
 
 ## 最近变更
 
+- 2026-12-21: 新增基础测试 SDK `dev-tool/testsdk/`（`TestRun` / `TestContext` / `HttpClient` / `WsClient` / `Checks` / `StateTracker` / `Redactor`），统一产出 `test-artifacts/<run_id>/trace.jsonl`、`summary.md`、`report.html`（支持按状态码/接口/耗时筛选、失败根因与可复现 curl、Mermaid 时序图），落盘前自动脱敏 Token/Cookie/手机号/密码；配套 40 个 unittest 自测（分支覆盖率 91%）。详见 `references/testsdk.md`。
 - 2026-12-20: 时间线窗口新增归档高水位（`prefix:conv:latest`，单调推进），系统消息并入 `ArchiveConsumer`/`DeliveryConsumer` 同一路径，窗口命中不再固定 `HasMore=true`；高水位缺失或落后时回退数据库。详见 `skills/aim-logic-domain/references/detail.md` §时间线 seq 与游标拉取。
 - 2026-12-19: 新增 `dev-tool/bench/mixed_bench.py` 读写混合压测脚本：模拟大群客户端「收到时间线游标 → 按游标拉时间线」，用统一的「消息可见」口径与纯写扩散 A/B 对照（`--threshold` 需与服务端 `core.GroupFanoutThreshold` 一致）；`ws_pb2.py` 重新生成以支持 `FRAME_TYPE_PUSH_TIMELINE_CURSOR`/`PushTimelineCursorPayload`，`aim_test.py` 新增 `RESTClient.get_timeline()`。实测结论见下方「读写混合压测」小节。
 - 2026-12-19: 复测「时间线正文缓存预热」后的读写混合性能（第三轮）：A/B（每阶段独立进程）显示端到端延迟无改进，但 `aim_logic` 库的 `tup_returned`/`tup_fetched` 下降 72%/85%；同时记录整轮矩阵压测会撞 gateway 用户限流（100 次/60s）与 auth `AccessTTL: 5m` 的方法学坑，以及窗口命中固定 `HasMore=true` 导致每次拉取多一次回源请求的问题。详见「第三轮」小节。

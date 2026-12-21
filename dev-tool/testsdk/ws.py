@@ -1,0 +1,470 @@
+from __future__ import annotations
+
+import os
+import sys
+import threading
+import time
+import uuid
+from dataclasses import dataclass
+from typing import Any, Callable, Mapping
+
+import websocket
+from google.protobuf import json_format
+
+try:
+    from pb import ws_pb2
+except ImportError:
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from pb import ws_pb2
+
+from .auth import auth_headers
+from .config import SDKConfig
+from .redact import Redactor
+from .state import StateTracker
+from .trace import TraceRecorder
+
+
+class WsError(RuntimeError):
+    pass
+
+
+class WsConnectionError(WsError):
+    pass
+
+
+class WsTimeoutError(WsError):
+    pass
+
+
+PAYLOAD_CLASSES: dict[int, Any] = {
+    ws_pb2.FRAME_TYPE_SEND_MESSAGE: ws_pb2.SendMessagePayload,
+    ws_pb2.FRAME_TYPE_HEARTBEAT: ws_pb2.HeartbeatPayload,
+    ws_pb2.FRAME_TYPE_TYPING: ws_pb2.TypingPayload,
+    ws_pb2.FRAME_TYPE_READ_RECEIPT: ws_pb2.ReadReceiptPayload,
+    ws_pb2.FRAME_TYPE_ACK: ws_pb2.ClientAckPayload,
+    ws_pb2.FRAME_TYPE_PUSH_MESSAGE: ws_pb2.PushMessagePayload,
+    ws_pb2.FRAME_TYPE_PUSH_PRESENCE: ws_pb2.PushPresencePayload,
+    ws_pb2.FRAME_TYPE_PUSH_NOTIFICATION: ws_pb2.PushNotificationPayload,
+    ws_pb2.FRAME_TYPE_PUSH_TYPING: ws_pb2.PushTypingPayload,
+    ws_pb2.FRAME_TYPE_RECONNECT: ws_pb2.ReconnectPayload,
+    ws_pb2.FRAME_TYPE_SERVER_ACK: ws_pb2.ServerAckPayload,
+    ws_pb2.FRAME_TYPE_TOKEN_EXPIRED: ws_pb2.TokenExpiredPayload,
+    ws_pb2.FRAME_TYPE_PUSH_FRIEND_APPLICATION: ws_pb2.PushFriendApplicationPayload,
+    ws_pb2.FRAME_TYPE_PUSH_READ_RECEIPT: ws_pb2.PushReadReceiptPayload,
+    ws_pb2.FRAME_TYPE_PUSH_TIMELINE_CURSOR: ws_pb2.PushTimelineCursorPayload,
+}
+
+
+def frame_type_name(frame_type: int) -> str:
+    try:
+        return ws_pb2.FrameType.Name(int(frame_type))
+    except (ValueError, TypeError):
+        return f"UNKNOWN({frame_type})"
+
+
+def decode_payload(frame: Any) -> Any:
+    payload_class = PAYLOAD_CLASSES.get(int(frame.type))
+    if payload_class is None or not frame.payload:
+        return None
+    payload = payload_class()
+    payload.ParseFromString(frame.payload)
+    return payload
+
+
+def payload_to_dict(payload: Any) -> dict[str, Any]:
+    if payload is None:
+        return {}
+    if hasattr(payload, "SerializeToString"):
+        return dict(
+            json_format.MessageToDict(payload, preserving_proto_field_name=True)
+        )
+    if isinstance(payload, Mapping):
+        return dict(payload)
+    return {"raw": str(payload)}
+
+
+@dataclass
+class ReceivedFrame:
+    frame: Any
+    payload: Any
+    payload_dict: dict[str, Any]
+    frame_type: int
+    frame_name: str
+    received_at: float
+    step_id: int | None = None
+
+    @property
+    def seq(self) -> int:
+        return int(self.frame.seq)
+
+    @property
+    def type(self) -> int:
+        return self.frame_type
+
+
+def _frame_type_matches(received: ReceivedFrame, wanted: Any) -> bool:
+    if wanted is None:
+        return True
+    if isinstance(wanted, int):
+        return received.frame_type == wanted
+    wanted_text = str(wanted).upper()
+    actual = received.frame_name.upper()
+    return wanted_text in (actual, actual.removeprefix("FRAME_TYPE_"))
+
+
+class WsClient:
+    """WebSocket primitive with protobuf encoding, frame waiting, and tracing."""
+
+    def __init__(
+        self,
+        url: str | None = None,
+        *,
+        recorder: TraceRecorder | None = None,
+        state: StateTracker | None = None,
+        redactor: Redactor | None = None,
+        token: Any = None,
+        headers: Mapping[str, Any] | None = None,
+        timeout: float = 15.0,
+        on_frame: Callable[[ReceivedFrame], None] | None = None,
+        trace_frames: bool = True,
+    ):
+        config = SDKConfig.from_env()
+        self.url = url or config.ws_url
+        self.recorder = recorder or TraceRecorder()
+        self.state = state if state is not None else self.recorder.state
+        self.redactor = redactor or self.recorder.redactor
+        self.token = token
+        self.headers: dict[str, Any] = dict(headers or {})
+        self.timeout = timeout
+        self.on_frame = on_frame
+        self.trace_frames = trace_frames
+
+        self._ws: Any = None
+        self._thread: threading.Thread | None = None
+        self._connected = False
+        self._connecting_error: str | None = None
+        self._connected_event = threading.Event()
+        self._seq = 0
+        self._seq_lock = threading.Lock()
+        self._lock = threading.RLock()
+        self._cond = threading.Condition(self._lock)
+        self._frames: list[ReceivedFrame] = []
+        self._consumed: set[int] = set()
+
+    @property
+    def frames(self) -> list[ReceivedFrame]:
+        with self._lock:
+            return list(self._frames)
+
+    def is_connected(self) -> bool:
+        return self._connected and self._ws is not None
+
+    def set_token(self, token: Any) -> None:
+        self.token = token
+
+    def _next_seq(self) -> int:
+        with self._seq_lock:
+            self._seq += 1
+            return self._seq
+
+    def _connection_headers(self) -> dict[str, Any]:
+        headers = dict(self.headers)
+        headers.update(auth_headers(self.token))
+        return headers
+
+    def connect(self, timeout: float | None = None) -> None:
+        if self.is_connected():
+            return
+        connect_timeout = timeout if timeout is not None else self.timeout
+        started = time.perf_counter()
+        before = self.state.snapshot()
+        headers = self._connection_headers()
+        self._connecting_error = None
+        self._connected_event.clear()
+        try:
+            self._ws = websocket.WebSocketApp(
+                self.url,
+                header=headers,
+                on_open=self._on_open,
+                on_message=self._on_message,
+                on_error=self._on_error,
+                on_close=self._on_close,
+            )
+            self._thread = threading.Thread(target=self._run_forever, daemon=True)
+            self._thread.start()
+        except Exception as exc:
+            self._ws = None
+            error_text = f"{type(exc).__name__}: {exc}"
+            self._record_connect(started, before, headers, False, error_text)
+            raise WsConnectionError(error_text) from exc
+        signaled = self._connected_event.wait(connect_timeout)
+        if not signaled:
+            error_text = (
+                self._connecting_error or f"connect timed out after {connect_timeout}s"
+            )
+            self.disconnect(record=False)
+            self._record_connect(started, before, headers, False, error_text)
+            raise WsConnectionError(error_text)
+        if not self._connected:
+            error_text = (
+                self._connecting_error or "websocket connection closed before opening"
+            )
+            self.disconnect(record=False)
+            self._record_connect(started, before, headers, False, error_text)
+            raise WsConnectionError(error_text)
+        self._record_connect(started, before, headers, True, None)
+
+    def _record_connect(
+        self,
+        started: float,
+        before: dict[str, Any],
+        headers: Mapping[str, Any],
+        ok: bool,
+        error: str | None,
+    ) -> None:
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        self.recorder.record_ws(
+            direction="connect",
+            url=self.url,
+            frame_type="CONNECT",
+            frame_seq=None,
+            payload=headers,
+            duration_ms=elapsed_ms,
+            status=101 if ok else None,
+            error=error,
+            ok=ok,
+            state_diff=self.state.diff(before),
+        )
+
+    def _run_forever(self) -> None:
+        try:
+            self._ws.run_forever()
+        except Exception as exc:
+            self._connecting_error = f"{type(exc).__name__}: {exc}"
+            self._connected_event.set()
+
+    def _on_open(self, ws: Any) -> None:
+        self._connected = True
+        self._connecting_error = None
+        self._connected_event.set()
+
+    def _on_error(self, ws: Any, error: Any) -> None:
+        self._connecting_error = str(error)
+        if not self._connected:
+            self._connected_event.set()
+
+    def _on_close(self, ws: Any, status: Any, msg: Any) -> None:
+        self._connected = False
+        if not self._connected_event.is_set():
+            self._connected_event.set()
+
+    def _on_message(self, ws: Any, data: bytes) -> None:
+        try:
+            frame = ws_pb2.WsFrame()
+            if isinstance(data, str):
+                data = data.encode("utf-8")
+            frame.ParseFromString(data)
+            payload = decode_payload(frame)
+            payload_dict = payload_to_dict(payload)
+            received = ReceivedFrame(
+                frame=frame,
+                payload=payload,
+                payload_dict=payload_dict,
+                frame_type=int(frame.type),
+                frame_name=frame_type_name(int(frame.type)),
+                received_at=time.time(),
+            )
+            with self._cond:
+                self._frames.append(received)
+                self._cond.notify_all()
+            if self.trace_frames:
+                step = self.recorder.record_ws(
+                    direction="recv",
+                    url=self.url,
+                    frame_type=received.frame_name,
+                    frame_seq=received.seq,
+                    payload=payload_dict,
+                )
+                received.step_id = step.get("seq")
+            if self.on_frame is not None:
+                try:
+                    self.on_frame(received)
+                except Exception:
+                    pass
+        except Exception as exc:
+            error_text = f"{type(exc).__name__}: {exc}"
+            if self.trace_frames:
+                self.recorder.record_ws(
+                    direction="recv",
+                    url=self.url,
+                    frame_type="PARSE_ERROR",
+                    frame_seq=None,
+                    payload={"error": error_text},
+                    ok=False,
+                    error=error_text,
+                )
+
+    def _serialize_payload(self, payload_msg: Any) -> tuple[bytes, dict[str, Any]]:
+        if payload_msg is None:
+            return b"", {}
+        if hasattr(payload_msg, "SerializeToString"):
+            return payload_msg.SerializeToString(), payload_to_dict(payload_msg)
+        if isinstance(payload_msg, (bytes, bytearray)):
+            return bytes(payload_msg), {
+                "raw": bytes(payload_msg).decode("utf-8", errors="replace")
+            }
+        raise TypeError(f"unsupported payload type: {type(payload_msg)!r}")
+
+    def send_frame(self, frame_type: int, payload_msg: Any = None) -> int:
+        if not self.is_connected():
+            raise WsConnectionError("websocket not connected")
+        frame = ws_pb2.WsFrame()
+        frame.type = int(frame_type)
+        frame.seq = self._next_seq()
+        frame.timestamp = int(time.time() * 1000)
+        payload_bytes, payload_dict = self._serialize_payload(payload_msg)
+        if payload_bytes:
+            frame.payload = payload_bytes
+        data = frame.SerializeToString()
+        name = frame_type_name(int(frame_type))
+        started = time.perf_counter()
+        try:
+            self._ws.send(data, opcode=websocket.ABNF.OPCODE_BINARY)
+        except Exception as exc:
+            elapsed_ms = (time.perf_counter() - started) * 1000.0
+            error_text = f"{type(exc).__name__}: {exc}"
+            self.recorder.record_ws(
+                direction="send",
+                url=self.url,
+                frame_type=name,
+                frame_seq=frame.seq,
+                payload=payload_dict,
+                duration_ms=elapsed_ms,
+                ok=False,
+                error=error_text,
+            )
+            raise WsConnectionError(error_text) from exc
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        if self.trace_frames:
+            self.recorder.record_ws(
+                direction="send",
+                url=self.url,
+                frame_type=name,
+                frame_seq=frame.seq,
+                payload=payload_dict,
+                duration_ms=elapsed_ms,
+            )
+        return int(frame.seq)
+
+    def send_message(
+        self,
+        conversation_id: int,
+        content: str,
+        message_type: str = "text",
+        client_msg_id: str = "",
+        mentions: list[str] | None = None,
+    ) -> str:
+        payload = ws_pb2.SendMessagePayload()
+        payload.conversation_id = int(conversation_id)
+        payload.message_type = message_type
+        payload.content = content
+        client_msg_id = client_msg_id or str(uuid.uuid4())
+        payload.client_msg_id = client_msg_id
+        if mentions:
+            payload.mentions.extend(str(item) for item in mentions)
+        self.send_frame(ws_pb2.FRAME_TYPE_SEND_MESSAGE, payload)
+        return client_msg_id
+
+    def send_heartbeat(self, last_seq: int = 0) -> int:
+        payload = ws_pb2.HeartbeatPayload()
+        payload.last_seq = max(int(last_seq), 0)
+        return self.send_frame(ws_pb2.FRAME_TYPE_HEARTBEAT, payload)
+
+    def send_typing(self, conversation_id: int) -> int:
+        payload = ws_pb2.TypingPayload()
+        payload.conversation_id = int(conversation_id)
+        return self.send_frame(ws_pb2.FRAME_TYPE_TYPING, payload)
+
+    def send_read_receipt(self, conversation_id: int, last_read_message_id: int) -> int:
+        payload = ws_pb2.ReadReceiptPayload()
+        payload.conversation_id = int(conversation_id)
+        payload.last_read_message_id = int(last_read_message_id)
+        return self.send_frame(ws_pb2.FRAME_TYPE_READ_RECEIPT, payload)
+
+    def send_ack(self, ack_seq: int) -> int:
+        payload = ws_pb2.ClientAckPayload()
+        payload.ack_seq = max(int(ack_seq), 0)
+        return self.send_frame(ws_pb2.FRAME_TYPE_ACK, payload)
+
+    def wait_for_frame(
+        self,
+        predicate: Callable[[ReceivedFrame], bool] | None = None,
+        *,
+        frame_type: Any = None,
+        timeout: float = 5.0,
+        consume: bool = True,
+    ) -> ReceivedFrame:
+        deadline = time.monotonic() + timeout
+        with self._cond:
+            while True:
+                for index, received in enumerate(self._frames):
+                    if consume and index in self._consumed:
+                        continue
+                    if not _frame_type_matches(received, frame_type):
+                        continue
+                    if predicate is not None and not predicate(received):
+                        continue
+                    if consume:
+                        self._consumed.add(index)
+                    return received
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                self._cond.wait(remaining)
+        label = frame_type if frame_type is not None else "any frame"
+        raise WsTimeoutError(f"timed out waiting for {label} after {timeout}s")
+
+    def recv(self, timeout: float = 5.0, consume: bool = True) -> ReceivedFrame:
+        return self.wait_for_frame(timeout=timeout, consume=consume)
+
+    def disconnect(self, record: bool = True) -> None:
+        was_connected = self._connected
+        self._connected = False
+        ws = self._ws
+        self._ws = None
+        if ws is not None:
+            try:
+                ws.close()
+            except Exception:
+                pass
+        thread = self._thread
+        self._thread = None
+        if (
+            thread is not None
+            and thread.is_alive()
+            and thread is not threading.current_thread()
+        ):
+            thread.join(timeout=0.5)
+        if record and was_connected:
+            self.recorder.record(
+                kind="ws",
+                name="WS_DISCONNECT",
+                method="WS_DISCONNECT",
+                url=self.url,
+                status=None,
+                duration_ms=None,
+                request_summary=None,
+                response_summary={"connected": False},
+                trace_id=None,
+                state_diff={},
+                ok=True,
+                error=None,
+            )
+
+    def __enter__(self) -> "WsClient":
+        self.connect()
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> bool:
+        self.disconnect()
+        return False

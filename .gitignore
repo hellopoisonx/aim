@@ -30,3 +30,5 @@ docker-images/
 scorecard.png
 /frontend/node_modules/
 /frontend/dist/
+
+/test-artifacts/
