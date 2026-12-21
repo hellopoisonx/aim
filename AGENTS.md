@@ -17,6 +17,17 @@ AIM 是多人在线即时通讯系统，内置可自部署 AI 助手。后端为
 - 任务完成后及时更新相关文档 (`skills/`)
 - 总结工作区改动并 `git commit`, prompt 必须符合 [conventional](https://www.conventionalcommits.org/en/v1.0.0/) 规范
 
+## 测试
+
+编写后端接口测试脚本时，禁止仅输出布尔断言或纯文本 pass/fail：
+1. 产物目录：每次运行写入 `test-artifacts/<run_id>/`，包含：
+   - `trace.jsonl`：每步 method, url, status, duration_ms, request_summary, response_summary, trace_id, state_diff
+   - `summary.md`：含失败用例根因摘要与 Mermaid 时序图（仅在有链路调用时生成）
+   - `report.html`：自包含单文件报告，支持按状态码、接口、耗时筛选
+2. 敏感信息：Token、Cookie、手机号、密码必须在落盘前脱敏。
+3. 断言与证据分离：先完整记录上下文，再做断言；失败时必须附带可复现的 curl 或请求体片段。
+4. 自闭环要求：测试失败后，先读取对应用例的 `trace` 记录再改代码或改用例，禁止盲目放宽断言。
+
 ## 结构
 
 ```text
