@@ -204,7 +204,7 @@ class MixedTracker:
 
 
 class Member:
-    __slots__ = ("cred", "rest", "ws", "cursor", "dirty", "queued", "lock")
+    __slots__ = ("cred", "rest", "ws", "cursor", "dirty", "queued", "lock", "focused")
 
     def __init__(self, cred: Account, base_url: str):
         self.cred = cred
@@ -214,6 +214,8 @@ class Member:
         self.dirty = False
         self.queued = False
         self.lock = threading.Lock()
+        # focused marks members that report FOCUS_CONVERSATION for the group.
+        self.focused = False
 
 
 def _enqueue(member: Member, pull_q: "queue.Queue") -> None:
@@ -281,6 +283,9 @@ class StageResult:
     mode: str = ""
     threshold: int = 0
     connected: int = 0
+    focused: int = 0
+    conv_id: int = 0
+    no_pull: bool = False
     sent: int = 0
     sent_ok: int = 0
     send_errors: int = 0
@@ -384,6 +389,11 @@ def run_stage(
         return on_frame
 
     members: List[Member] = [Member(cred, args.base_url) for cred in members_creds]
+    # 只有前 focus_n 个成员上报 FOCUS_CONVERSATION（--focus-ratio），其余成员不关注，
+    # 用于验证 core 按「活跃关注设备数」而不是群成员数选择投递模式。
+    focus_n = max(0, min(len(members), int(round(group_size * args.focus_ratio))))
+    for index, member in enumerate(members):
+        member.focused = index < focus_n
 
     def connect(member: Member) -> None:
         ws = make_ws(
@@ -392,7 +402,8 @@ def run_stage(
         ws.connect()
         if ws.is_connected():
             try:
-                ws.send_focus_conversation(conv_id)
+                if member.focused:
+                    ws.send_focus_conversation(conv_id)
             except Exception:
                 pass
             member.ws = ws
@@ -403,8 +414,11 @@ def run_stage(
         list(executor.map(connect, members))
     connected = [member for member in members if member.ws is not None]
     res.connected = len(connected)
+    res.focused = sum(1 for member in connected if member.focused)
+    res.conv_id = conv_id
+    res.no_pull = bool(args.no_pull)
     res.mode = (
-        "cursor_pull" if res.connected >= args.threshold else "write_fanout"
+        "cursor_pull" if res.focused >= args.threshold else "write_fanout"
     )
     if res.connected < 2:
         res.error = f"WS 连接不足: {res.connected}/{group_size}"
@@ -417,7 +431,7 @@ def run_stage(
             member.rest.close()
         return res
 
-    if res.mode == "cursor_pull":
+    if res.mode == "cursor_pull" and not args.no_pull:
         for _ in range(max(1, args.pull_workers)):
             thread = threading.Thread(
                 target=_pull_worker,
@@ -430,6 +444,8 @@ def run_stage(
         # FocusTTL 默认 120s，长阶段每 40s 重发 FOCUS_CONVERSATION 续约。
         while not stop.wait(40.0):
             for member in connected:
+                if not member.focused:
+                    continue
                 try:
                     member.ws.send_focus_conversation(conv_id)
                 except Exception:
@@ -592,8 +608,9 @@ def print_stage(res: StageResult) -> None:
     push = res.push_ms
     pull = res.pull_ms
     mode = "游标拉取" if res.mode == "cursor_pull" else "写扩散  "
+    focus_info = f"关注={res.focused:<5} "
     print(
-        f"  群={res.group_size:<5} [{mode}] 在线={res.connected:<5} "
+        f"  群={res.group_size:<5} [{mode}] 在线={res.connected:<5} {focus_info}"
         f"可见率={res.visible_ratio:6.2%} "
         f"可见p50={fmt_ms(visible.get('p50', 0)):>8} p95={fmt_ms(visible.get('p95', 0)):>8} "
         f"p99={fmt_ms(visible.get('p99', 0)):>8} "
@@ -610,7 +627,7 @@ def print_table(results: List[StageResult]) -> None:
     print()
     print("  " + "=" * 122)
     print(
-        f"  {'群规模':>6} {'模式':>10} {'在线':>5} {'可见率':>8} "
+        f"  {'群规模':>6} {'模式':>10} {'在线':>5} {'关注':>5} {'可见率':>8} "
         f"{'可见p50':>10} {'可见p95':>10} {'可见p99':>10} "
         f"{'推送p95':>10} {'拉取p95':>10} {'拉取/成员·条':>12} "
         f"{'msg/s':>8} {'推送帧/s':>10} {'可见/s':>10}"
@@ -622,7 +639,7 @@ def print_table(results: List[StageResult]) -> None:
             continue
         mode = "游标拉取" if item.mode == "cursor_pull" else "写扩散"
         print(
-            f"  {item.group_size:>6} {mode:>10} {item.connected:>5} "
+            f"  {item.group_size:>6} {mode:>10} {item.connected:>5} {item.focused:>5} "
             f"{item.visible_ratio:>7.2%} "
             f"{fmt_ms(item.visible_ms.get('p50', 0)):>10} "
             f"{fmt_ms(item.visible_ms.get('p95', 0)):>10} "
@@ -658,6 +675,12 @@ def main() -> None:
         default=50,
         help="服务端 core.FocusFanoutThreshold；活跃关注设备数达到该值走游标模式",
     )
+    parser.add_argument(
+        "--focus-ratio",
+        type=float,
+        default=1.0,
+        help="上报 FOCUS_CONVERSATION 的成员比例（0~1）；其余成员不关注，用于验证按活跃关注设备数判定",
+    )
     parser.add_argument("--rps", type=float, default=0)
     parser.add_argument("--payload-bytes", type=int, default=64)
     parser.add_argument("--warmup", type=float, default=3.0)
@@ -665,6 +688,11 @@ def main() -> None:
     parser.add_argument("--sync-wait", type=float, default=5.0)
     parser.add_argument("--connect-workers", type=int, default=32)
     parser.add_argument("--pull-workers", type=int, default=16)
+    parser.add_argument(
+        "--no-pull",
+        action="store_true",
+        help="游标模式下不拉取时间线（诊断用：只看游标帧到达延迟）",
+    )
     parser.add_argument("--pull-limit", type=int, default=50)
     parser.add_argument("--pull-debounce", type=float, default=0.02)
     parser.add_argument("--rate-limit-backoff", type=float, default=2.0)
@@ -710,7 +738,7 @@ def main() -> None:
     print(
         f"\n  AIM 读写混合压测 -- mode={args.mode}, 阶段数={len(plan)}, "
         f"每发送者消息数={args.messages}, payload={args.payload_bytes}B, "
-        f"阈值={args.threshold}"
+        f"阈值={args.threshold}, 关注比例={args.focus_ratio}"
     )
     pool_t0 = time.perf_counter()
     print(f"  [1/2] 注册用户池（{max_group} 个）...")
@@ -793,6 +821,7 @@ def main() -> None:
                 "messages_per_sender": args.messages,
                 "payload_bytes": args.payload_bytes,
                 "threshold": args.threshold,
+                "focus_ratio": args.focus_ratio,
                 "rps": args.rps,
                 "gateway": args.base_url,
             },
@@ -808,6 +837,7 @@ def main() -> None:
             "mode": args.mode,
             "config": {
                 "threshold": args.threshold,
+                "focus_ratio": args.focus_ratio,
                 "messages_per_sender": args.messages,
                 "rps": args.rps,
                 "payload_bytes": args.payload_bytes,

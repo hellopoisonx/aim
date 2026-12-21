@@ -517,6 +517,8 @@ python dev-tool/bench/mixed_bench.py [--args]
 | `--senders` | int | 4 | 固定并发发送者数 |
 | `--messages` | int | 20 | 每个发送者每阶段发送条数 |
 | `--threshold` | int | 50 | 服务端 `core.FocusFanoutThreshold`；活跃关注设备数达到该值走游标模式 |
+| `--focus-ratio` | float | 1.0 | 上报 `FOCUS_CONVERSATION` 的成员比例（0~1）；其余成员不关注，用于验证「按活跃关注设备数判定」 |
+| `--no-pull` | flag | — | 游标模式下不拉取时间线（诊断用：只看游标帧到达延迟） |
 | `--rps` | float | 0 | 全局发送速率上限 |
 | `--payload-bytes` | int | 64 | 消息内容字节数 |
 | `--warmup` | float | 3.0 | 建连后预热秒数 |
@@ -544,6 +546,10 @@ python dev-tool/bench/mixed_bench.py --mode group --group-sizes 200 --senders 8 
     --messages 50 --threshold 100000 --output fanout_baseline.json
 python dev-tool/bench/mixed_bench.py --mode group --group-sizes 200 --senders 8 \
     --messages 50 --threshold 50 --output mixed_report.json
+
+# 大群但只有少数成员关注（服务端阈值 50）：应保持写扩散，不产生任何时间线拉取
+python dev-tool/bench/mixed_bench.py --mode group --group-sizes 200 --senders 16 \
+    --threshold 50 --focus-ratio 0.1 --output partial_focus.json
 ```
 
 ### 指标
