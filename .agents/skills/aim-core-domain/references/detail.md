@@ -55,7 +55,7 @@
 1. 反序列化 `events.TransferEvent`，恢复 trace context，创建 `core.rocketmq.delivery.consume` span。
 2. 会话查询失败时：有 `target_user_ids` 则按 `group` 降级推送，查询失败记入 span 并 `logc.Alert`；没有 `target_user_ids` 则没有任何可解析的收件人，投递失败。查询成功时同样用 `target_user_ids` 覆盖成员列表，为空则退回查到的成员。
 3. 系统消息投递失败（会话查询、sender 查询、presence、任一发布）**不返回错误**：`Consume` 记录 span 错误与 `logc.Alert`，把原始 payload 封装成 `events.DeadLetterEnvelope`（`source_topic`/`group`/`key`/`body`/`error`/`failed_at` + trace）发布到 NORMAL topic `aim-dead-letter` 后返回 nil ACK。理由：`aim-conversation-events` 是 FIFO topic，返回错误会让该会话消息组的后续消息一直阻塞到 logic 恢复。DLQ 发布本身是 best-effort，失败只记 `logc.Errorf`，源消息照样 ACK。用户消息路径不变：失败返回错误由 broker 重投。
-4. 系统消息不受 `GroupFanoutThreshold` 限制，始终推送完整正文（被移除/退群成员仍在 `target_user_ids` 中且无法拉时间线）；`PushEvent`/`OfflinePushEvent` 带 `is_system=true`，gateway `PushConsumer` 透传到 `PushMessagePayload`。
+4. 系统消息不受 `FocusFanoutThreshold` / `GroupFanoutThreshold` 限制，始终推送完整正文（被移除/退群成员仍在 `target_user_ids` 中且无法拉时间线）；`PushEvent`/`OfflinePushEvent` 带 `is_system=true`，gateway `PushConsumer` 透传到 `PushMessagePayload.is_system`。
 5. `TimelineConsumer` 跳过 `message_type=system` 的时间线事件，避免与完整正文推送重复。
 
 旧 `ConversationEventConsumer` 已删除。事件格式与 `app/shared/events/transfer.go` 的 `TransferEvent` 一致（额外使用 `is_system` / `target_user_ids`），事务消息与 `event_journal`（`event_uid = conversation.event:<message_id>`）发布逻辑不变。`ConversationEventConsumerConf` 仍指向 `aim-conversation-events`。

@@ -501,9 +501,10 @@ cd dev-tool
 python dev-tool/bench/mixed_bench.py [--args]
 ```
 
-测量「群聊读写混合投递」：大群（成员数 ≥ `core.GroupFanoutThreshold`，默认 50）
-只推时间线游标，客户端按游标拉时间线取正文；脚本模拟客户端行为，用统一的
-「消息可见」口径与纯写扩散对照。
+测量「群聊按活跃关注设备数选择投递模式」：连接建立后每个成员上报
+`FRAME_TYPE_FOCUS_CONVERSATION`（并每 40s 续报），活跃关注设备数达到
+`core.FocusFanoutThreshold`（默认 50）时只推时间线游标，客户端按游标拉时间线取正文；
+低于阈值走写扩散正文。脚本模拟客户端行为，用统一的「消息可见」口径与纯写扩散对照。
 
 ### 参数
 
@@ -515,7 +516,7 @@ python dev-tool/bench/mixed_bench.py [--args]
 | `--concurrency` | str | `1,4,8` | 并发发送者阶梯 |
 | `--senders` | int | 4 | 固定并发发送者数 |
 | `--messages` | int | 20 | 每个发送者每阶段发送条数 |
-| `--threshold` | int | 50 | 服务端 `core.GroupFanoutThreshold`；群规模达到该值走游标模式 |
+| `--threshold` | int | 50 | 服务端 `core.FocusFanoutThreshold`；活跃关注设备数达到该值走游标模式 |
 | `--rps` | float | 0 | 全局发送速率上限 |
 | `--payload-bytes` | int | 64 | 消息内容字节数 |
 | `--warmup` | float | 3.0 | 建连后预热秒数 |

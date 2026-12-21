@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """AIM 读写混合（游标推送 + 时间线拉取）压测工具（testsdk edition）.
 
-大群（成员数 >= core.GroupFanoutThreshold，默认 50）只推时间线游标，客户端按游标
-拉时间线取正文；小群与单聊仍是纯写扩散。脚本为每个成员模拟真实客户端
-（收到游标 → 按本地游标拉时间线），用「消息可见」作为统一口径的端到端指标。
+core 按会话活跃关注设备数（客户端上报 FRAME_TYPE_FOCUS_CONVERSATION，默认阈值
+50）决定投递模式：达到阈值只推时间线游标，客户端按游标拉时间线取正文；低于阈值
+仍走写扩散正文。脚本为每个成员上报关注并模拟真实客户端（收到游标 → 按本地游标
+拉时间线），用「消息可见」作为统一口径的端到端指标。
 """
 
 from __future__ import annotations
@@ -337,7 +338,6 @@ def run_stage(
     if senders < 1:
         res.error = f"群规模 {group_size} 太小，没有可用于发送的成员"
         return res
-    res.mode = "cursor_pull" if group_size >= args.threshold else "write_fanout"
     owner = members_creds[0]
     stage_t0 = time.time()
     try:
@@ -391,6 +391,10 @@ def run_stage(
         )
         ws.connect()
         if ws.is_connected():
+            try:
+                ws.send_focus_conversation(conv_id)
+            except Exception:
+                pass
             member.ws = ws
 
     with ThreadPoolExecutor(
@@ -399,6 +403,9 @@ def run_stage(
         list(executor.map(connect, members))
     connected = [member for member in members if member.ws is not None]
     res.connected = len(connected)
+    res.mode = (
+        "cursor_pull" if res.connected >= args.threshold else "write_fanout"
+    )
     if res.connected < 2:
         res.error = f"WS 连接不足: {res.connected}/{group_size}"
         for member in members:
@@ -418,6 +425,17 @@ def run_stage(
                 daemon=True,
             )
             thread.start()
+
+    def refresh_focus() -> None:
+        # FocusTTL 默认 120s，长阶段每 40s 重发 FOCUS_CONVERSATION 续约。
+        while not stop.wait(40.0):
+            for member in connected:
+                try:
+                    member.ws.send_focus_conversation(conv_id)
+                except Exception:
+                    pass
+
+    threading.Thread(target=refresh_focus, daemon=True).start()
 
     time.sleep(args.warmup)
 
@@ -634,7 +652,12 @@ def main() -> None:
     parser.add_argument("--concurrency", type=str, default="1,4,8")
     parser.add_argument("--senders", type=int, default=4)
     parser.add_argument("--messages", type=int, default=20)
-    parser.add_argument("--threshold", type=int, default=50)
+    parser.add_argument(
+        "--threshold",
+        type=int,
+        default=50,
+        help="服务端 core.FocusFanoutThreshold；活跃关注设备数达到该值走游标模式",
+    )
     parser.add_argument("--rps", type=float, default=0)
     parser.add_argument("--payload-bytes", type=int, default=64)
     parser.add_argument("--warmup", type=float, default=3.0)

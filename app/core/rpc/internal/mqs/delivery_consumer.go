@@ -102,14 +102,23 @@ func (c *DeliveryConsumer) deliver(ctx context.Context, span trace.Span, event e
 		memberIDs = event.TargetUserIDs
 	}
 
-	// A group at or above the threshold gets a cursor from TimelineConsumer
-	// once the message is archived; the sender lookup below would be wasted.
-	// System messages always keep full-body fan-out: their recipients include
-	// members who already left and could not pull the timeline.
-	if !event.IsSystem && !push.WriteFanout(conversationType, len(memberIDs), c.svcCtx.Config.GroupFanoutThreshold) {
-		logc.Infof(ctx, "conversation %d has %d members (threshold %d): delivery consumer skips write fan-out, the timeline consumer pushes a cursor",
-			event.ConversationID, len(memberIDs), c.svcCtx.Config.GroupFanoutThreshold)
-		return nil
+	// A group whose active focus devices reach the threshold gets a cursor from
+	// TimelineConsumer once the message is archived; the sender lookup below
+	// would be wasted. System messages always keep full-body fan-out: their
+	// recipients include members who already left and could not pull the
+	// timeline.
+	if !event.IsSystem {
+		decision := push.DecideFanout(ctx, c.svcCtx, event.MessageID, event.ConversationID, conversationType, len(memberIDs))
+		if !decision.WriteFanout {
+			if decision.FocusKnown {
+				logc.Infof(ctx, "conversation %d has %d active focus devices (threshold %d): delivery consumer skips write fan-out, the timeline consumer pushes a cursor",
+					event.ConversationID, decision.ActiveFocus, decision.Threshold)
+			} else {
+				logc.Infof(ctx, "conversation %d has %d members (threshold %d): delivery consumer skips write fan-out, the timeline consumer pushes a cursor",
+					event.ConversationID, len(memberIDs), decision.Threshold)
+			}
+			return nil
+		}
 	}
 
 	senderInfo, err := push.SenderInfoForUser(ctx, c.svcCtx, event.SenderID)

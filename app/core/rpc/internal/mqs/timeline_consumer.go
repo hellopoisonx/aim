@@ -18,12 +18,13 @@ import (
 // TimelineConsumer turns archived group messages into cursor pushes.
 //
 // logic publishes a TimelineEvent after the archive transaction commits, so the
-// seq it names is already readable through the timeline endpoint. Groups below
-// GroupFanoutThreshold already received the full body from DeliveryConsumer and
-// are skipped here. Groups at or above it get one packed batch per gateway node
-// whose PushEvents carry the online members on that node and TimelineCursor as
-// the archived seq; recipients pull the body themselves. Offline members get
-// OfflinePushEvent messages.
+// seq it names is already readable through the timeline endpoint. Groups that
+// core decided to write fan out (few active focus devices, or the member-count
+// fallback) already received the full body from DeliveryConsumer and are
+// skipped here. Groups chosen for cursor pushes get one packed batch per
+// gateway node whose PushEvents carry the online members on that node and
+// TimelineCursor as the archived seq; recipients pull the body themselves.
+// Offline members get OfflinePushEvent messages.
 type TimelineConsumer struct {
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
@@ -81,9 +82,15 @@ func (c *TimelineConsumer) Consume(ctx context.Context, key string, value string
 		return err
 	}
 
-	if push.WriteFanout(conversationType, len(memberIDs), c.svcCtx.Config.GroupFanoutThreshold) {
-		logc.Infof(ctx, "conversation %d has %d members (threshold %d): delivery consumer already wrote fan-out, skipping cursor push",
-			event.ConversationID, len(memberIDs), c.svcCtx.Config.GroupFanoutThreshold)
+	decision := push.DecideFanout(ctx, c.svcCtx, event.MessageID, event.ConversationID, conversationType, len(memberIDs))
+	if decision.WriteFanout {
+		if decision.FocusKnown {
+			logc.Infof(ctx, "conversation %d has %d active focus devices (threshold %d): delivery consumer already wrote fan-out, skipping cursor push",
+				event.ConversationID, decision.ActiveFocus, decision.Threshold)
+		} else {
+			logc.Infof(ctx, "conversation %d has %d members (threshold %d): delivery consumer already wrote fan-out, skipping cursor push",
+				event.ConversationID, len(memberIDs), decision.Threshold)
+		}
 		return nil
 	}
 

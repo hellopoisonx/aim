@@ -200,23 +200,25 @@ WS 建连与注册/登录不计数）。因此：
 
 ## 读写混合压测（mixed_bench.py）
 
-`dev-tool/bench/mixed_bench.py` —— 测量 core 改成「群聊读写混合投递」之后的性能：
-大群（成员数 ≥ `core.GroupFanoutThreshold`，默认 50）只推时间线游标，客户端按游标
-拉时间线取正文；小群与单聊仍是纯写扩散。脚本为每个成员模拟真实客户端
-（收到游标 → 按本地游标拉时间线），用**「消息可见」**作为两种模式统一口径的端到端指标。
+`dev-tool/bench/mixed_bench.py` —— 测量 core 「群聊按活跃关注设备数选择投递模式」的性能：
+连接建立后每个成员上报 `FRAME_TYPE_FOCUS_CONVERSATION`（每 40s 续报），core 按活跃关注
+设备数是否达到 `core.FocusFanoutThreshold`（默认 50）选择游标推送或写扩散正文。达到阈值
+时只推时间线游标，客户端按游标拉时间线取正文；低于阈值走纯写扩散。脚本为每个成员模拟
+真实客户端（收到游标 → 按本地游标拉时间线），用**「消息可见」**作为两种模式统一口径的端到端指标。
 
 ### 用法
 
 ```bash
-# 群规模扫描（自动按阈值区分写扩散 / 游标模式）
+# 群规模扫描（在线成员均上报关注，按阈值区分写扩散 / 游标模式）
 python dev-tool/bench/mixed_bench.py --mode group --group-sizes 10,49,50,100,200 --senders 4
 
-# A/B 对照：服务端阈值调高 = 纯写扩散基线，阈值 50 = 读写混合
+# A/B 对照：服务端 FocusFanoutThreshold 调高 = 纯写扩散基线，阈值 50 = 读写混合
 python dev-tool/bench/mixed_bench.py --mode group --group-sizes 200 --senders 8 \
     --messages 50 --threshold 100000 --output fanout_baseline.json
 ```
 
-`--threshold` 必须与服务端 `core.GroupFanoutThreshold` 一致，否则模式判定会错。
+`--threshold` 必须与服务端 `core.FocusFanoutThreshold` 一致，否则脚本预判的模式与服务端判定会错。
+因为脚本成员都会上报关注，基线阶段需要同时把服务端 `FocusFanoutThreshold` 调高并重启 core。
 
 ### 指标
 
@@ -561,6 +563,9 @@ python dev-tool/fixtures/generate_fixtures.py --count 5000   # 自定义数量
 
 ## 最近变更
 
+## 最近变更
+
+- 2026-12-21: `mixed_bench.py` 适配按活跃关注设备数选择投递模式：连接建立后每个成员上报 `FRAME_TYPE_FOCUS_CONVERSATION` 关注当前群聊并每 40s 续报，模式判定改为按已连接（已上报关注）设备数与 `--threshold`（对应服务端 `core.FocusFanoutThreshold`）比较，不再按群规模预判。`fanout_bench.py` 不上报关注，因此仍命中写扩散（活跃关注数 0）路径，无需改动。
 - 2026-12-22: `report.html` 新增"统计图"区块：新增 `dev-tool/testsdk/charts.py`，以**内联 SVG**（无 CDN/无 JS 图表库，保持单文件自包含）渲染压测与端到端统计图——各阶段延迟分位对比（p50/p90/p95/p99）、各阶段吞吐量、各阶段成功/失败分布、错误类型环形图、延迟直方图，以及端到端的接口耗时分布、状态码分布、接口平均耗时 Top、调用耗时时间线；`testsdk/report.py` 通过 `build_charts(payload)` 注入模板（`chart_svg` 过滤器）。压测脚本新增同口径桶计数：`testsdk.histogram_counts()`，`benchmark.py` 输出 `latency_histogram`，`fanout_bench.py` / `mixed_bench.py` 输出 `latency/visible/push/pull/fanout_histogram`。新增 `dev-tool/tests/test_charts.py`，77 个 unittest 通过。
 - 2026-12-21: 第四轮完整压测复跑（详见「第四轮」小节）：`benchmark.py` 六场景 + `fanout_bench`/`mixed_bench` 群规模矩阵（群 10/50/100/200 × 并发 1/2/4/8/16，20 阶段每阶段独立进程）；A/B 通过临时切换 core `GroupFanoutThreshold`（50 ↔ 100000）实现，跑完已恢复 50。结论：读写混合在高并发下帧吞吐比纯写扩散低 20%–76%（群 200 并发 16 可见 p95 从 2.67s 恶化到 13.2s），可见率/送达率仍为 100%，`pull_per_member_msg` 0.034–0.224。
 - 2026-12-22: `testsdk` 的 `report.html` 改用 Jinja2 渲染：新增模板 `dev-tool/testsdk/templates/report.html.j2`（内联 CSS/JS，保持单文件自包含），`testsdk/report.py` 通过 `Environment(FileSystemLoader)` + 自动转义 + `StrictUndefined` 渲染，JSON/curl 片段以自定义过滤器 `pretty_json` / `curl_block` 输出；`summary.md` 仍为纯 Python 拼接。`dev-tool/requirements.txt` 新增 `jinja2>=3.1`。69 个 unittest 通过。

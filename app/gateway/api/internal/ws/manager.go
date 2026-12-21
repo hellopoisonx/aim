@@ -3,6 +3,7 @@ package ws
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -11,6 +12,7 @@ import (
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/authctx"
 
 	"github.com/coder/websocket"
+	sharedcache "github.com/hellopoisonx/aim/app/shared/cache"
 	"github.com/redis/go-redis/v9"
 	"github.com/zeromicro/go-zero/core/logc"
 )
@@ -142,26 +144,40 @@ func userPresenceKey(userID int64) string {
 	return fmt.Sprintf("aim:presence:%d", userID)
 }
 
-func focusKey(userID int64, deviceID string) string {
-	return fmt.Sprintf("aim:focus:%d:%s", userID, deviceID)
-}
-
 // RecordFocus stores the conversation the device is currently viewing, or
-// clears it when conversationID is 0.
+// clears it when conversationID is 0. Besides the per-device key it maintains
+// the per-conversation focus index (ZSET scored by expiry) read by core to
+// choose between write fan-out and cursor pushes.
 func (m *Manager) RecordFocus(ctx context.Context, identity authctx.Identity, conversationID int64) {
 	if m.redisClient == nil {
 		return
 	}
 
-	key := focusKey(identity.UserID, identity.DeviceID)
-	if conversationID > 0 {
-		if err := m.redisClient.Set(ctx, key, conversationID, m.focusTTL).Err(); err != nil {
-			logc.Alert(ctx, fmt.Sprintf("focus SET failed for user_id=%d device_id=%s: %v", identity.UserID, identity.DeviceID, err))
-		}
+	if conversationID <= 0 {
+		m.clearFocus(ctx, identity.UserID, identity.DeviceID)
 		return
 	}
 
-	m.clearFocus(ctx, identity.UserID, identity.DeviceID)
+	key := sharedcache.FocusKey(identity.UserID, identity.DeviceID)
+	member := sharedcache.FocusMemberKey(identity.UserID, identity.DeviceID)
+
+	previous, err := m.redisClient.Get(ctx, key).Int64()
+	if err != nil && !errors.Is(err, redis.Nil) {
+		logc.Alert(ctx, fmt.Sprintf("focus GET failed for user_id=%d device_id=%s: %v", identity.UserID, identity.DeviceID, err))
+	}
+
+	now := time.Now()
+	indexKey := sharedcache.ConversationFocusKey(conversationID)
+	pipe := m.redisClient.Pipeline()
+	pipe.Set(ctx, key, conversationID, m.focusTTL)
+	if previous > 0 && previous != conversationID {
+		pipe.ZRem(ctx, sharedcache.ConversationFocusKey(previous), member)
+	}
+	pipe.ZAdd(ctx, indexKey, redis.Z{Score: float64(now.Add(m.focusTTL).UnixMilli()), Member: member})
+	pipe.Expire(ctx, indexKey, m.focusTTL)
+	if _, err := pipe.Exec(ctx); err != nil {
+		logc.Alert(ctx, fmt.Sprintf("focus write failed for user_id=%d device_id=%s conversation_id=%d: %v", identity.UserID, identity.DeviceID, conversationID, err))
+	}
 }
 
 func (m *Manager) clearFocus(ctx context.Context, userID int64, deviceID string) {
@@ -169,8 +185,19 @@ func (m *Manager) clearFocus(ctx context.Context, userID int64, deviceID string)
 		return
 	}
 
-	if err := m.redisClient.Del(ctx, focusKey(userID, deviceID)).Err(); err != nil {
-		logc.Alert(ctx, fmt.Sprintf("focus DEL failed for user_id=%d device_id=%s: %v", userID, deviceID, err))
+	key := sharedcache.FocusKey(userID, deviceID)
+	previous, err := m.redisClient.Get(ctx, key).Int64()
+	if err != nil && !errors.Is(err, redis.Nil) {
+		logc.Alert(ctx, fmt.Sprintf("focus GET failed for user_id=%d device_id=%s: %v", userID, deviceID, err))
+	}
+
+	pipe := m.redisClient.Pipeline()
+	pipe.Del(ctx, key)
+	if previous > 0 {
+		pipe.ZRem(ctx, sharedcache.ConversationFocusKey(previous), sharedcache.FocusMemberKey(userID, deviceID))
+	}
+	if _, err := pipe.Exec(ctx); err != nil {
+		logc.Alert(ctx, fmt.Sprintf("focus clear failed for user_id=%d device_id=%s: %v", userID, deviceID, err))
 	}
 }
 

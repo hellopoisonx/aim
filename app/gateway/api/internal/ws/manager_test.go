@@ -559,20 +559,28 @@ func TestManagerRecordFocus(t *testing.T) {
 	assert.Equal(t, "42", val)
 	ttl := mr.TTL(key)
 	assert.True(t, ttl > 0 && ttl <= 120*time.Second, "focus TTL should be positive and <= 120s, got %v", ttl)
+	assert.Equal(t, []string{"7:focus-device"}, rdb.ZRange(ctx, "aim:conv_focus:42", 0, -1).Val())
+	indexTTL := mr.TTL("aim:conv_focus:42")
+	assert.True(t, indexTTL > 0 && indexTTL <= 120*time.Second, "focus index TTL should be positive and <= 120s, got %v", indexTTL)
 
 	mgr.RecordFocus(ctx, identity, 43)
 	val, err = rdb.Get(ctx, key).Result()
 	require.NoError(t, err)
 	assert.Equal(t, "43", val)
+	assert.Empty(t, rdb.ZRange(ctx, "aim:conv_focus:42", 0, -1).Val(), "switching conversations removes the device from the old focus index")
+	assert.Equal(t, []string{"7:focus-device"}, rdb.ZRange(ctx, "aim:conv_focus:43", 0, -1).Val())
 
 	mgr.RecordFocus(ctx, identity, 0)
 	assert.False(t, mr.Exists(key))
+	assert.False(t, mr.Exists("aim:conv_focus:43"), "leaving focus clears the conversation index entry")
 
 	mgr.RecordFocus(ctx, identity, 44)
 	assert.True(t, mr.Exists(key))
+	assert.Equal(t, []string{"7:focus-device"}, rdb.ZRange(ctx, "aim:conv_focus:44", 0, -1).Val())
 	_, err = mgr.Unregister(ctx, identity)
 	require.NoError(t, err)
 	assert.False(t, mr.Exists(key))
+	assert.False(t, mr.Exists("aim:conv_focus:44"), "unregister clears the focus index entry")
 }
 
 func TestManagerRecordFocusRedisDownIsNonFatal(t *testing.T) {

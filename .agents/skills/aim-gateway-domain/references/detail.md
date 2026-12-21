@@ -227,11 +227,12 @@ message ServerAckPayload {
 
 ### 关注会话（细粒度在线状态）
 
-- `FRAME_TYPE_FOCUS_CONVERSATION`（`FocusConversationPayload.conversation_id`）→ `Manager.RecordFocus`：`>0` 时 `SET aim:focus:{user_id}:{device_id} = conversation_id EX FocusTTL`；`==0` 时 `DEL`。
+- `FRAME_TYPE_FOCUS_CONVERSATION`（`FocusConversationPayload.conversation_id`）→ `Manager.RecordFocus`：`>0` 时 `SET aim:focus:{user_id}:{device_id} = conversation_id EX FocusTTL` 并维护会话关注索引 `aim:conv_focus:{conversation_id}`（ZSET，member=`{user_id}:{device_id}`，score=过期毫秒，TTL=FocusTTL）；切换会话/离开（`==0`）/`Unregister` 时从旧会话索引 `ZREM`。
 - 不查会话成员、不发布事件、不返回 SERVER_ACK；Redis 失败 `logc.Alert` 后继续。
-- `Manager.Unregister` 主动 `DEL` 该 key（含 token 过期路径），`ForceOfflineForExpiredGrace` 不再重复清理。
+- `Manager.Unregister` 主动 `DEL` 该 key 并清理关注索引条目（含 token 过期路径），`ForceOfflineForExpiredGrace` 不再重复清理。
 - `FocusTTL` 默认 120s（`Redis.FocusTTL`，`ws.WithFocusTTL`），**不**随心跳 `RenewPresenceTTL` 续约：心跳续约会让「切走但未上报离开」的 focus 永不过期，违背 TTL 兜底目的；客户端需在会话内每 ~40s 重发。
 - 按设备维度存储与 `aim:presence:{user_id}`（device_id 集合）对齐，多端各自独立，避免互相覆盖。
+- 会话关注索引是 core 判定群聊写扩散/游标模式的输入，见 `aim-core-domain` transfer-pipeline。
 
 ### Typing 输入状态
 

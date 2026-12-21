@@ -21,11 +21,16 @@ type Config struct {
 	AttachmentParsedConsumerConf  rocketmq.ConsumerConf `json:",optional"`
 	FriendApplicationConsumerConf rocketmq.ConsumerConf `json:",optional"`
 	TimelineConsumerConf          rocketmq.ConsumerConf `json:",optional"`
-	// GroupFanoutThreshold is the member count at which a group stops receiving
-	// the full message body. Below it core writes fan-out; at or above it core
+	// GroupFanoutThreshold is the fallback member count used when active focus
+	// data is unavailable. Below it core writes fan-out; at or above it core
 	// pushes a timeline cursor and clients pull. Direct conversations always
 	// write fan out regardless of this value.
-	GroupFanoutThreshold int                `json:",default=50"`
+	GroupFanoutThreshold int `json:",default=50"`
+	// FocusFanoutThreshold is the active focus device count at which a group
+	// switches from write fan-out to cursor pushes. While fewer devices are
+	// viewing the conversation, core pushes the full message body; at or above
+	// it core pushes a timeline cursor and clients pull.
+	FocusFanoutThreshold int                `json:",default=50"`
 	LogicRpc             zrpc.RpcClientConf `json:",optional"`
 	GatewayRpc           GatewayRpcConf     `json:",optional"`
 	GatewayNodeRegistry  gatewaydir.Conf    `json:",optional"`

@@ -35,6 +35,7 @@ type ServiceContext struct {
 	// configured.
 	GatewayDirectory *rpc.GatewayDirectory
 	PresenceStore    cache.PresenceDirectory
+	FocusDirectory   cache.FocusDirectory
 	AttachmentClient attachmentpb.AttachmentServiceClient
 }
 
@@ -118,6 +119,13 @@ func NewServiceContext(c config.Config) *ServiceContext {
 			presenceStore = store
 		}
 	}
+	// Focus directory reads the gateway focus index to choose write fan-out
+	// versus cursor pushes per message. Nil when Redis is not configured, in
+	// which case consumers fall back to the member-count threshold.
+	var focusDirectory cache.FocusDirectory
+	if dir := cache.NewRedisFocusDirectory(redisClient); dir != nil {
+		focusDirectory = dir
+	}
 
 	// Gateway RPC client (nil if not configured).
 	// Uses GatewayRouter to support both single-gateway and multi-gateway routing.
@@ -154,6 +162,7 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		GatewayClient:           gatewayClient,
 		GatewayDirectory:        gatewayDirectory,
 		PresenceStore:           presenceStore,
+		FocusDirectory:          focusDirectory,
 		AttachmentClient:        attachmentClient,
 	}
 }

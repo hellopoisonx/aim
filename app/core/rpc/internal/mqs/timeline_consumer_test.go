@@ -6,6 +6,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/hellopoisonx/aim/app/core/rpc/internal/cache"
 	"github.com/hellopoisonx/aim/app/core/rpc/internal/svc"
 	"github.com/hellopoisonx/aim/app/shared/events"
 	"github.com/hellopoisonx/aim/app/shared/tracing"
@@ -248,4 +249,28 @@ func TestTimelineConsumer_SystemMessageIsLeftToDeliveryConsumer(t *testing.T) {
 
 	require.NoError(t, consumer.Consume(context.Background(), "900", timelineEventValue(t, event)))
 	require.Empty(t, producer.messages, "a system message is already pushed as a full body to its explicit targets")
+}
+
+func TestTimelineConsumer_FocusDecisionOverridesMemberCount(t *testing.T) {
+	producer := &fakePushProducer{}
+	consumer := newTimelineConsumer(producer, &fakeConversationClient{
+		memberIDs:        []int64{100, 200},
+		conversationType: "group",
+	}, 50)
+	consumer.svcCtx.FocusDirectory = &fakeFocusDirectory{mode: cache.FocusFanoutCursor, activeFocus: 50}
+
+	event := events.TimelineEvent{ConversationID: 900, Seq: 5, MessageID: 703, SenderID: 100, MessageType: "text", SentAt: 1700000000000}
+	require.NoError(t, consumer.Consume(context.Background(), "900", timelineEventValue(t, event)))
+	require.NotEmpty(t, producer.messages, "a cursor decision pushes a cursor even when the group is below the member threshold")
+
+	writeProducer := &fakePushProducer{}
+	writeConsumer := newTimelineConsumer(writeProducer, &fakeConversationClient{
+		memberIDs:        []int64{100, 200, 300},
+		conversationType: "group",
+	}, 3)
+	writeConsumer.svcCtx.FocusDirectory = &fakeFocusDirectory{mode: cache.FocusFanoutWrite, activeFocus: 2}
+
+	event = events.TimelineEvent{ConversationID: 901, Seq: 6, MessageID: 704, SenderID: 100, MessageType: "text", SentAt: 1700000000001}
+	require.NoError(t, writeConsumer.Consume(context.Background(), "901", timelineEventValue(t, event)))
+	require.Empty(t, writeProducer.messages, "few focused devices skip the cursor even when the group is at the member threshold")
 }

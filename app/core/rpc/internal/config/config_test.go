@@ -28,6 +28,7 @@ func TestConfigLoadsCoreYAML(t *testing.T) {
 	require.Equal(t, "aim-core-timeline", c.TimelineConsumerConf.Group)
 	require.Equal(t, "aim-timeline-events", c.TimelineConsumerConf.Topic)
 	require.Equal(t, 50, c.GroupFanoutThreshold)
+	require.Equal(t, 50, c.FocusFanoutThreshold)
 	require.Equal(t, "gateway.rpc", c.GatewayRpc.ServiceName)
 	require.Equal(t, "aim-gateway:9091", c.GatewayRpc.Target)
 	require.Equal(t, "attachment.rpc", c.AttachmentRpc.Etcd.Key)

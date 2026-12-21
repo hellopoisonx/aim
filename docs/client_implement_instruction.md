@@ -315,7 +315,7 @@ GET /api/conversations/history/:conversation_id
 
 ### 3.3.1 按时间线游标前向拉取（大群）
 
-成员数达到服务端阈值的群聊只推送时间线游标，正文由客户端按游标拉取。
+群聊的活跃关注设备数达到服务端 `FocusFanoutThreshold`（默认 50）时只推送时间线游标，正文由客户端按游标拉取；单聊和活跃关注设备数低于阈值的群聊仍推送 `PUSH_MESSAGE` 正文。客户端停留在会话内需按 §10.4 周期上报 `FOCUS_CONVERSATION`，否则服务端按「未关注」处理。
 
 ```
 GET /api/conversations/timeline/:conversation_id
@@ -893,7 +893,7 @@ Token 过期是 per-connection 的，不影响其他设备：
 
 ### 6.4.8 大群时间线游标
 
-成员数达到服务端阈值的群聊不推送消息正文，改为推送 `FRAME_TYPE_PUSH_TIMELINE_CURSOR`。单聊和小群仍然推送 `PUSH_MESSAGE` 完整正文。
+群聊的活跃关注设备数达到服务端阈值时不推送消息正文，改为推送 `FRAME_TYPE_PUSH_TIMELINE_CURSOR`；单聊和活跃关注设备数低于阈值的群聊仍然推送 `PUSH_MESSAGE` 完整正文。活跃关注设备数来自客户端上报的 `FRAME_TYPE_FOCUS_CONVERSATION`，所以停留会话时务必周期续报（见 §10.4）。
 
 `PushTimelineCursorPayload` 字段：
 
@@ -1253,7 +1253,7 @@ PUSH_TYPING → { user_id, conversation_id }
 
 ### 10.4 关注会话（细粒度在线状态）
 
-用于区分「正在看某个会话」「在线但没在看」「离线」三种状态。服务端只存储，不下发推送；供后续业务（如免打扰判断、正在查看提示）读取 Redis `aim:focus:{user_id}:{device_id}`。
+用于区分「正在看某个会话」「在线但没在看」「离线」三种状态。服务端写入 Redis `aim:focus:{user_id}:{device_id}` 与会话关注索引 `aim:conv_focus:{conversation_id}`，不下发推送；core 用关注索引中的活跃关注设备数决定群聊消息走写扩散正文还是时间线游标（见 §6.4.8）。
 
 **发送**：
 

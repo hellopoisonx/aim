@@ -5,14 +5,15 @@ import (
 	"strings"
 )
 
-// Key prefixes. Every builder below composes "<prefix>:<id>".
 const (
-	prefixConversation = "conv"
-	prefixUser         = "user"
-	prefixFriendship   = "friend"
-	prefixBot          = "bot"
-	prefixPresence     = "presence"
-	prefixWsReplay     = "ws"
+	prefixConversation      = "conv"
+	prefixUser              = "user"
+	prefixFriendship        = "friend"
+	prefixBot               = "bot"
+	prefixPresence          = "presence"
+	prefixWsReplay          = "ws"
+	prefixFocus             = "aim:focus"
+	prefixConversationFocus = "aim:conv_focus"
 )
 
 const (
@@ -73,4 +74,21 @@ func PresenceKey(userID int64) string {
 // WsReplayKey locates the gateway WebSocket replay queue of one device.
 func WsReplayKey(userID int64, deviceID string) string {
 	return fmt.Sprintf("%s:replay:%d:%s", prefixWsReplay, userID, deviceID)
+}
+
+// FocusKey is the per-device focused-conversation key. The value is the
+// conversation id the device is currently viewing, with a TTL.
+func FocusKey(userID int64, deviceID string) string {
+	return fmt.Sprintf("%s:%d:%s", prefixFocus, userID, deviceID)
+}
+
+// ConversationFocusKey is the per-conversation sorted set of focused devices.
+// Members are [FocusMemberKey] and scores are the unix-millisecond expiry.
+func ConversationFocusKey(conversationID int64) string {
+	return fmt.Sprintf("%s:%d", prefixConversationFocus, conversationID)
+}
+
+// FocusMemberKey identifies one focused device inside a conversation's focus set.
+func FocusMemberKey(userID int64, deviceID string) string {
+	return fmt.Sprintf("%d:%s", userID, deviceID)
 }

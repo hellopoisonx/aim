@@ -44,14 +44,15 @@ go test ./app/gateway/api/internal/mqs/...
 
 ## 大群时间线游标推送（读写混合）
 
-成员数 `< GroupFanoutThreshold`（默认 50）的群聊和全部单聊继续由 `DeliveryConsumer` 写扩散完整正文。`group` 成员数 `>= 阈值` 时走游标推送：
+群聊的投递模式由该会话的**活跃关注设备数**决定（不再直接按群成员数）：gateway 在客户端上报 `FRAME_TYPE_FOCUS_CONVERSATION` 时把设备写入 Redis ZSET `aim:conv_focus:{conversation_id}`（member=`{user_id}:{device_id}`，score=过期毫秒），core 的 `cache.RedisFocusDirectory.ResolveGroupFanout` 用 Lua 脚本原子执行 `ZCOUNT`（只统计未过期条目）并与 `FocusFanoutThreshold`（默认 50）比较：活跃关注设备数 `< 阈值` 走写扩散完整正文，`>= 阈值` 走游标推送。单聊始终写扩散。关注目录不可用（Redis 故障/未配置）时回退到成员数 `GroupFanoutThreshold`（默认 50）。判定结果按 `message_id` 在 Redis 记忆化（`aim:fanout_mode:{message_id}`，TTL 5 分钟），因此两条消费者对同一消息永远看到同一模式，不会出现「正文没发、游标也没发」；系统消息跳过判定始终全量推送正文。
 
-1. `DeliveryConsumer` 解析成员后调用 `push.WriteFanout`，结果为 false 直接返回，不查 sender、不发布 `aim-gateway-push`；系统消息（`is_system=true`）跳过该阈值判定，始终全量推送正文。
+1. `DeliveryConsumer` 解析成员后调用 `push.DecideFanout`，结果为游标模式时直接返回，不查 sender、不发布 `aim-gateway-push`；系统消息（`is_system=true`）跳过该判定，始终全量推送正文。
 2. logic `ArchiveConsumer` 在归档事务中分配每会话 `seq`（`UPDATE conversations SET last_seq = last_seq + 1 ... RETURNING last_seq`）并写入 `messages.seq`，提交后对 `group` 会话发布 `events.TimelineEvent` 到 NORMAL topic `aim-timeline-events`。
-3. core `TimelineConsumer` 消费该 topic（跳过 `message_type=system` 的系统消息），再次用 `push.WriteFanout` 判定：阈值以下跳过；阈值以上调用 `push.PartitionMembers` 按在线状态与 node 分组，每个 node 发布一个 `GatewayPushBatch`，其中 `PushEvent` 的 `MemberIDs` 为该 node 的在线成员、`TimelineCursor` 为该消息的 `seq`、`Content` 为空，`MessageID/SenderID/MessageType/SentAt/SourceDeviceID` 作为预览元数据；离线成员（跳过发送者）发布 `OfflinePushEvent` 到 `aim-offline-push`。
+3. core `TimelineConsumer` 消费该 topic（跳过 `message_type=system` 的系统消息），再次用 `push.DecideFanout` 判定（命中同一 `message_id` 的记忆化结果）：写扩散模式跳过；游标模式调用 `push.PartitionMembers` 按在线状态与 node 分组，每个 node 发布一个 `GatewayPushBatch`，其中 `PushEvent` 的 `MemberIDs` 为该 node 的在线成员、`TimelineCursor` 为该消息的 `seq`、`Content` 为空，`MessageID/SenderID/MessageType/SentAt/SourceDeviceID` 作为预览元数据；离线成员（跳过发送者）发布 `OfflinePushEvent` 到 `aim-offline-push`。
 4. gateway `PushConsumer` 按自身 node id tag 只消费本节点批次，再按 `TimelineCursor != 0` 分流到 `DeliverLocalCursor`，单次编码、按 `member_ids` 本地扇出并跳过发送方源设备，发出 `FRAME_TYPE_PUSH_TIMELINE_CURSOR`。
 
-阈值判定在两条链路各执行一次，成员快照来自同一份 5s 缓存；成员数恰在跨越阈值的窗口内变化时，客户端重连后按 `GET /api/conversations` 的 `timeline_cursor` 补拉即可恢复。
+活跃关注数的计算与缓存见 `app/core/rpc/internal/cache/focus_directory.go`；`push.DecideFanout` 在 `app/core/rpc/internal/push/fanout.go`，`WriteFanout` 仅作为成员数回退。
+同一条消息的模式判定通过 `aim:fanout_mode:{message_id}` 在 Redis 记忆化 5 分钟，两条消费者共享同一结果，不存在阈值波动导致一边跳过正文、另一边跳过游标的空洞；判定发生在 focus 索引读取失败时才回退成员数阈值。客户端重连后仍按 `GET /api/conversations` 的 `timeline_cursor` 补拉兜底。
 
 配置：
 
@@ -62,6 +63,7 @@ TimelineConsumerConf:
   Group: aim-core-timeline
   Topic: aim-timeline-events
   Concurrency: 4
+FocusFanoutThreshold: 50
 GroupFanoutThreshold: 50
 ```
 

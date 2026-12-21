@@ -6,6 +6,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/hellopoisonx/aim/app/core/rpc/internal/cache"
 	"github.com/hellopoisonx/aim/app/core/rpc/internal/config"
 	"github.com/hellopoisonx/aim/app/core/rpc/internal/svc"
 	"github.com/hellopoisonx/aim/app/shared/events"
@@ -584,4 +585,42 @@ func TestDeliveryConsumer_SystemMessageWithoutTargetsFallsBackToMembers(t *testi
 	require.Equal(t, []int64{100, 200}, batch.Events[0].MemberIDs)
 	require.Equal(t, "group", batch.Events[0].ConversationType)
 	require.True(t, batch.Events[0].IsSystem)
+}
+
+type fakeFocusDirectory struct {
+	mode        cache.FocusFanoutMode
+	activeFocus int
+	err         error
+}
+
+func (f *fakeFocusDirectory) ResolveGroupFanout(_ context.Context, _, _ int64, _ int) (cache.FocusFanoutMode, int, error) {
+	return f.mode, f.activeFocus, f.err
+}
+
+func TestDeliveryConsumer_FocusDecisionOverridesMemberCount(t *testing.T) {
+	producer := &fakePushProducer{}
+	consumer := newDeliveryConsumerWithThreshold(producer, &fakeConversationClient{
+		memberIDs:        []int64{100, 200},
+		conversationType: "group",
+	}, 50)
+	consumer.svcCtx.FocusDirectory = &fakeFocusDirectory{mode: cache.FocusFanoutCursor, activeFocus: 50}
+
+	event := events.TransferEvent{MessageID: 701, SenderID: 100, ConversationID: 900, MessageType: "text", Content: "hi", ClientMsgID: "c-701", Timestamp: 1700000000000}
+	require.NoError(t, consumer.Consume(context.Background(), "900", transferEventValue(t, event)))
+	require.Empty(t, producer.messages, "a cursor decision wins even when the group is below the member threshold")
+
+	members := make([]int64, 0, 60)
+	for id := int64(100); id < 160; id++ {
+		members = append(members, id)
+	}
+	writeProducer := &fakePushProducer{}
+	writeConsumer := newDeliveryConsumerWithThreshold(writeProducer, &fakeConversationClient{
+		memberIDs:        members,
+		conversationType: "group",
+	}, 50)
+	writeConsumer.svcCtx.FocusDirectory = &fakeFocusDirectory{mode: cache.FocusFanoutWrite, activeFocus: 3}
+
+	event = events.TransferEvent{MessageID: 702, SenderID: 100, ConversationID: 901, MessageType: "text", Content: "hi", ClientMsgID: "c-702", Timestamp: 1700000000001}
+	require.NoError(t, writeConsumer.Consume(context.Background(), "901", transferEventValue(t, event)))
+	require.NotEmpty(t, writeProducer.messages, "few focused devices keep write fan-out even for a large group")
 }

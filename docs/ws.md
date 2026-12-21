@@ -216,10 +216,11 @@ message FocusConversationPayload {
 }
 ```
 
-- `conversation_id > 0`：该设备正在查看此会话；gateway 写入 Redis `aim:focus:{user_id}:{device_id} = conversation_id`，TTL 为 `Redis.FocusTTL`（默认 120s）。
-- `conversation_id == 0`：客户端已离开会话，gateway 删除该 key，状态退回「仅在线」。
+- `conversation_id > 0`：该设备正在查看此会话；gateway 写入 Redis `aim:focus:{user_id}:{device_id} = conversation_id`（TTL 为 `Redis.FocusTTL`，默认 120s），同时把设备写入会话关注索引 `aim:conv_focus:{conversation_id}`（ZSET，member=`{user_id}:{device_id}`，score=过期时间毫秒）。
+- `conversation_id == 0`：客户端已离开会话，gateway 删除该 key 并从当前会话的 `aim:conv_focus:{conversation_id}` 索引移除该设备，状态退回「仅在线」。
 - 不返回 `SERVER_ACK`；与 `TYPING` 一样是瞬时 best-effort 信号，Redis 写入失败只记告警不影响连接。
-- 连接断开（含 token 过期）时 gateway 主动删除该 key；客户端重连后若仍停留在会话内需重新上报。
+- 连接断开（含 token 过期）时 gateway 主动删除该 key 及关注索引条目；客户端重连后若仍停留在会话内需重新上报。
+- core 读取 `aim:conv_focus:{conversation_id}` 中未过期条目数（`ZCOUNT`），据此决定消息走写扩散正文还是时间线游标推送，见 §4.11.1。
 
 三态在线状态按设备维度聚合：
 
@@ -348,7 +349,7 @@ message PushReadReceiptPayload {
 
 ### 4.11.1 大群时间线游标推送：`PushTimelineCursorPayload`
 
-成员数达到 core `GroupFanoutThreshold`（默认 50）的群聊不再推送消息正文，只推送时间线游标。单聊和更小的群聊继续推送 `PUSH_MESSAGE` 完整正文。
+群聊的投递模式由发送时刻该会话的**活跃关注设备数**决定：来自 `FRAME_TYPE_FOCUS_CONVERSATION` 写入的关注索引 `aim:conv_focus:{conversation_id}` 中未过期条目数达到 core `FocusFanoutThreshold`（默认 50）时不再推送消息正文，只推送时间线游标；低于该值继续推送 `PUSH_MESSAGE` 完整正文。单聊始终推送完整正文。关注状态不可用（如 Redis 故障）时回退到成员数规则 `GroupFanoutThreshold`（默认 50）。同一条消息的判定结果在 core 内按 `message_id` 记忆化（Redis TTL 5 分钟），保证正文推送与游标推送两条消费者不会对同一消息做出不同决定；客户端始终要同时处理两种帧。
 
 ```protobuf
 message PushTimelineCursorPayload {
@@ -365,7 +366,7 @@ message PushTimelineCursorPayload {
 - 本地 `timeline_cursor` 只前进不后退，乱序到达的旧游标帧直接忽略。
 - 发送方源设备不接收该帧，发送方其他设备正常接收。发送方本地游标在后续游标帧或自己的 timeline 拉取中推进。
 - 新群成员从加入时刻开始参与游标推送，历史消息用 `after_cursor=0` 拉取。
-- 一条消息按发送时刻的成员数决定走正文推送还是游标推送。同一个群规模变化时客户端要同时处理两种帧。
+- 一条消息按发送时刻该会话的活跃关注设备数决定走正文推送还是游标推送；关注人数在阈值附近波动或群规模变化时，客户端要同时处理两种帧。
 
 #### 本协议里的四种序号/游标
 

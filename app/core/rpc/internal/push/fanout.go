@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/hellopoisonx/aim/app/core/rpc/internal/cache"
 	"github.com/hellopoisonx/aim/app/core/rpc/internal/svc"
 	logicpb "github.com/hellopoisonx/aim/app/logic/rpc/pb"
 	sharedconversation "github.com/hellopoisonx/aim/app/shared/conversation"
@@ -96,4 +97,56 @@ func WriteFanout(conversationType string, memberCount, threshold int) bool {
 		threshold = DefaultGroupFanoutThreshold
 	}
 	return memberCount < threshold
+}
+
+// DefaultFocusFanoutThreshold is the active focus device count core uses when
+// FocusFanoutThreshold is not configured.
+const DefaultFocusFanoutThreshold = 50
+
+// FanoutDecision describes how core delivers one conversation's message.
+type FanoutDecision struct {
+	WriteFanout bool
+	// ActiveFocus is the focused device count when FocusKnown is true.
+	ActiveFocus int
+	// FocusKnown reports whether the decision came from the focus directory
+	// instead of the member-count fallback.
+	FocusKnown bool
+	Threshold  int
+}
+
+// DecideFanout chooses write fan-out versus cursor pushes for messageID.
+// Direct conversations always write fan out. For a group the active focus
+// device count decides while the focus directory is available; the decision is
+// memoized per message there so both consumers agree. When the directory is
+// unavailable or fails, the member-count threshold is the fallback.
+func DecideFanout(ctx context.Context, svcCtx *svc.ServiceContext, messageID, conversationID int64, conversationType string, memberCount int) FanoutDecision {
+	if sharedconversation.Type(conversationType) != sharedconversation.TypeGroup {
+		return FanoutDecision{WriteFanout: true}
+	}
+
+	focusThreshold := svcCtx.Config.FocusFanoutThreshold
+	if focusThreshold <= 0 {
+		focusThreshold = DefaultFocusFanoutThreshold
+	}
+	if svcCtx.FocusDirectory != nil {
+		mode, activeFocus, err := svcCtx.FocusDirectory.ResolveGroupFanout(ctx, messageID, conversationID, focusThreshold)
+		if err == nil {
+			return FanoutDecision{
+				WriteFanout: mode == cache.FocusFanoutWrite,
+				ActiveFocus: activeFocus,
+				FocusKnown:  true,
+				Threshold:   focusThreshold,
+			}
+		}
+		logc.Alert(ctx, fmt.Sprintf("focus fan-out lookup failed for message %d conversation %d, falling back to member count: %v", messageID, conversationID, err))
+	}
+
+	threshold := svcCtx.Config.GroupFanoutThreshold
+	if threshold <= 0 {
+		threshold = DefaultGroupFanoutThreshold
+	}
+	return FanoutDecision{
+		WriteFanout: WriteFanout(conversationType, memberCount, svcCtx.Config.GroupFanoutThreshold),
+		Threshold:   threshold,
+	}
 }
