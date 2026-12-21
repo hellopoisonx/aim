@@ -344,6 +344,69 @@ core/gateway 镜像与第二轮相同）。结论分两块：
   开/关缓存都一样，说明网关/客户端侧对游标帧做了合并；消息本身不丢
   （拉取按游标批量取回，可见率 100%），但“帧/s”这个指标在游标模式下已经不可比。
 
+### 第四轮：完整压测复跑（2026-12-21）
+
+方法：`benchmark.py` 六个场景 + `fanout_bench`/`mixed_bench` 群规模矩阵
+（群 10/50/100/200 × 并发发送者 1/2/4/8/16，共 20 个阶段），**每个阶段独立进程**
+（全新用户池与 token 窗口，规避 gateway 限流与 auth token 过期），
+4 发送者 × 20 条消息、payload 64B。A/B 通过切换 core `GroupFanoutThreshold`
+（50 = 读写混合 ↔ 100000 = 纯写扩散，重启 core 生效，跑完已恢复 50）。
+
+**1) 场景压测（服务端阈值 50）**
+
+| 场景 | 规模 | 请求数 | 成功 / 失败 | p50 / p95 | 备注 |
+|------|------|-------:|-------------:|-----------|------|
+| register | 200 用户 | 200 | 200 / 0 | 101ms / 148ms | 实测 1.39 req/s（注册链路本身慢） |
+| login | 200 用户 | 200 | 200 / 0 | 224ms / 409ms | 186 req/s |
+| friend-chain | 50 组链 | 50 | 50 / 0 | 17ms / 26ms | |
+| presence | 50 用户 | 25 | 25 / 0 | 14ms / 21ms | 只有有好友关系的用户产生请求 |
+| ws-message | 20 用户 × 50 条 | 500 | 500 / 0 | 25ms / 42ms（max 342ms） | 端到端 A→B，314 msg/s |
+| mixed | 100 用户 / 30s / 200 rps | 63,734 | 46,021 / 17,713 | 6.8ms / 16.2ms | 失败全部是 `api_42900`（gateway 用户限流 100 次/60s），2049 req/s |
+
+`mixed` 的 17,713 次 429 是**限流配额打满**而不是服务异常：目标 200 rps 分摊到 100 个用户
+＝ 每人 2 rps > 配额 1.67 rps。若要压满吞吐，必须把用户数提高到 ≥ 目标 rps × 0.6s
+（200 rps 至少需要 400 个用户）或放宽 `RateLimitQuota`。
+
+**2) 矩阵 A/B（写扩散 = 阈值 100000，读写混合 = 阈值 50）**
+
+| 群规模 | 并发 | 写扩散可见 p50/p95 | 读写混合可见 p50/p95 | 可见率（两模式） | 写扩散帧/s | 读写混合帧/s | 帧吞吐变化 |
+|--------|------|-------------------|--------------------|------------------|----------:|------------:|----------:|
+| 10 | 1 | 81ms / 122ms | 78ms / 113ms | 100% / 100% | 1,444 | 1,547 | +7.1% |
+| 10 | 2 | 118ms / 204ms | 101ms / 195ms | 100% / 100% | 1,676 | 1,729 | +3.2% |
+| 10 | 4 | 151ms / 292ms | 173ms / 360ms | 100% / 100% | 2,300 | 1,854 | −19.4% |
+| 10 | 8 | 321ms / 627ms | 259ms / 438ms | 100% / 100% | 2,096 | 2,866 | +36.7% |
+| 10 | 16 | 368ms / 604ms | 361ms / 647ms | 100% / 100% | 2,424 | 2,279 | −5.9% |
+| 50 | 1 | 104ms / 144ms | 272ms / 334ms | 100% / 100% | 6,516 | 3,764 | −42.2% |
+| 50 | 2 | 128ms / 219ms | 290ms / 335ms | 100% / 100% | 8,450 | 6,570 | −22.3% |
+| 50 | 4 | 189ms / 294ms | 416ms / 566ms | 100% / 100% | 12,342 | 8,381 | −32.1% |
+| 50 | 8 | 304ms / 492ms | 642ms / 1,064ms | 100% / 100% | 14,106 | 8,492 | −39.8% |
+| 50 | 16 | 470ms / 797ms | 1,217ms / 1,749ms | 100% / 100% | 16,388 | 9,108 | −44.4% |
+| 100 | 1 | 140ms / 219ms | 289ms / 376ms | 100% / 100% | 8,584 | 8,235 | −4.1% |
+| 100 | 2 | 248ms / 422ms | 388ms / 482ms | 100% / 100% | 8,964 | 11,085 | +23.7% |
+| 100 | 4 | 900ms / 1,105ms | 624ms / 780ms | 100% / 100% | 6,974 | 13,346 | +91.4% |
+| 100 | 8 | 451ms / 783ms | 1,180ms / 1,365ms | 100% / 100% | 18,670 | 12,866 | −31.1% |
+| 100 | 16 | 1,695ms / 2,414ms | 2,139ms / 2,805ms | 100% / 100% | 12,281 | 12,455 | +1.4% |
+| 200 | 1 | 472ms / 659ms | 478ms / 660ms | 100% / 100% | 5,889 | 11,119 | +88.8% |
+| 200 | 2 | 1,055ms / 1,353ms | 709ms / 878ms | 100% / 100% | 5,718 | 13,297 | +132.5% |
+| 200 | 4 | 712ms / 1,068ms | 1,066ms / 1,261ms | 100% / 100% | 14,262 | 16,407 | +15.0% |
+| 200 | 8 | 845ms / 1,480ms | 2,146ms / 2,599ms | 100% / 100% | 19,823 | 15,686 | −20.9% |
+| 200 | 16 | 1,520ms / 2,671ms | 11,595ms / 13,214ms | 100% / 100% | 21,070 | 4,979 | −76.4% |
+
+**3) 结论**
+
+- **与第二/三轮一致：读写混合没有提高吞吐上限，反而在高并发下明显下降。**
+  群 50 并发 16 帧吞吐 −44%，群 200 并发 16 −76%；可见延迟在群 200 并发 16 从
+  2.67s 恶化到 13.2s（5 倍）。游标链路（归档 → 时间线事件 → 游标推送 → 客户端 REST 拉取）
+  在扇出前多了一跳 + 一次往返，管道更早饱和。
+- **可见率与送达率均为 100%**，没有消息丢失；拉取被批量合并得很好
+  （`pull_per_member_msg` 0.034–0.224，即一个成员一条消息平均只触发 0.03–0.22 次拉取）。
+- **群 10 是天然对照组**（低于阈值，两边都是写扩散），差异 −19% ~ +37%，属环境噪声，
+  说明本轮环境噪声量级在 ±30% 左右：单阶段、非重复的矩阵数值不能当作精确结论，
+  结论应看量级（差距 2–5 倍）而不是百分点。
+- **`fanout_bench` 在游标模式下看不到正文推送**：服务端阈值 50 时群 ≥50 的阶段
+  `delivery_ratio = 0`（推送的是游标帧而非正文），这是预期行为，不是消息丢失；
+  要用 `fanout_bench` 测纯写扩散必须把 core 阈值临时调高。
+
 ## 架构
 
 ```
@@ -462,6 +525,7 @@ python dev-tool/fixtures/generate_fixtures.py --count 5000   # 自定义数量
 ## 最近变更
 
 - 2026-12-22: `report.html` 新增"统计图"区块：新增 `dev-tool/testsdk/charts.py`，以**内联 SVG**（无 CDN/无 JS 图表库，保持单文件自包含）渲染压测与端到端统计图——各阶段延迟分位对比（p50/p90/p95/p99）、各阶段吞吐量、各阶段成功/失败分布、错误类型环形图、延迟直方图，以及端到端的接口耗时分布、状态码分布、接口平均耗时 Top、调用耗时时间线；`testsdk/report.py` 通过 `build_charts(payload)` 注入模板（`chart_svg` 过滤器）。压测脚本新增同口径桶计数：`testsdk.histogram_counts()`，`benchmark.py` 输出 `latency_histogram`，`fanout_bench.py` / `mixed_bench.py` 输出 `latency/visible/push/pull/fanout_histogram`。新增 `dev-tool/tests/test_charts.py`，77 个 unittest 通过。
+- 2026-12-21: 第四轮完整压测复跑（详见「第四轮」小节）：`benchmark.py` 六场景 + `fanout_bench`/`mixed_bench` 群规模矩阵（群 10/50/100/200 × 并发 1/2/4/8/16，20 阶段每阶段独立进程）；A/B 通过临时切换 core `GroupFanoutThreshold`（50 ↔ 100000）实现，跑完已恢复 50。结论：读写混合在高并发下帧吞吐比纯写扩散低 20%–76%（群 200 并发 16 可见 p95 从 2.67s 恶化到 13.2s），可见率/送达率仍为 100%，`pull_per_member_msg` 0.034–0.224。
 - 2026-12-22: `testsdk` 的 `report.html` 改用 Jinja2 渲染：新增模板 `dev-tool/testsdk/templates/report.html.j2`（内联 CSS/JS，保持单文件自包含），`testsdk/report.py` 通过 `Environment(FileSystemLoader)` + 自动转义 + `StrictUndefined` 渲染，JSON/curl 片段以自定义过滤器 `pretty_json` / `curl_block` 输出；`summary.md` 仍为纯 Python 拼接。`dev-tool/requirements.txt` 新增 `jinja2>=3.1`。69 个 unittest 通过。
 - 2026-12-21: benchmark 补齐产物：新增 `testsdk.BenchmarkArtifacts`，`benchmark.py`/`fanout_bench.py`/`mixed_bench.py` 每次运行默认写入 `test-artifacts/<run_id>/{trace.jsonl,summary.md,report.html}`（阶段指标 + 检查项 + 可筛选 HTML，仍保留 `--output` JSON 导出和 `--artifacts-root`）；HttpClient 响应中的敏感字段（token/password/cookie 等）自动登记到 Redactor，避免断言证据泄漏 Bot Token 等响应密钥。
 - 2026-12-21: 基于 `testsdk` 重建 e2e / 验收 / benchmark：新增 `e2e_suite.py`（auth、用户好友、标签、群管理、WS 收发/ACK/已读、时间线、搜索、附件上传下载、个人 Bot 与 Bot OpenAPI 全链路，8/8 用例通过）；重写 `rl_smoke.py`（独立用户池 T1-T5，6/6 通过）与 `benchmark.py`/`fanout_bench.py`/`mixed_bench.py`（统一使用 `testsdk` 轻量客户端与 `testsdk.bench` 指标，写扩散/游标拉取压测冒烟通过）。扩展 SDK：`Account`/`AccountStore`/auth helpers、`SdkApiError`、`testsdk.bench`（Metrics/RateLimiter/LoadGenerator/ReportPrinter/TokenBucket/UserSendPacer）、HTTP/WS `capture=False` 轻量模式、WS 心跳/重连/`last_pending_seq`；修复超过 50 条 checks/records 被 Redactor 截断导致报告崩溃的问题。69 个 unittest 通过，分支覆盖率 92%。
