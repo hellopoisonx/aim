@@ -37,6 +37,18 @@ func NewDeliveryConsumer(ctx context.Context, svcCtx *svc.ServiceContext) *Deliv
 	return consumer
 }
 
+// TODO(perf): DeliveryConsumer 吞吐是 200 人群写扩散的当前服务端瓶颈。
+// 第七轮压测（2026-12-22，Tempo，320 条广播 / 63,680 帧）实测：本消费者
+// Concurrency=1，FIFO 单队列串行消费约 247 msg/s（每条约 4.05ms = Consume
+// span p50 2.65ms + dispatch/ack 约 1.4ms），320 条需 ~1.3s；同期 gateway
+// push.consume 已并行写帧（p50 1.47ms/条，49.6k 帧/s），不再是瓶颈。
+// 优化方向（都必须保持同一 conversation 内的 FIFO 顺序）：
+//  1. 去掉每条消息重复的 RPC：deliver 里 GetConversationMembers 调 2 次、
+//     GetUserInfo 调 2 次，合并/复用一次结果；
+//  2. 会话成员列表、发送者信息的短 TTL 本地/Redis 缓存（成员变动走失效）；
+//  3. 把 BatchEvents 构造、SenderInfo、PartitionMembers 等可并行的部分从
+//     串行链路里移出，或按 conversation_id 分片做保序并发（不要直接调大
+//     本 FIFO consumer 的 Concurrency，单队列乱序）。
 func (c *DeliveryConsumer) Consume(ctx context.Context, key string, value string) error {
 	logc.Infof(ctx, "consuming delivery event, key=%s", key)
 
