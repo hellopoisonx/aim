@@ -35,7 +35,7 @@ func openSearchTestStore(t *testing.T) *Store {
 	return New(db)
 }
 
-func applySearchMigrations(t *testing.T, db *gorm.DB) {
+func applySearchMigrations(t testing.TB, db *gorm.DB) {
 	t.Helper()
 	dir, err := filepath.Abs(filepath.Join("..", "migrations"))
 	require.NoError(t, err)

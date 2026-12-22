@@ -83,3 +83,15 @@ AIM_TEST_SEARCH_POSTGRES_DSN='postgres://user:password@127.0.0.1:5432/aim_search
 AIM_TEST_POSTGRES_DSN='postgres://user:password@127.0.0.1:5432/aim_logic_test?sslmode=disable' \
   go test ./app/logic/rpc/model/dao -run TestIntegrationSearchProjectionQueries -v
 ```
+
+压测与 Go benchmark：
+
+```bash
+# 端到端压测（造数 + 等索引 + 分 scope 阶段 + 引用-only 契约校验）
+python dev-tool/bench/search_bench.py --users 20 --duration 10
+# Go 微基准（清洗/服务/逻辑映射；DAO 真实 SQL 需 AIM_TEST_SEARCH_POSTGRES_DSN）
+go test ./app/search/rpc/service -run '^$' -bench . -benchmem
+go test ./app/search/rpc/internal/logic/searchservice -run '^$' -bench . -benchmem
+AIM_TEST_SEARCH_POSTGRES_DSN='postgres://user:password@127.0.0.1:5432/aim_search?sslmode=disable' \
+  go test ./app/search/rpc/model/dao -run '^$' -bench BenchmarkIntegrationSearchQuery -benchmem
+```

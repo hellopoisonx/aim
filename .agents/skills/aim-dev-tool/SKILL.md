@@ -13,6 +13,7 @@ description: AIM 开发测试工具（dev-tool）。Python CLI，覆盖 gateway 
 | 压力测试 | `dev-tool/bench/benchmark.py` | 并发压测、QPS/延迟分布、容量评估 |
 | 写扩散压测 | `dev-tool/bench/fanout_bench.py` | 群规模/并发量阶梯扫描，定位写扩散推送的性能拐点 |
 | 读写混合压测 | `dev-tool/bench/mixed_bench.py` | 大群游标推送 + 时间线拉取的端到端表现，与纯写扩散 A/B 对照 |
+| 聚合搜索压测 | `dev-tool/bench/search_bench.py` | `GET /api/search` 端到端压测：自动造数/等索引、分 scope 阶段、游标分页与引用-only 契约校验 |
 | 图表汇总 | `dev-tool/bench/round_report.py` | 把多阶段压测 JSON 汇总成单文件图表报告（场景对比、A/B 矩阵、延迟分位、吞吐、时延直方图） |
 | 基础测试 SDK | `dev-tool/testsdk/` | 接口测试原语：产物/报告、trace、脱敏、状态 diff、断言、REST/WS 客户端、Tempo 查询 |
 | 链路冒烟 | `dev-tool/e2e/ws_trace_smoke.py` | 基于 SDK 的 WS 发送→推送→ACK/已读 trace 关联与 Tempo 校验 |
@@ -135,6 +136,44 @@ python dev-tool/bench/benchmark.py mixed --users 100 --duration 60 --rps 200 --o
   }
 }
 ```
+## 聚合搜索压测（search_bench.py）
+
+`dev-tool/bench/search_bench.py` —— 对独立搜索域的 `GET /api/search`（`UnifiedSearch`）做端到端压测：
+
+- 自动造数：注册带唯一搜索 token 的用户、建好友关系/群聊、通过 WS 发送带 token 的消息；
+- 轮询五类 scope 等待异步索引就绪（未就绪默认中止，可用 `--ignore-ready` 跳过）；
+- 按阶段压测 `all` + `users/friends/conversations/messages/friend_applications`，
+  支持 `--query-mode hot|mixed|miss`、`--paginate` 游标翻页、
+  `--conversation-ratio` 会话过滤比例、`--rps`/`--duration`/`--requests`；
+- 基于 `UserSendPacer` 默认按每用户 90/60s 预限速（对齐 gateway 100/60s 配额，
+  `--user-quota 0` 关闭），避免 429 掩盖搜索延迟；
+- 校验引用-only 契约（无 `users/friends/...` 旧顶级字段、无 `snippet/content/text/title/body`），
+  输出 `latency/json`、hit_rate、avg_hits，并写入 `test-artifacts/<run_id>/{trace.jsonl,summary.md,report.html}`。
+
+```bash
+# 默认 6 个阶段，每阶段 10s
+python dev-tool/bench/search_bench.py --users 20 --duration 10
+
+# 高并发/限定阶段 + 翻页
+python dev-tool/bench/search_bench.py --users 50 --workers 32 \\
+    --stages all,users,messages --duration 30 --rps 200 --paginate \\
+    --output results/search.json
+
+# 热查询 / 空结果专项
+python dev-tool/bench/search_bench.py --users 20 --duration 10 --query-mode hot
+python dev-tool/bench/search_bench.py --users 20 --duration 10 --query-mode miss
+```
+
+Go 微基准（`search.rpc`）：
+
+```bash
+go test ./app/search/rpc/service -run '^$' -bench 'BenchmarkTextCleaner|BenchmarkSearchService' -benchmem
+go test ./app/search/rpc/internal/logic/searchservice -run '^$' -bench BenchmarkUnifiedSearchLogic -benchmem
+# 真实 SQL 路径（需要 aim_search 测试库）
+AIM_TEST_SEARCH_POSTGRES_DSN='postgres://user:password@127.0.0.1:5432/aim_search?sslmode=disable' \\
+  go test ./app/search/rpc/model/dao -run '^$' -bench BenchmarkIntegrationSearchQuery -benchmem
+```
+
 ## 写扩散压测（fanout_bench.py）
 
 `dev-tool/bench/fanout_bench.py` —— 专门测量**纯写扩散推送**下，群规模与并发量到达什么量级时性能明显下降。
@@ -760,6 +799,7 @@ python dev-tool/fixtures/generate_fixtures.py --count 5000   # 自定义数量
 ## 最近变更
 
 ## 最近变更
+- 2026-12-22: 新增聚合搜索压测与基准：`dev-tool/bench/search_bench.py`（自动造数/等索引、分 scope 阶段、热/混合/空查询、游标分页、引用-only 契约校验、每用户配额预限速、三件产物与 JSON 导出）与 `dev-tool/tests/test_search_bench.py`（8 个 unittest）；Go 微基准 `app/search/rpc/service/search_bench_test.go`、`unified_search_logic` 与真实 SQL 路径 `dao/search_bench_test.go`（`AIM_TEST_SEARCH_POSTGRES_DSN`）。
 
 - 2026-12-22: 第八轮压测复跑（详见「第八轮」小节）：修复压测接收端单进程 GIL 瓶颈——`WsClient` 新增 `bench_on_frame` 轻量路径，新增 `testsdk/recvpool.py` 多进程 `ReceiverPool`，`fanout_bench`/`mixed_bench` 新增 `--recv-workers`（0=自动）并输出 `recv_workers`/`measurement_note`。重载 200×16 端到端从 ~20k 提升到 43,660~45,820 投递/s（写扩散）、约 20k 帧/s（游标），与 Tempo 服务端 push 帧速（44.6~46.9k、20.4k）相差约 2%；游标 200×16 可见 p95 15.1s→4.1s。新增 6 个 unittest（85 个通过）。
 - 2026-12-21: 第六轮压测复跑（详见「第六轮」小节）：验证 `push.PartitionMembers` presence 批量化（e347005）后积压是否消除。中负载（群 200×4）端到端改善 12–20%、fanoutpure 200×16 投递 p95 2.67s→2.22s；重载（200×16）与第五轮持平，剩余积压来自 gateway PushConsumer 串行写帧与游标链路归档前置，与 presence 查询无关；全部阶段送达率/可见率 100%。

@@ -433,6 +433,33 @@ python dev-tool/bench/benchmark.py ws-message --users 100 --messages-per-user 10
 | `P99` | 99% 请求延迟低于此值（长尾） |
 | `Error Types` | 错误细分：`api_40400`、`server_ack_40300`、`recv_timeout`、`ConnectionError` 等 |
 
+## 聚合搜索压测命令（search_bench.py）
+
+```bash
+python dev-tool/bench/search_bench.py [--args]
+```
+
+| 参数 | 说明 | 默认 |
+|------|------|------|
+| `--users` | 造数/压测用户数 | 20 |
+| `--stages` | 逗号分隔：`all` + 五个公共 scope | `all,users,friends,conversations,messages,friend_applications` |
+| `--workers` | 并发 worker 数 | `min(users, 32)` |
+| `--duration` / `--requests` | 每阶段时长 / 请求数（二选一） | 10s |
+| `--rps` / `--ramp-up` | 目标 QPS / 爬坡秒数 | 0（不限速） |
+| `--limit` | 每页条数 | 20 |
+| `--query-mode` | `hot` / `mixed` / `miss` | `mixed` |
+| `--paginate` / `--paginate-ratio` | 游标翻页与比例 | 关闭 / 0.3 |
+| `--conversation-ratio` | all/messages 阶段带 `conversation_id` 比例 | 0.5 |
+| `--pairs` / `--messages` | 造数好友对数 / 消息数 | 3 / 20 |
+| `--user-quota` | 每用户 60s 预限速配额（0=关闭） | 90 |
+| `--ready-timeout` / `--ignore-ready` | 等索引超时 / 未就绪仍继续 | 20s / 关闭 |
+| `--max-error` | 阶段允许最大错误率 | 0.01 |
+| `--output` / `--artifacts-root` | JSON 报告 / 产物根目录 | — / `test-artifacts` |
+
+指标除常规 QPS/延迟分位/错误类型外，还包含 `hits_total`、`hit_rate`、`avg_hits_per_request`、
+`paginated_requests`、`has_more_responses`、`contract_violations`；检查项覆盖
+`has_samples`、`error_rate`、`reference_only_contract`。
+
 ## 写扩散压测命令（fanout_bench.py）
 
 ```bash
