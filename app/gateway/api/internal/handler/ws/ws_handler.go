@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/authctx"
+	"github.com/hellopoisonx/aim/app/gateway/api/internal/config"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/httperr"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/svc"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/ws"
@@ -36,6 +37,21 @@ func NewWsHandler(srv *svc.ServiceContext, manager *ws.Manager) *WsHandler {
 	}
 }
 
+// frameBatchConf returns the coalescing limits for a connection that
+// negotiated the aim.batch subprotocol, or a disabled conf for every other
+// client: those drop envelopes as unknown frame types, so they must never
+// receive one.
+func frameBatchConf(ctx context.Context, negotiated string, conf config.WebSocketFrameBatch, identity authctx.Identity) ws.FrameBatchConf {
+	if negotiated != ws.SubprotocolFrameBatch || !conf.Enabled {
+		return ws.FrameBatchConf{}
+	}
+
+	logc.Infof(ctx, "ws frame batching negotiated: user_id=%d device_id=%s max_frames=%d max_bytes=%d",
+		identity.UserID, identity.DeviceID, conf.MaxFrames, conf.MaxBytes)
+
+	return ws.FrameBatchConf{MaxFrames: conf.MaxFrames, MaxBytes: conf.MaxBytes}
+}
+
 // ServeWS upgrades the HTTP connection to WebSocket and handles the session.
 func (h *WsHandler) ServeWS(w http.ResponseWriter, r *http.Request) {
 	authHeader := r.Header.Get("Authorization")
@@ -53,6 +69,11 @@ func (h *WsHandler) ServeWS(w http.ResponseWriter, r *http.Request) {
 	opts := websocket.AcceptOptions{
 		CompressionMode: websocket.CompressionDisabled,
 		OriginPatterns:  h.srv.Config.WebSocket.OriginPatterns,
+	}
+	// Offer aim.batch so a client that unwraps FRAME_TYPE_FRAME_BATCH envelopes
+	// can say so; Accept echoes it back only when the client offered it too.
+	if h.srv.Config.WebSocket.FrameBatch.Enabled {
+		opts.Subprotocols = []string{ws.SubprotocolFrameBatch}
 	}
 
 	conn, err := websocket.Accept(w, r, &opts)
@@ -78,7 +99,7 @@ func (h *WsHandler) ServeWS(w http.ResponseWriter, r *http.Request) {
 	// Inject identity into context for downstream handlers
 	ctx = authctx.WithIdentity(ctx, identity)
 
-	presResult, err := h.manager.Register(ctx, identity, conn, cancel)
+	presResult, err := h.manager.Register(ctx, identity, conn, cancel, ws.WithFrameBatching(frameBatchConf(ctx, conn.Subprotocol(), h.srv.Config.WebSocket.FrameBatch, identity)))
 	if err != nil {
 		logc.Errorf(ctx, "ws register failed: %v", err)
 

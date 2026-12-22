@@ -23,6 +23,9 @@ import {
   decodeServerAckPayload,
   decodeTokenExpiredPayload,
   decodeWsFrame,
+  FRAME_BATCH_SUBPROTOCOL,
+  decodeFrameBatch,
+  type WsFrame,
   encodeClientAckPayload,
   encodeHeartbeatPayload,
   encodeReadReceiptPayload,
@@ -109,7 +112,8 @@ export class AimWsClient {
 
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:"
     const wsUrl = `${protocol}//${window.location.host}/ws`
-    const socket = new WebSocket(wsUrl)
+    // 声明支持并帧：网关回选 aim.batch 后才会发送 FRAME_BATCH 信封，旧网关不回选也不会并帧。
+    const socket = new WebSocket(wsUrl, [FRAME_BATCH_SUBPROTOCOL])
     socket.binaryType = "arraybuffer"
     this.ws = socket
 
@@ -254,6 +258,24 @@ export class AimWsClient {
       return
     }
 
+    if (frame.type === FrameType.FRAME_BATCH) {
+      // 并帧信封：seq 恒为 0，不参与 ACK/pending；内层帧按原顺序逐条分发。
+      let inner: WsFrame[]
+      try {
+        inner = decodeFrameBatch(frame.payload)
+      } catch {
+        return
+      }
+      for (const item of inner) {
+        this.dispatchServerFrame(item)
+      }
+      return
+    }
+
+    this.dispatchServerFrame(frame)
+  }
+
+  private dispatchServerFrame(frame: WsFrame) {
     if (isReplayableServerFrame(frame.type) && frame.seq > 0) {
       this.recordReplaySeq(frame.seq)
       this.sendFrame(

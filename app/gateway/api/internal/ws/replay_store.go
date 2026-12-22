@@ -6,6 +6,8 @@
 package ws
 
 import (
+	"hash/fnv"
+	"strconv"
 	"sync"
 	"time"
 
@@ -48,13 +50,21 @@ type ReplayFrame struct {
 	StoreAt time.Time
 }
 
+// replayShards 是 pending 队列的锁分片数。并帧后各连接的 writerLoop 并行写，
+// 每条写出的可重放帧都要更新 pending 队列，分片让不同连接的更新互不阻塞。
+const replayShards = 32
+
+type replayShard struct {
+	mu sync.Mutex
+}
+
 // ReplayStore 在连接维度维护 pending 队列。
 type ReplayStore struct {
 	l1       *collection.Cache
 	capacity int
 	ttl      time.Duration
 
-	mu sync.Mutex
+	shards [replayShards]replayShard // 按 identity 分片，避免所有 writerLoop 串行抢同一把锁
 }
 
 // ReplayStoreOption customises a ReplayStore at construction.
@@ -118,7 +128,18 @@ func (s *ReplayStore) key(identity authctx.Identity) string {
 	return sharedcache.WsReplayKey(identity.UserID, identity.DeviceID)
 }
 
-// loadLocked 读取当前 identity 的 pending 切片，调用方必须持有 s.mu。
+// shard returns the lock shard guarding identity's pending list. The caller
+// must not hold it when calling loadLocked/storeLocked.
+func (s *ReplayStore) shard(identity authctx.Identity) *replayShard {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(identity.DeviceID))
+	var id [20]byte
+	_, _ = h.Write(strconv.AppendInt(id[:0], identity.UserID, 10))
+
+	return &s.shards[h.Sum32()%replayShards]
+}
+
+// loadLocked 读取当前 identity 的 pending 切片，调用方必须持有 s.shard(identity).mu。
 func (s *ReplayStore) loadLocked(identity authctx.Identity) []ReplayFrame {
 	val, ok := s.l1.Get(s.key(identity))
 	if !ok || val == nil {
@@ -180,8 +201,9 @@ func (s *ReplayStore) Append(identity authctx.Identity, frame *wspb.WsFrame) {
 		return
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	shard := s.shard(identity)
+	shard.mu.Lock()
+	defer shard.mu.Unlock()
 
 	frames := s.loadLocked(identity)
 	frames = append(frames, ReplayFrame{
@@ -198,8 +220,9 @@ func (s *ReplayStore) Ack(identity authctx.Identity, ackSeq int64) {
 		return
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	shard := s.shard(identity)
+	shard.mu.Lock()
+	defer shard.mu.Unlock()
 
 	frames := s.loadLocked(identity)
 	if len(frames) == 0 {
@@ -224,8 +247,9 @@ func (s *ReplayStore) PendingAfter(identity authctx.Identity, lastSeq int64) []*
 		return nil
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	shard := s.shard(identity)
+	shard.mu.Lock()
+	defer shard.mu.Unlock()
 
 	frames := s.loadLocked(identity)
 	frames = s.pruneLocked(frames, time.Now())
@@ -251,8 +275,9 @@ func (s *ReplayStore) Delete(identity authctx.Identity) {
 		return
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	shard := s.shard(identity)
+	shard.mu.Lock()
+	defer shard.mu.Unlock()
 	s.l1.Del(s.key(identity))
 }
 
@@ -261,7 +286,8 @@ func (s *ReplayStore) Len(identity authctx.Identity) int {
 	if s == nil {
 		return 0
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	shard := s.shard(identity)
+	shard.mu.Lock()
+	defer shard.mu.Unlock()
 	return len(s.loadLocked(identity))
 }

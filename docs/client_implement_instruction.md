@@ -581,11 +581,13 @@ Authorization: Bearer <access_token>
 ```
 GET /ws
 Authorization: Bearer <access_token>
+Sec-WebSocket-Protocol: aim.batch   # 可选：声明支持并帧信封
 ```
 
 - **只支持 Protobuf 二进制帧**，不接受 JSON/text frame
 - 鉴权失败时返回 HTTP 401 JSON（不升级）
 - 同一 `(user_id, device_id)` 只能有一个活跃连接，新连接会踢旧连接
+- 只有网关在握手响应中回选了 `aim.batch` 时才会下发 `FRAME_TYPE_FRAME_BATCH` 信封；未声明或旧网关不回选时始终一帧一个消息
 
 ### 4.2 通用帧格式（WsFrame）
 
@@ -611,6 +613,7 @@ message WsFrame {
 - `SERVER_ACK.ack_seq` 匹配被确认的客户端帧 `seq`
 - `ClientAckPayload.ack_seq` 匹配被确认的服务端帧 `seq`
 - 内部 gRPC 推送帧写出前会由 per-connection writer 为 `seq=0` 的待分配帧补齐正数服务端 seq；客户端仍应容忍历史版本或异常实现中的 `seq=0`，可只对 `seq>0` 的帧发送 `FRAME_TYPE_ACK`
+- 并帧信封 `FRAME_TYPE_FRAME_BATCH` 自身 `seq` 恒为 `0`，不参与 ACK / pending；内层每条 `WsFrame` 各自持有服务端 seq，客户端按 `frames` 顺序逐条处理并逐条 ACK，不得对信封本身回 ACK 或计数
 
 ### 4.4 帧类型总览
 
@@ -639,6 +642,7 @@ message WsFrame {
 | `FRAME_TYPE_PUSH_FRIEND_APPLICATION` | 108 | `PushFriendApplicationPayload` | 好友申请通知 |
 | `FRAME_TYPE_PUSH_READ_RECEIPT` | 109 | `PushReadReceiptPayload` | 已读游标更新 |
 | `FRAME_TYPE_PUSH_TIMELINE_CURSOR` | 110 | `PushTimelineCursorPayload` | 大群时间线游标，客户端按游标拉取正文 |
+| `FRAME_TYPE_FRAME_BATCH` | 111 | `FrameBatch` | 并帧信封：`repeated WsFrame frames`，仅协商 `aim.batch` 后出现 |
 
 ---
 

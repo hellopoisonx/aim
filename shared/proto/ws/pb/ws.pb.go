@@ -43,6 +43,7 @@ const (
 	FrameType_FRAME_TYPE_PUSH_FRIEND_APPLICATION FrameType = 108 // 推送好友申请
 	FrameType_FRAME_TYPE_PUSH_READ_RECEIPT       FrameType = 109 // 推送已读回执更新
 	FrameType_FRAME_TYPE_PUSH_TIMELINE_CURSOR    FrameType = 110 // 大群：时间线有新消息，客户端按游标拉取正文
+	FrameType_FRAME_TYPE_FRAME_BATCH             FrameType = 111 // 并帧信封：payload 为 FrameBatch，内含多条完整 WsFrame
 )
 
 // Enum value maps for FrameType.
@@ -65,6 +66,7 @@ var (
 		108: "FRAME_TYPE_PUSH_FRIEND_APPLICATION",
 		109: "FRAME_TYPE_PUSH_READ_RECEIPT",
 		110: "FRAME_TYPE_PUSH_TIMELINE_CURSOR",
+		111: "FRAME_TYPE_FRAME_BATCH",
 	}
 	FrameType_value = map[string]int32{
 		"FRAME_TYPE_UNSPECIFIED":             0,
@@ -84,6 +86,7 @@ var (
 		"FRAME_TYPE_PUSH_FRIEND_APPLICATION": 108,
 		"FRAME_TYPE_PUSH_READ_RECEIPT":       109,
 		"FRAME_TYPE_PUSH_TIMELINE_CURSOR":    110,
+		"FRAME_TYPE_FRAME_BATCH":             111,
 	}
 )
 
@@ -1397,6 +1400,58 @@ func (x *ServerAckPayload) GetMessageId() int64 {
 	return 0
 }
 
+// FrameBatch — 网关 → 客户端的并帧信封。
+//
+// 网关在 WebSocket 子协议协商为 "aim.batch" 的连接上，把写队列里同时就绪的
+// 多条服务端帧合并进一个 WebSocket 消息以减少 syscall 与客户端事件循环开销。
+// 内层每条 WsFrame 与未并帧时完全一致：各自持有独立的 seq / trace_id / payload，
+// 客户端必须按顺序逐条处理，ACK、pending、心跳重放等语义都以内层帧为单位。
+// 信封帧自身的 seq 恒为 0，不参与 ACK / pending / 重放，客户端不得对其计数。
+// 只做机会性合并：不加人为延迟，队列里只有一帧时仍按普通单帧写出。
+type FrameBatch struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Frames        []*WsFrame             `protobuf:"bytes,1,rep,name=frames,proto3" json:"frames,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FrameBatch) Reset() {
+	*x = FrameBatch{}
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FrameBatch) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FrameBatch) ProtoMessage() {}
+
+func (x *FrameBatch) ProtoReflect() protoreflect.Message {
+	mi := &file_shared_proto_ws_ws_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FrameBatch.ProtoReflect.Descriptor instead.
+func (*FrameBatch) Descriptor() ([]byte, []int) {
+	return file_shared_proto_ws_ws_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *FrameBatch) GetFrames() []*WsFrame {
+	if x != nil {
+		return x.Frames
+	}
+	return nil
+}
+
 var File_shared_proto_ws_ws_proto protoreflect.FileDescriptor
 
 const file_shared_proto_ws_ws_proto_rawDesc = "" +
@@ -1502,7 +1557,10 @@ const file_shared_proto_ws_ws_proto_rawDesc = "" +
 	"\x03msg\x18\x04 \x01(\tR\x03msg\x12%\n" +
 	"\x06status\x18\x05 \x01(\x0e2\r.ws.AckStatusR\x06status\x12\x1d\n" +
 	"\n" +
-	"message_id\x18\x06 \x01(\x03R\tmessageId*\x84\x04\n" +
+	"message_id\x18\x06 \x01(\x03R\tmessageId\"1\n" +
+	"\n" +
+	"FrameBatch\x12#\n" +
+	"\x06frames\x18\x01 \x03(\v2\v.ws.WsFrameR\x06frames*\xa0\x04\n" +
 	"\tFrameType\x12\x1a\n" +
 	"\x16FRAME_TYPE_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17FRAME_TYPE_SEND_MESSAGE\x10\x01\x12\x18\n" +
@@ -1520,7 +1578,8 @@ const file_shared_proto_ws_ws_proto_rawDesc = "" +
 	"\x18FRAME_TYPE_TOKEN_EXPIRED\x10k\x12&\n" +
 	"\"FRAME_TYPE_PUSH_FRIEND_APPLICATION\x10l\x12 \n" +
 	"\x1cFRAME_TYPE_PUSH_READ_RECEIPT\x10m\x12#\n" +
-	"\x1fFRAME_TYPE_PUSH_TIMELINE_CURSOR\x10n*s\n" +
+	"\x1fFRAME_TYPE_PUSH_TIMELINE_CURSOR\x10n\x12\x1a\n" +
+	"\x16FRAME_TYPE_FRAME_BATCH\x10o*s\n" +
 	"\tAckStatus\x12\x1a\n" +
 	"\x16ACK_STATUS_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13ACK_STATUS_ACCEPTED\x10\x01\x12\x17\n" +
@@ -1540,7 +1599,7 @@ func file_shared_proto_ws_ws_proto_rawDescGZIP() []byte {
 }
 
 var file_shared_proto_ws_ws_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_shared_proto_ws_ws_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
+var file_shared_proto_ws_ws_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
 var file_shared_proto_ws_ws_proto_goTypes = []any{
 	(FrameType)(0),                       // 0: ws.FrameType
 	(AckStatus)(0),                       // 1: ws.AckStatus
@@ -1562,16 +1621,18 @@ var file_shared_proto_ws_ws_proto_goTypes = []any{
 	(*ReconnectPayload)(nil),             // 17: ws.ReconnectPayload
 	(*TokenExpiredPayload)(nil),          // 18: ws.TokenExpiredPayload
 	(*ServerAckPayload)(nil),             // 19: ws.ServerAckPayload
+	(*FrameBatch)(nil),                   // 20: ws.FrameBatch
 }
 var file_shared_proto_ws_ws_proto_depIdxs = []int32{
 	0, // 0: ws.WsFrame.type:type_name -> ws.FrameType
 	9, // 1: ws.PushMessagePayload.sender_info:type_name -> ws.SenderInfo
 	1, // 2: ws.ServerAckPayload.status:type_name -> ws.AckStatus
-	3, // [3:3] is the sub-list for method output_type
-	3, // [3:3] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	2, // 3: ws.FrameBatch.frames:type_name -> ws.WsFrame
+	4, // [4:4] is the sub-list for method output_type
+	4, // [4:4] is the sub-list for method input_type
+	4, // [4:4] is the sub-list for extension type_name
+	4, // [4:4] is the sub-list for extension extendee
+	0, // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_shared_proto_ws_ws_proto_init() }
@@ -1585,7 +1646,7 @@ func file_shared_proto_ws_ws_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_shared_proto_ws_ws_proto_rawDesc), len(file_shared_proto_ws_ws_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   18,
+			NumMessages:   19,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

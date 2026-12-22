@@ -133,8 +133,11 @@ FRAME_TYPES = {
     "PUSH_FRIEND_APPLICATION": ws_pb2.FRAME_TYPE_PUSH_FRIEND_APPLICATION,
     "PUSH_READ_RECEIPT": ws_pb2.FRAME_TYPE_PUSH_READ_RECEIPT,
     "PUSH_TIMELINE_CURSOR": ws_pb2.FRAME_TYPE_PUSH_TIMELINE_CURSOR,
+    "FRAME_BATCH": ws_pb2.FRAME_TYPE_FRAME_BATCH,
 }
 
+# WebSocket 子协议：声明客户端会解包 FRAME_TYPE_FRAME_BATCH 信封；网关回选后才会并帧。
+FRAME_BATCH_SUBPROTOCOL = "aim.batch"
 FRAME_TYPE_NAMES = {v: k for k, v in FRAME_TYPES.items()}
 
 REPLAYABLE_PUSH_TYPES = {
@@ -596,6 +599,8 @@ class WSClient:
         self._seq_lock = threading.RLock()
         # 客户端已连续处理的最大白名单 pending 推送 seq；自动心跳会作为 HeartbeatPayload.last_seq 上报。
         self._last_pending_seq = 0
+        # 收到的 FRAME_TYPE_FRAME_BATCH 信封数；内层帧按单帧处理。
+        self.batch_count = 0
 
     def _next_seq(self) -> int:
         with self._seq_lock:
@@ -630,6 +635,7 @@ class WSClient:
             on_message=self._on_message,
             on_error=self._on_error,
             on_close=self._on_close,
+            subprotocols=[FRAME_BATCH_SUBPROTOCOL],
         )
         # Run in background thread
         connect_timeout = 15.0
@@ -744,6 +750,29 @@ class WSClient:
         try:
             frame = ws_pb2.WsFrame()
             frame.ParseFromString(data)
+        except Exception as e:
+            if VERBOSE:
+                _ws_debug_print(f"  ✗ Decode error: {e}")
+            return
+
+        if frame.type == ws_pb2.FRAME_TYPE_FRAME_BATCH:
+            # 并帧信封：seq 恒为 0，不参与 pending/ACK；内层帧按原顺序逐条处理。
+            self.batch_count += 1
+            batch = ws_pb2.FrameBatch()
+            try:
+                batch.ParseFromString(frame.payload)
+            except Exception as e:
+                if VERBOSE:
+                    _ws_debug_print(f"  ✗ Decode error: {e}")
+                return
+            for inner in batch.frames:
+                self._handle_frame(inner)
+            return
+
+        self._handle_frame(frame)
+
+    def _handle_frame(self, frame):
+        try:
             ftype = FRAME_TYPE_NAMES.get(frame.type, f"UNKNOWN({frame.type})")
             payload = self._decode_payload(frame)
             self._mark_replayable_frame_processed(frame)
@@ -756,7 +785,6 @@ class WSClient:
         except Exception as e:
             if VERBOSE:
                 _ws_debug_print(f"  ✗ Decode error: {e}")
-
     def _on_error(self, ws, error):
         self._error = str(error)
         if VERBOSE:

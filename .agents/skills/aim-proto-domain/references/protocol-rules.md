@@ -59,6 +59,12 @@ shared/proto/
 - 网关帧 span 统一带 `ws.connection_id`（连接级稳定 id）、`ws.client_seq`、`ws.client_trace_id`、`ws.ref_trace_id`，用于按连接聚合长连接上的所有帧；`ws.write_frame` 带 `ws.frame_seq` 及推送 payload 身份（`ws.message_id` / `ws.client_msg_id` / `ws.conversation_id`），`ws.handle_client_ack` 带 `ws.ack_seq` 与写帧 span 的 `ws.frame_seq` 对应。
 - 不要用 `trace_id` 字段替代 `WsFrame.seq` / `client_msg_id` 做业务幂等或 ACK 关联。
 
+### 并帧信封与子协议
+- `FRAME_TYPE_FRAME_BATCH (111)`（网关 → 客户端，高编号区间只追加不复用）payload 为 `FrameBatch{ repeated WsFrame frames = 1 }`。
+- 仅在客户端 `/ws` 握手提供 `Sec-WebSocket-Protocol: aim.batch` 且网关回选该子协议时下发；未协商连接永远一帧一个消息（会丢弃未知帧类型，不能给他们发信封）。
+- 信封自身 `seq=0`、无 `trace_id`，不参与 ACK/pending/重放；内层每条 `WsFrame` 与普通服务端帧完全一致，各自持有 `seq`/`trace_id`/payload，客户端按 `frames` 顺序逐条处理。
+- 若要在信封上加字段，只能追加新字段号；不要把信封做成承载业务语义的聚合帧（例如压缩或合并 payload）。
+
 ### 向后兼容规则
 
 - 服务端 `PushPresence` 收到 `target_user_id == 0` 时，自动回退到 `user_id` 寻址连接，保证旧版 caller（未设置 `target_user_id` 的 core 部署）行为不变。

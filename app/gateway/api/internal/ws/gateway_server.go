@@ -23,13 +23,73 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-const connectionWriteQueueSize = 64
+const (
+	// SubprotocolFrameBatch is the WebSocket subprotocol a client offers to
+	// declare that it unwraps FRAME_TYPE_FRAME_BATCH envelopes. Connections
+	// that do not negotiate it always receive one frame per message.
+	SubprotocolFrameBatch = "aim.batch"
 
-var errConnectionWriterClosed = errors.New("connection writer closed")
+	connectionWriteQueueSize = 64
+	// connectionWriteTimeout bounds one socket write.
+	connectionWriteTimeout = 5 * time.Second
 
+	tracerName = "github.com/hellopoisonx/aim/app/gateway/api"
+)
+
+var (
+	errConnectionWriterClosed = errors.New("connection writer closed")
+	errWriteQueueFull         = errors.New("connection write queue full")
+
+	// enqueueTimeout bounds how long a fan-out waits for a connection's write
+	// queue to make room before that connection is counted as failed. A var
+	// so tests can shorten it.
+	enqueueTimeout = 2 * time.Second
+)
+
+// FrameBatchConf bounds opportunistic frame coalescing on one connection.
+type FrameBatchConf struct {
+	// MaxFrames is the largest number of frames coalesced into one message.
+	MaxFrames int
+	// MaxBytes caps the encoded envelope size. It must stay below what
+	// clients accept as one message (coder/websocket defaults to 32 KiB).
+	MaxBytes int
+}
+
+// Enabled reports whether the connection coalesces queued frames. Only a
+// client that negotiated SubprotocolFrameBatch gets an enabled conf.
+func (c FrameBatchConf) Enabled() bool {
+	return c.MaxFrames > 1 && c.MaxBytes > 0
+}
+
+// FrameBatchConf returns the coalescing limits of the connection.
+func (c *Connection) FrameBatchConf() FrameBatchConf {
+	if c == nil {
+		return FrameBatchConf{}
+	}
+
+	return c.batchConf
+}
+
+// RegisterOption customises a Connection at Register time.
+type RegisterOption func(*Connection)
+
+// WithFrameBatching lets the connection writer coalesce queued frames into
+// FRAME_TYPE_FRAME_BATCH envelopes. A disabled conf keeps one frame per
+// message; only clients that negotiated SubprotocolFrameBatch may be given
+// an enabled conf, since other clients drop envelopes as unknown frames.
+func WithFrameBatching(conf FrameBatchConf) RegisterOption {
+	return func(c *Connection) {
+		if conf.Enabled() {
+			c.batchConf = conf
+		}
+	}
+}
+
+// writeRequest is one frame queued for the connection writer.
 type writeRequest struct {
 	ctx        context.Context
 	frame      *wspb.WsFrame
+	spanAttrs  []attribute.KeyValue
 	result     chan error
 	skipReplay bool // 重放路径的帧不再进 pending 队列
 }
@@ -43,6 +103,14 @@ func (r writeRequest) complete(err error) {
 	case r.result <- err:
 	default:
 	}
+}
+
+// preparedWrite is a dequeued request with its seq assigned and its
+// ws.write_frame span open, ready to be written.
+type preparedWrite struct {
+	req   writeRequest
+	frame *wspb.WsFrame
+	span  trace.Span
 }
 
 func newConnection(identity authctx.Identity, conn *websocket.Conn, cancel context.CancelFunc, lastSeen int64) *Connection {
@@ -90,6 +158,9 @@ func (c *Connection) stopWriter() {
 	})
 }
 
+// writerLoop is the only WebSocket writer of the connection. It takes one
+// queued frame and writes it together with whatever else is already queued
+// when the client negotiated frame batching.
 func (c *Connection) writerLoop(ctx context.Context) {
 	defer close(c.writerDone)
 
@@ -102,13 +173,113 @@ func (c *Connection) writerLoop(ctx context.Context) {
 			c.failPendingWrites(errConnectionWriterClosed)
 			return
 		case req := <-c.writeCh:
-			err := c.writeQueuedFrame(req.ctx, req.frame)
-			if err == nil && !req.skipReplay {
-				c.recordReplay(req.frame)
-			}
-			req.complete(err)
+			c.flush(req)
 		}
 	}
+}
+
+// flush writes first and, when the client negotiated aim.batch, every frame
+// already queued behind it, as one WebSocket message. It never waits for more
+// frames: coalescing is opportunistic, so an idle connection still gets each
+// frame out immediately.
+func (c *Connection) flush(first writeRequest) {
+	batch := []writeRequest{first}
+	if c.batchConf.Enabled() {
+		batch = c.drainQueued(batch)
+	}
+
+	prepared := make([]preparedWrite, 0, len(batch))
+	for _, req := range batch {
+		prepared = append(prepared, c.prepare(req, len(batch)))
+	}
+
+	var err error
+	if len(prepared) == 1 {
+		err = c.writeEncoded(prepared[0].req.ctx, prepared[0].frame)
+	} else {
+		err = c.writeEnvelope(prepared[0].req.ctx, prepared)
+	}
+
+	for _, p := range prepared {
+		c.finish(p, err)
+	}
+}
+
+// drainQueued appends every request already waiting in the channel, up to the
+// batch limits. It never blocks.
+func (c *Connection) drainQueued(batch []writeRequest) []writeRequest {
+	size := frameSize(batch[0].frame)
+	for len(batch) < c.batchConf.MaxFrames && size < c.batchConf.MaxBytes {
+		select {
+		case req := <-c.writeCh:
+			batch = append(batch, req)
+			size += frameSize(req.frame)
+		default:
+			return batch
+		}
+	}
+
+	return batch
+}
+
+// frameSize estimates the encoded size of frame for batch accounting.
+func frameSize(frame *wspb.WsFrame) int {
+	const header = 32
+	return header + len(frame.GetPayload()) + len(frame.GetTraceId()) + len(frame.GetTraceparent()) +
+		len(frame.GetTracestate()) + len(frame.GetRefTraceId())
+}
+
+// prepare assigns the connection's server seq, stamps the trace id and opens
+// the ws.write_frame span. The span starts at the write rather than at
+// enqueue, so its duration is the socket write and not the queue wait.
+func (c *Connection) prepare(req writeRequest, batchSize int) preparedWrite {
+	frame := req.frame
+	if frame.GetSeq() == 0 {
+		frame.Seq = c.nextServerSeq()
+	}
+
+	StampTraceID(req.ctx, frame)
+
+	attrs := make([]attribute.KeyValue, 0, len(req.spanAttrs)+4)
+	for _, attr := range req.spanAttrs {
+		// The writer owns these two keys; drop caller copies so a span never
+		// carries the same key twice.
+		if attr.Key == "ws.frame_type" || attr.Key == "ws.connection_id" {
+			continue
+		}
+		attrs = append(attrs, attr)
+	}
+
+	attrs = append(attrs,
+		attribute.String("ws.frame_type", frame.GetType().String()),
+		attribute.String("ws.connection_id", c.ID),
+		attribute.Int64("ws.frame_seq", frame.GetSeq()),
+		attribute.Int("ws.batch_size", batchSize),
+	)
+
+	_, span := otel.Tracer(tracerName).Start(req.ctx, "ws.write_frame",
+		trace.WithAttributes(attrs...),
+		trace.WithSpanKind(trace.SpanKindInternal),
+	)
+
+	return preparedWrite{req: req, frame: frame, span: span}
+}
+
+// finish closes the write of p: the span ends, a written replayable frame
+// joins the pending queue, and the enqueueing caller learns the outcome.
+func (c *Connection) finish(p preparedWrite, err error) {
+	if err != nil {
+		p.span.RecordError(err)
+		p.span.SetStatus(otelcodes.Error, err.Error())
+	}
+
+	p.span.End()
+
+	if err == nil && !p.req.skipReplay {
+		c.recordReplay(p.frame)
+	}
+
+	p.req.complete(err)
 }
 
 func (c *Connection) failPendingWrites(err error) {
@@ -128,13 +299,48 @@ func (c *Connection) recordReplay(frame *wspb.WsFrame) {
 	if c == nil || c.replay == nil || frame == nil {
 		return
 	}
+
 	if !IsReplayable(frame.GetType()) {
 		return
 	}
+
 	c.replay.Append(c.Identity, frame)
 }
 
-func (c *Connection) writeQueuedFrame(ctx context.Context, frame *wspb.WsFrame) error {
+// writeEncoded writes one prepared frame to the socket.
+func (c *Connection) writeEncoded(ctx context.Context, frame *wspb.WsFrame) error {
+	data, err := EncodeFrame(frame)
+	if err != nil {
+		return fmt.Errorf("encode frame: %w", err)
+	}
+
+	return c.write(ctx, data)
+}
+
+// writeEnvelope wraps the prepared frames in one FRAME_TYPE_FRAME_BATCH
+// message and writes it. The envelope carries seq 0 and no trace id: it is
+// transport only, and every inner frame keeps its own seq and trace id so
+// ACK, pending and replay stay per frame.
+func (c *Connection) writeEnvelope(ctx context.Context, prepared []preparedWrite) error {
+	envelope := &wspb.FrameBatch{}
+	for _, p := range prepared {
+		envelope.Frames = append(envelope.Frames, p.frame)
+	}
+
+	payloadBytes, err := EncodePayload(envelope)
+	if err != nil {
+		return fmt.Errorf("encode frame batch: %w", err)
+	}
+
+	data, err := EncodeFrame(BuildFrame(wspb.FrameType_FRAME_TYPE_FRAME_BATCH, 0, payloadBytes))
+	if err != nil {
+		return fmt.Errorf("encode frame batch: %w", err)
+	}
+
+	return c.write(ctx, data)
+}
+
+func (c *Connection) write(ctx context.Context, data []byte) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -149,26 +355,197 @@ func (c *Connection) writeQueuedFrame(ctx context.Context, frame *wspb.WsFrame) 
 		return fmt.Errorf("connection is nil")
 	}
 
-	if frame.GetSeq() == 0 {
-		frame.Seq = c.nextServerSeq()
-		// 服务端 seq 只有写出前才由 writer goroutine 分配，这里补写到调用方的
-		// ws.write_frame span，便于用客户端 ACK 的 ws.ack_seq 反查对应帧来源。
-		if span := trace.SpanFromContext(ctx); span.IsRecording() {
-			span.SetAttributes(attribute.Int64("ws.frame_seq", frame.Seq))
-		}
-	}
-
-	StampTraceID(ctx, frame)
-
-	data, err := EncodeFrame(frame)
-	if err != nil {
-		return fmt.Errorf("encode frame: %w", err)
-	}
-
-	writeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	writeCtx, cancel := context.WithTimeout(ctx, connectionWriteTimeout)
 	defer cancel()
 
 	return c.Conn.Write(writeCtx, websocket.MessageBinary, data)
+}
+
+// PendingWrite is one frame queued on a connection whose socket write may
+// still be in flight.
+type PendingWrite struct {
+	conn   *Connection
+	result <-chan error
+}
+
+// Wait returns the write outcome: nil on success, the write error on failure,
+// a ctx error when the caller stops waiting, or errConnectionWriterClosed
+// when the connection went away before the frame was written. Frames still in
+// flight keep being written by the connection writer after Wait returns.
+func (p PendingWrite) Wait(ctx context.Context) error {
+	select {
+	case err := <-p.result:
+		return err
+	default:
+	}
+
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-p.conn.writerDone:
+		return errConnectionWriterClosed
+	case <-p.conn.writerStop:
+		return errConnectionWriterClosed
+	case err := <-p.result:
+		return err
+	}
+}
+
+// PendingWrites is the set of writes one fan-out queued. The caller waits for
+// all of them at once, so the connection writers run in parallel instead of
+// one after another.
+type PendingWrites struct {
+	items []PendingWrite
+
+	enqueueFailed int32
+	enqueueErr    error
+}
+
+func (p *PendingWrites) Add(w PendingWrite) {
+	if p != nil {
+		p.items = append(p.items, w)
+	}
+}
+
+// RecordEnqueueError accounts a frame that never reached a connection queue.
+func (p *PendingWrites) RecordEnqueueError(err error) {
+	if p != nil && err != nil {
+		p.enqueueFailed++
+		p.enqueueErr = err
+	}
+}
+
+// Len is the number of frames the fan-out attempted, queued or not.
+func (p *PendingWrites) Len() int {
+	if p == nil {
+		return 0
+	}
+
+	return len(p.items) + int(p.enqueueFailed)
+}
+
+// Wait blocks until every queued write has finished or ctx is done. written
+// and failed count finished writes (failed includes frames that never got
+// queued); inflight counts writes still unfinished when ctx ended. lastErr is
+// the last write error and is nil when nothing failed.
+func (p *PendingWrites) Wait(ctx context.Context, op string) (written, failed, inflight int32, lastErr error) {
+	if p == nil {
+		return 0, 0, 0, nil
+	}
+
+	failed, lastErr = p.enqueueFailed, p.enqueueErr
+
+	for i, w := range p.items {
+		err := w.Wait(ctx)
+		// A done ctx means the caller stopped waiting, whatever the write
+		// itself did; those frames stay with the connection writers.
+		if ctx.Err() != nil {
+			inflight = int32(len(p.items) - i) //nolint:gosec // bounded by a single fan-out's queue size
+
+			return written, failed, inflight, lastErr
+		}
+
+		if err == nil {
+			written++
+
+			continue
+		}
+
+		failed++
+		lastErr = err
+		logc.Errorf(ctx, "%s: failed to write to user_id=%d device_id=%s: %v",
+			op, w.conn.Identity.UserID, w.conn.Identity.DeviceID, err)
+	}
+
+	return written, failed, inflight, lastErr
+}
+
+// enqueueFrame queues frame for the connection writer without waiting for the
+// socket write. The frame is copied per connection (seq and trace id are
+// assigned by the writer on its own copy) but the payload bytes are shared,
+// so a fan-out encodes once and hands the same frame to every recipient.
+func (c *Connection) enqueueFrame(ctx context.Context, frame *wspb.WsFrame, attrs []attribute.KeyValue, skipReplay bool) (PendingWrite, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	if c.Conn == nil {
+		return PendingWrite{}, fmt.Errorf("connection is nil")
+	}
+
+	if frame == nil {
+		return PendingWrite{}, fmt.Errorf("frame is nil")
+	}
+
+	req := writeRequest{
+		ctx:        ctx,
+		frame:      shallowCopyFrame(frame),
+		spanAttrs:  attrs,
+		result:     make(chan error, 1),
+		skipReplay: skipReplay,
+	}
+
+	if c.writeCh == nil {
+		// No writer goroutine: write inline so the frame still gets its seq
+		// and span.
+		p := c.prepare(req, 1)
+		err := c.writeEncoded(ctx, req.frame)
+		c.finish(p, err)
+
+		return PendingWrite{conn: c, result: req.result}, nil
+	}
+
+	// A gone writer reports here instead of leaving the frame in a queue
+	// nobody drains.
+	select {
+	case <-c.writerDone:
+		return PendingWrite{}, errConnectionWriterClosed
+	case <-c.writerStop:
+		return PendingWrite{}, errConnectionWriterClosed
+	default:
+	}
+
+	// Fast path: the writer keeps up, the frame goes straight in.
+	select {
+	case c.writeCh <- req:
+		return PendingWrite{conn: c, result: req.result}, nil
+	default:
+	}
+
+	// The queue is full: wait a bounded time for the writer to drain it, so a
+	// slow client fails its own frame instead of stalling the whole fan-out.
+	timer := time.NewTimer(enqueueTimeout)
+	defer timer.Stop()
+
+	select {
+	case <-ctx.Done():
+		return PendingWrite{}, ctx.Err()
+	case <-c.writerDone:
+		return PendingWrite{}, errConnectionWriterClosed
+	case <-c.writerStop:
+		return PendingWrite{}, errConnectionWriterClosed
+	case <-timer.C:
+		return PendingWrite{}, errWriteQueueFull
+	case c.writeCh <- req:
+	}
+
+	return PendingWrite{conn: c, result: req.result}, nil
+}
+
+// shallowCopyFrame returns a per-connection copy of frame that shares the
+// payload bytes. The writer sets Seq and TraceId on its own copy; the payload
+// is never mutated, so every recipient can point at the same bytes.
+func shallowCopyFrame(frame *wspb.WsFrame) *wspb.WsFrame {
+	return &wspb.WsFrame{
+		Type:        frame.GetType(),
+		Seq:         frame.GetSeq(),
+		Payload:     frame.GetPayload(),
+		Timestamp:   frame.GetTimestamp(),
+		Traceparent: frame.GetTraceparent(),
+		Tracestate:  frame.GetTracestate(),
+		TraceId:     frame.GetTraceId(),
+		RefTraceId:  frame.GetRefTraceId(),
+	}
 }
 
 // GatewayServer implements the GatewayServiceServer interface.
@@ -187,14 +564,12 @@ func NewGatewayServer(manager *Manager) *GatewayServer {
 	}
 }
 
-// writeEach runs write against every connection, skipping those for which skip
-// returns true. Failures are logged and stay per-connection: the last one is
-// returned so each caller keeps its own success/failure response shape.
-func writeEach(ctx context.Context, op string, connections []*Connection, skip func(*Connection) bool, write func(context.Context, *Connection) error) (int32, error) {
-	var (
-		written  int32
-		writeErr error
-	)
+// enqueueEach queues frame for every connection, skipping those for which
+// skip returns true. Encode once, share the payload, and let every connection
+// writer run in parallel; the caller waits on pending afterwards. A
+// connection whose queue stays full for enqueueTimeout is counted as failed
+// and the fan-out moves on.
+func (s *GatewayServer) enqueueEach(ctx context.Context, op string, connections []*Connection, frame *wspb.WsFrame, attrs []attribute.KeyValue, skip func(*Connection) bool, pending *PendingWrites) {
 
 	for _, conn := range connections {
 		if skip != nil && skip(conn) {
@@ -202,23 +577,69 @@ func writeEach(ctx context.Context, op string, connections []*Connection, skip f
 			continue
 		}
 
-		if err := write(ctx, conn); err != nil {
-			logc.Errorf(ctx, "%s: failed to write to user_id=%d device_id=%s: %v",
+		write, err := conn.enqueueFrame(ctx, frame, attrs, false)
+		if err != nil {
+			logc.Errorf(ctx, "%s: failed to queue frame for user_id=%d device_id=%s: %v",
 				op, conn.Identity.UserID, conn.Identity.DeviceID, err)
-			writeErr = err
+			pending.RecordEnqueueError(err)
+
 			continue
 		}
 
-		written++
+		pending.Add(write)
 	}
-
-	return written, writeErr
 }
 
+// await waits for the writes in pending and applies the delivery policy: a
+// delivery is a failure only when every attempted write failed. Partial
+// failures stay per-connection, because retrying would duplicate frames on
+// the devices that already received the payload, and having no local
+// connection is not a failure at all. timeout > 0 bounds the wait; writes
+// still in flight then are left to the connection writers and reported.
+func (s *GatewayServer) await(ctx context.Context, op string, pending *PendingWrites, timeout time.Duration) (written, inflight int32, err error) {
+	waitCtx := ctx
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		waitCtx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+
+	written, failed, inflight, lastErr := pending.Wait(waitCtx, op)
+	if inflight > 0 {
+		logc.Alert(ctx, fmt.Sprintf("%s: %d of %d writes still in flight after %v, leaving them to the connection writers", op, inflight, pending.Len(), timeout))
+	}
+
+	if failed > 0 {
+		logc.Errorf(ctx, "%s: %d of %d writes failed (last error: %v)", op, failed, pending.Len(), lastErr)
+	}
+
+	if err := deliveryError(written, lastErr); err != nil {
+		return 0, inflight, err
+	}
+
+	return written, inflight, nil
+}
+
+// Await waits for the writes a fan-out queued into pending and applies the
+// delivery policy (see await). It is the wait half of EnqueueLocal*; the
+// push consumer queues a whole batch before calling it once.
+func (s *GatewayServer) Await(ctx context.Context, op string, pending *PendingWrites, timeout time.Duration) (written, inflight int32, err error) {
+	return s.await(ctx, op, pending, timeout)
+}
+
+// pushTo queues payload as frameType for every connection and waits for all
+// of the writes at once.
 func (s *GatewayServer) pushTo(ctx context.Context, op string, connections []*Connection, frameType wspb.FrameType, payload proto.Message, skip func(*Connection) bool) (int32, error) {
-	return writeEach(ctx, op, connections, skip, func(ctx context.Context, conn *Connection) error {
-		return conn.WriteFrame(ctx, frameType, payload)
-	})
+	payloadBytes, err := EncodePayload(payload)
+	if err != nil {
+		return 0, fmt.Errorf("encode payload: %w", err)
+	}
+
+	var pending PendingWrites
+	s.enqueueEach(ctx, op, connections, BuildFrame(frameType, 0, payloadBytes), payloadSpanAttributes(payload), skip, &pending)
+	written, _, err := s.await(ctx, op, &pending, 0)
+
+	return written, err
 }
 
 // deliveryError keeps the retry decision in one place: a delivery is a failure
@@ -240,7 +661,7 @@ func (s *GatewayServer) deliver(ctx context.Context, op string, connections []*C
 	}
 
 	written, err := s.pushTo(ctx, op, connections, frameType, payload, skip)
-	if err := deliveryError(written, err); err != nil {
+	if err != nil {
 		return 0, err
 	}
 
@@ -273,43 +694,61 @@ func (s *GatewayServer) PushMessage(ctx context.Context, req *pb.PushMessageReq)
 // DeliverLocal pushes a single-target message to the connections this node
 // holds for req.TargetUserId, with the same retry policy as deliver.
 func (s *GatewayServer) DeliverLocal(ctx context.Context, req *pb.PushMessageReq) error {
-	// When core fans out a message back to the sender for multi-device sync, skip
-	// only the original source device; the user's other devices still get it.
-	_, err := s.deliver(ctx, "PushMessage", s.manager.GetByUserID(req.TargetUserId),
-		wspb.FrameType_FRAME_TYPE_PUSH_MESSAGE, pushMessagePayload(req), func(conn *Connection) bool {
-			return skipsSource(req.SenderId, req.GetSourceDeviceId(), conn)
-		})
+	var pending PendingWrites
+	if err := s.EnqueueLocal(ctx, req, &pending); err != nil {
+		return err
+	}
+
+	_, _, err := s.await(ctx, "PushMessage", &pending, 0)
 
 	return err
+}
+
+// EnqueueLocal queues req for the target user's local connections and hands
+// the in-flight writes to pending; call Await to collect the outcome. When
+// core fans out a message back to the sender for multi-device sync, only the
+// original source device is skipped; the user's other devices still get it.
+func (s *GatewayServer) EnqueueLocal(ctx context.Context, req *pb.PushMessageReq, pending *PendingWrites) error {
+	payloadBytes, err := EncodePayload(pushMessagePayload(req))
+	if err != nil {
+		return fmt.Errorf("encode push payload: %w", err)
+	}
+
+	attrs := payloadSpanAttributes(pushMessagePayload(req))
+	skip := func(conn *Connection) bool { return skipsSource(req.SenderId, req.GetSourceDeviceId(), conn) }
+	s.enqueueEach(ctx, "PushMessage", s.manager.GetByUserID(req.TargetUserId), BuildFrame(wspb.FrameType_FRAME_TYPE_PUSH_MESSAGE, 0, payloadBytes), attrs, skip, pending)
+
+	return nil
 }
 
 // DeliverLocalMembers fans one conversation event out to the members this node
 // holds connections for, encoding the frame once for every member. It follows
 // deliver's retry policy.
 func (s *GatewayServer) DeliverLocalMembers(ctx context.Context, base *pb.PushMessageReq, memberIDs []int64) error {
+	var pending PendingWrites
+	if err := s.EnqueueLocalMembers(ctx, base, memberIDs, &pending); err != nil {
+		return err
+	}
+
+	_, _, err := s.await(ctx, "PushMessage", &pending, 0)
+
+	return err
+}
+
+// EnqueueLocalMembers queues base for every local connection of memberIDs and
+// hands the in-flight writes to pending. The connections are looked up in one
+// pass and every writer runs in parallel; call Await to collect the outcome.
+func (s *GatewayServer) EnqueueLocalMembers(ctx context.Context, base *pb.PushMessageReq, memberIDs []int64, pending *PendingWrites) error {
 	payloadBytes, err := EncodePayload(pushMessagePayload(base))
 	if err != nil {
 		return fmt.Errorf("encode push payload: %w", err)
 	}
 
-	frame := BuildFrame(wspb.FrameType_FRAME_TYPE_PUSH_MESSAGE, 0, payloadBytes)
 	attrs := payloadSpanAttributes(pushMessagePayload(base))
 	skip := func(conn *Connection) bool { return skipsSource(base.SenderId, base.GetSourceDeviceId(), conn) }
-	write := func(ctx context.Context, conn *Connection) error {
-		return conn.writeEncodedFrameSpan(ctx, frame, attrs)
-	}
+	s.enqueueEach(ctx, "PushMessage", s.manager.GetByUserIDs(memberIDs), BuildFrame(wspb.FrameType_FRAME_TYPE_PUSH_MESSAGE, 0, payloadBytes), attrs, skip, pending)
 
-	var written int32
-	var writeErr error
-	for _, memberID := range memberIDs {
-		n, err := writeEach(ctx, "PushMessage", s.manager.GetByUserID(memberID), skip, write)
-		written += n
-		if err != nil {
-			writeErr = err
-		}
-	}
-
-	return deliveryError(written, writeErr)
+	return nil
 }
 
 func pushMessagePayload(req *pb.PushMessageReq) *wspb.PushMessagePayload {
@@ -353,29 +792,29 @@ func skipsSource(senderID int64, sourceDeviceID string, conn *Connection) bool {
 // already holds the message; its cursor advances on the next cursor frame or
 // timeline read.
 func (s *GatewayServer) DeliverLocalCursor(ctx context.Context, payload *wspb.PushTimelineCursorPayload, memberIDs []int64, senderID int64, sourceDeviceID string) error {
+	var pending PendingWrites
+	if err := s.EnqueueLocalCursor(ctx, payload, memberIDs, senderID, sourceDeviceID, &pending); err != nil {
+		return err
+	}
+
+	_, _, err := s.await(ctx, "PushTimelineCursor", &pending, 0)
+
+	return err
+}
+
+// EnqueueLocalCursor queues payload for every local connection of memberIDs
+// and hands the in-flight writes to pending; call Await to collect the outcome.
+func (s *GatewayServer) EnqueueLocalCursor(ctx context.Context, payload *wspb.PushTimelineCursorPayload, memberIDs []int64, senderID int64, sourceDeviceID string, pending *PendingWrites) error {
 	payloadBytes, err := EncodePayload(payload)
 	if err != nil {
 		return fmt.Errorf("encode timeline cursor payload: %w", err)
 	}
 
-	frame := BuildFrame(wspb.FrameType_FRAME_TYPE_PUSH_TIMELINE_CURSOR, 0, payloadBytes)
 	attrs := payloadSpanAttributes(payload)
 	skip := func(conn *Connection) bool { return skipsSource(senderID, sourceDeviceID, conn) }
-	write := func(ctx context.Context, conn *Connection) error {
-		return conn.writeEncodedFrameSpan(ctx, frame, attrs)
-	}
+	s.enqueueEach(ctx, "PushTimelineCursor", s.manager.GetByUserIDs(memberIDs), BuildFrame(wspb.FrameType_FRAME_TYPE_PUSH_TIMELINE_CURSOR, 0, payloadBytes), attrs, skip, pending)
 
-	var written int32
-	var writeErr error
-	for _, memberID := range memberIDs {
-		n, err := writeEach(ctx, "PushTimelineCursor", s.manager.GetByUserID(memberID), skip, write)
-		written += n
-		if err != nil {
-			writeErr = err
-		}
-	}
-
-	return deliveryError(written, writeErr)
+	return nil
 }
 
 // PushTyping delivers a typing notice to all connections of the target user on this gateway node.
@@ -569,42 +1008,19 @@ func (s *GatewayServer) DrainNotify(ctx context.Context, req *pb.DrainNotifyReq)
 	return &pb.DrainNotifyResp{AffectedCount: affected}, nil
 }
 
-// WriteFrame writes a WsFrame to the connection with a 5s timeout.
+// WriteFrame encodes payload as frameType and queues it for the connection
+// writer, which owns the ws.write_frame span and assigns the server seq.
 func (c *Connection) WriteFrame(ctx context.Context, frameType wspb.FrameType, payload proto.Message) error {
 	if c.Conn == nil {
 		return fmt.Errorf("connection is nil")
 	}
 
-	tracer := otel.Tracer("github.com/hellopoisonx/aim/app/gateway/api")
-	spanAttrs := make([]attribute.KeyValue, 0, 5)
-	spanAttrs = append(spanAttrs,
-		attribute.String("ws.frame_type", frameType.String()),
-		attribute.String("ws.connection_id", c.ID),
-	)
-	spanAttrs = append(spanAttrs, payloadSpanAttributes(payload)...)
-
-	ctx, span := tracer.Start(ctx, "ws.write_frame",
-		trace.WithAttributes(spanAttrs...),
-		trace.WithSpanKind(trace.SpanKindInternal),
-	)
-	defer span.End()
-
 	payloadBytes, err := EncodePayload(payload)
 	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(otelcodes.Error, err.Error())
 		return fmt.Errorf("encode payload: %w", err)
 	}
 
-	wsframe := BuildFrame(frameType, 0, payloadBytes)
-	if err := c.WriteEncodedFrame(ctx, wsframe); err != nil {
-		span.RecordError(err)
-		span.SetStatus(otelcodes.Error, err.Error())
-
-		return err
-	}
-
-	return nil
+	return c.WriteEncodedFrame(ctx, BuildFrame(frameType, 0, payloadBytes))
 }
 
 // WriteEncodedFrame queues an already-built WsFrame for the connection writer.
@@ -612,86 +1028,27 @@ func (c *Connection) WriteFrame(ctx context.Context, frameType wspb.FrameType, p
 // a positive server seq when frame.Seq is 0 and writes frames in queue order.
 // 写出成功后，可重放帧会被记入 pending 队列用于心跳补发。
 func (c *Connection) WriteEncodedFrame(ctx context.Context, frame *wspb.WsFrame) error {
-	return c.writeEncodedFrame(ctx, frame, false)
+	return c.writeEncodedFrame(ctx, frame, FrameSpanAttributes(frame), false)
+}
+
+// WriteEncodedFrameAttrs is WriteEncodedFrame with the span attributes
+// computed by the caller, so a handler can attach its frame correlation
+// attributes without a second payload decode.
+func (c *Connection) WriteEncodedFrameAttrs(ctx context.Context, frame *wspb.WsFrame, attrs []attribute.KeyValue) error {
+	return c.writeEncodedFrame(ctx, frame, attrs, false)
 }
 
 // WriteEncodedFrameNoReplay 与 WriteEncodedFrame 一致，但不将帧记入 pending 队列。
 // 仅用于心跳触发的重放路径，避免重复追加造成无限增长。
 func (c *Connection) WriteEncodedFrameNoReplay(ctx context.Context, frame *wspb.WsFrame) error {
-	return c.writeEncodedFrame(ctx, frame, true)
+	return c.writeEncodedFrame(ctx, frame, FrameSpanAttributes(frame), true)
 }
 
-// writeEncodedFrameSpan wraps a pre-encoded fan-out frame write in a
-// ws.write_frame span carrying the connection and payload identity attributes.
-// attrs is computed once by the fan-out caller and reused for every connection.
-func (c *Connection) writeEncodedFrameSpan(ctx context.Context, frame *wspb.WsFrame, attrs []attribute.KeyValue) error {
-	spanAttrs := make([]attribute.KeyValue, 0, len(attrs)+2)
-	spanAttrs = append(spanAttrs,
-		attribute.String("ws.frame_type", frame.GetType().String()),
-		attribute.String("ws.connection_id", c.ID),
-	)
-	spanAttrs = append(spanAttrs, attrs...)
-
-	ctx, span := otel.Tracer("github.com/hellopoisonx/aim/app/gateway/api").Start(ctx, "ws.write_frame",
-		trace.WithAttributes(spanAttrs...),
-		trace.WithSpanKind(trace.SpanKindInternal),
-	)
-	defer span.End()
-
-	if err := c.WriteEncodedFrame(ctx, frame); err != nil {
-		span.RecordError(err)
-		span.SetStatus(otelcodes.Error, err.Error())
+func (c *Connection) writeEncodedFrame(ctx context.Context, frame *wspb.WsFrame, attrs []attribute.KeyValue, skipReplay bool) error {
+	write, err := c.enqueueFrame(ctx, frame, attrs, skipReplay)
+	if err != nil {
 		return err
 	}
 
-	return nil
-}
-
-func (c *Connection) writeEncodedFrame(ctx context.Context, frame *wspb.WsFrame, skipReplay bool) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-
-	if c.Conn == nil {
-		return fmt.Errorf("connection is nil")
-	}
-
-	if frame == nil {
-		return fmt.Errorf("frame is nil")
-	}
-
-	if c.writeCh == nil {
-		cloned := proto.Clone(frame).(*wspb.WsFrame)
-		err := c.writeQueuedFrame(ctx, cloned)
-		if err == nil && !skipReplay {
-			c.recordReplay(cloned)
-		}
-		return err
-	}
-
-	req := writeRequest{
-		ctx:        ctx,
-		frame:      proto.Clone(frame).(*wspb.WsFrame),
-		result:     make(chan error, 1),
-		skipReplay: skipReplay,
-	}
-
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-c.writerDone:
-		return errConnectionWriterClosed
-	case <-c.writerStop:
-		return errConnectionWriterClosed
-	case c.writeCh <- req:
-	}
-
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-c.writerDone:
-		return errConnectionWriterClosed
-	case err := <-req.result:
-		return err
-	}
+	return write.Wait(ctx)
 }

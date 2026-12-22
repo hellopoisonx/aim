@@ -16,7 +16,12 @@ export const FrameType = {
   TOKEN_EXPIRED: 107,
   PUSH_FRIEND_APPLICATION: 108,
   PUSH_READ_RECEIPT: 109,
+  FRAME_BATCH: 111,
 } as const
+
+// WebSocket 子协议：客户端在建连时声明自己会解包 FRAME_TYPE_FRAME_BATCH 信封。
+// 网关只在协商成功（socket.protocol === 该值）的连接上并帧，旧网关不会回选。
+export const FRAME_BATCH_SUBPROTOCOL = "aim.batch"
 
 export type FrameTypeValue = (typeof FrameType)[keyof typeof FrameType]
 
@@ -344,6 +349,22 @@ export function decodeWsFrame(buf: Uint8Array): WsFrame {
     }
   }
   return frame
+}
+
+// 解包 FRAME_TYPE_FRAME_BATCH 信封：payload 是 FrameBatch{ repeated WsFrame frames = 1 }，
+// 内层帧与未并帧时完全一致，各自持有 seq/trace_id，由调用方按顺序逐条分发。
+export function decodeFrameBatch(buf: Uint8Array): WsFrame[] {
+  const r = new ProtoReader(buf)
+  const frames: WsFrame[] = []
+  while (r.hasMore()) {
+    const { fieldNumber, wireType } = r.readTag()
+    if (fieldNumber === 1 && wireType === 2) {
+      frames.push(decodeWsFrame(r.readBytes()))
+    } else {
+      r.skip(wireType)
+    }
+  }
+  return frames
 }
 
 export function encodeSendMessagePayload(msg: SendMessagePayload): Uint8Array<ArrayBuffer> {

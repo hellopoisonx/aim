@@ -33,7 +33,8 @@ type Connection struct {
 	writerStop     chan struct{}
 	writerDone     chan struct{}
 	writerStopOnce sync.Once
-	replay         *ReplayStore // 可能为 nil（未注册连接）
+	replay         *ReplayStore   // 可能为 nil（未注册连接）
+	batchConf      FrameBatchConf // 零值：不并帧，每条帧独立一个 WebSocket 消息
 
 	ExpiresAt    int64       // Unix timestamp when token expires (in seconds), 0 if no expiry
 	ExpiryTimer  *time.Timer // timer that fires at token expiry, nil if not set
@@ -204,7 +205,8 @@ func (m *Manager) clearFocus(ctx context.Context, userID int64, deviceID string)
 // Register adds a new connection for the given identity.
 // When Redis is configured it maintains aim:user_gateway and aim:presence Sets.
 // If the same user/device had a pending offline from token expiration, it is cancelled.
-func (m *Manager) Register(ctx context.Context, identity authctx.Identity, conn *websocket.Conn, cancel context.CancelFunc) (*PresenceResult, error) {
+// opts are applied to the new connection before its writer starts.
+func (m *Manager) Register(ctx context.Context, identity authctx.Identity, conn *websocket.Conn, cancel context.CancelFunc, opts ...RegisterOption) (*PresenceResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -215,6 +217,11 @@ func (m *Manager) Register(ctx context.Context, identity authctx.Identity, conn 
 	now := time.Now().UnixMilli()
 	connEntry := newConnection(identity, conn, cancel, now)
 	connEntry.replay = m.replay
+	for _, opt := range opts {
+		if opt != nil {
+			opt(connEntry)
+		}
+	}
 	m.connections[identity] = connEntry
 	connEntry.startWriter(ctx)
 
@@ -515,6 +522,38 @@ func (m *Manager) GetByUserID(userID int64) []*Connection {
 
 	for _, conn := range m.connections {
 		if conn.Identity.UserID == userID {
+			result = append(result, conn)
+		}
+	}
+
+	return result
+}
+
+// GetByUserIDs returns every local connection of the given users, looked up
+// in a single pass over the table. A fan-out to many members costs one scan
+// instead of one per member.
+func (m *Manager) GetByUserIDs(userIDs []int64) []*Connection {
+	if len(userIDs) == 0 {
+		return nil
+	}
+
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	wanted := make(map[int64]struct{}, len(userIDs))
+	for _, userID := range userIDs {
+		if userID > 0 {
+			wanted[userID] = struct{}{}
+		}
+	}
+
+	if len(wanted) == 0 {
+		return nil
+	}
+
+	result := make([]*Connection, 0, len(userIDs))
+	for _, conn := range m.connections {
+		if _, ok := wanted[conn.Identity.UserID]; ok {
 			result = append(result, conn)
 		}
 	}

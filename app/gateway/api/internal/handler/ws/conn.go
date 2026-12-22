@@ -18,29 +18,27 @@ import (
 // Connection write helpers: frame writing, sequencing and token-expiry notice.
 
 // writeFrame writes a WsFrame to the WebSocket connection with a 5s timeout.
+// A registered connection hands the frame to its writer, which owns the
+// ws.write_frame span; the span opened here belongs to the fallback direct
+// write of a connection that is no longer registered.
 func (h *WsHandler) writeFrame(ctx context.Context, conn *websocket.Conn, frame *pb.WsFrame) error {
+	attrs := append(ws.FrameSpanAttributes(frame), correlationAttrs(ctx)...)
+
+	if identity, ok := authctx.IdentityFromContext(ctx); ok {
+		entry, err := h.manager.Get(identity)
+		if err == nil && entry.Conn == conn {
+			return entry.WriteEncodedFrameAttrs(ctx, frame, attrs)
+		}
+	}
+
 	ctx, span := startSpan(
 		ctx, "ws.write_frame",
-		trace.WithAttributes(ws.FrameSpanAttributes(frame)...),
+		trace.WithAttributes(attrs...),
 		trace.WithSpanKind(trace.SpanKindInternal),
 	)
 	defer span.End()
 
 	ws.StampTraceID(ctx, frame)
-
-	if identity, ok := authctx.IdentityFromContext(ctx); ok {
-		entry, err := h.manager.Get(identity)
-		if err == nil && entry.Conn == conn {
-			if err := entry.WriteEncodedFrame(ctx, frame); err != nil {
-				span.RecordError(err)
-				span.SetStatus(codes.Error, err.Error())
-
-				return err
-			}
-
-			return nil
-		}
-	}
 
 	if frame.GetSeq() == 0 {
 		frame.Seq = h.nextSeq()

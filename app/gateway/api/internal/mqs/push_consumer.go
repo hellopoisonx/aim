@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/svc"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/ws"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/zeromicro/go-zero/core/logc"
 	"github.com/zeromicro/go-zero/core/service"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // Every node subscribes with a distinct group and filters the topic by its own
@@ -59,17 +61,43 @@ func (c *PushConsumer) Consume(ctx context.Context, key string, value string) er
 		return nil
 	}
 
+	// Queue every event of the batch before waiting on any of them, so the
+	// connection writers of all recipients run in parallel instead of one
+	// socket write at a time, and a batch that outlives the flush window
+	// leaves the next one to coalesce behind it.
+	var pending ws.PendingWrites
 	for _, event := range batch.Events {
-		if err := deliverPushEvent(ctx, gateway, event); err != nil {
+		if err := enqueuePushEvent(ctx, gateway, event, &pending); err != nil {
 			span.RecordError(err)
 			return err
 		}
 	}
 
+	written, inflight, err := gateway.Await(ctx, "gateway.push", &pending, c.flushTimeout())
+	span.SetAttributes(
+		attribute.Int("gateway.push.frames", pending.Len()),
+		attribute.Int("gateway.push.written", int(written)),
+		attribute.Int("gateway.push.inflight", int(inflight)),
+	)
+	if err != nil {
+		span.RecordError(err)
+		return err
+	}
+
 	return nil
 }
 
-func deliverPushEvent(ctx context.Context, gateway *ws.GatewayServer, event events.PushEvent) error {
+// flushTimeout bounds the wait for the frames of one batch to hit their
+// sockets before the batch is acknowledged.
+func (c *PushConsumer) flushTimeout() time.Duration {
+	if c.svcCtx.Config.PushFlushTimeoutMs <= 0 {
+		return 0
+	}
+
+	return time.Duration(c.svcCtx.Config.PushFlushTimeoutMs) * time.Millisecond
+}
+
+func enqueuePushEvent(ctx context.Context, gateway *ws.GatewayServer, event events.PushEvent, pending *ws.PendingWrites) error {
 	originTraceID := event.OriginTraceID
 	if originTraceID == "" {
 		originTraceID = tracing.TraceIDFromContext(ctx)
@@ -98,12 +126,12 @@ func deliverPushEvent(ctx context.Context, gateway *ws.GatewayServer, event even
 
 	switch {
 	case event.TimelineCursor != 0 && event.TargetUserID == 0 && len(event.MemberIDs) > 0:
-		return gateway.DeliverLocalCursor(ctx, timelineCursorPayload(event, originTraceID), event.MemberIDs, event.SenderID, event.SourceDeviceID)
+		return gateway.EnqueueLocalCursor(ctx, timelineCursorPayload(event, originTraceID), event.MemberIDs, event.SenderID, event.SourceDeviceID, pending)
 	case event.TimelineCursor == 0 && event.TargetUserID != 0 && len(event.MemberIDs) == 0:
 		req.TargetUserId = event.TargetUserID
-		return gateway.DeliverLocal(ctx, req)
+		return gateway.EnqueueLocal(ctx, req, pending)
 	case event.TimelineCursor == 0 && event.TargetUserID == 0 && len(event.MemberIDs) > 0:
-		return gateway.DeliverLocalMembers(ctx, req, event.MemberIDs)
+		return gateway.EnqueueLocalMembers(ctx, req, event.MemberIDs, pending)
 	default:
 		logc.Alert(ctx, fmt.Sprintf("dropping push event %d: exactly one of target_user_id, member_ids without timeline_cursor, or member_ids with timeline_cursor must be set (target=%d members=%d timeline_cursor=%d)", event.MessageID, event.TargetUserID, len(event.MemberIDs), event.TimelineCursor))
 		return nil

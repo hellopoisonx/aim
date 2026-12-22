@@ -34,6 +34,13 @@ WebSocket:
   MaxMsgSize: 1024
   ServerAckDelay: 5
   HeartbeatInterv: 30
+  # 并帧：对协商了 aim.batch 子协议的客户端，把写队列里同时就绪的多条服务端帧
+  # 合并成一个 FRAME_TYPE_FRAME_BATCH 消息。MaxBytes 需低于客户端单消息读上限
+  # （coder/websocket 默认 32 KiB）。未协商的客户端永远不并帧。
+  FrameBatch:
+    Enabled: true
+    MaxFrames: 64
+    MaxBytes: 24576
 Redis:
   Addr: redis:6379
   Password: ""
@@ -54,6 +61,9 @@ PushConsumer:
   Endpoint: rocketmq-proxy:8081
   Topic: aim-gateway-push
   Concurrency: 1
+# 推送消费：一批事件全部入队后最多等待多久再 ack；超时仍在写的帧交给连接 writer，
+# 下一批会排在它们后面从而被并帧。0 表示等到全部写完。
+PushFlushTimeoutMs: 50
 AttachmentRpc:
   Etcd:
     Hosts:

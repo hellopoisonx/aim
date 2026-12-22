@@ -61,6 +61,8 @@ PAYLOAD_CLASSES: dict[int, Any] = {
     ws_pb2.FRAME_TYPE_PUSH_TIMELINE_CURSOR: ws_pb2.PushTimelineCursorPayload,
 }
 
+# WebSocket 子协议：声明客户端会解包 FRAME_TYPE_FRAME_BATCH 信封；网关回选后才会并帧。
+FRAME_BATCH_SUBPROTOCOL = "aim.batch"
 REPLAYABLE_PUSH_TYPES = {
     ws_pb2.FRAME_TYPE_PUSH_MESSAGE,
     ws_pb2.FRAME_TYPE_PUSH_NOTIFICATION,
@@ -219,6 +221,8 @@ class WsClient:
         # message id → origin trace id of its push; used to fill ref_trace_id
         # when sending a read receipt for that message.
         self._message_trace_ids: dict[int, str] = {}
+        # 收到的 FRAME_TYPE_FRAME_BATCH 信封数（内层帧按单帧计入 _frames）。
+        self.batch_count = 0
 
     @property
     def frames(self) -> list[ReceivedFrame]:
@@ -270,6 +274,7 @@ class WsClient:
             self._ws = websocket.WebSocketApp(
                 self.url,
                 header=headers,
+                subprotocols=[FRAME_BATCH_SUBPROTOCOL],
                 on_open=self._on_open,
                 on_message=self._on_message,
                 on_error=self._on_error,
@@ -371,6 +376,29 @@ class WsClient:
             if isinstance(data, str):
                 data = data.encode("utf-8")
             frame.ParseFromString(data)
+        except Exception as exc:
+            self._record_parse_error(exc)
+            return
+
+        if int(frame.type) == ws_pb2.FRAME_TYPE_FRAME_BATCH:
+            # 并帧信封：seq 恒为 0，不参与 pending/ACK；内层帧按原顺序逐条处理，
+            # 每条内层帧与未并帧时完全一致。单条内层帧解码失败不影响其余帧。
+            batch = ws_pb2.FrameBatch()
+            try:
+                batch.ParseFromString(frame.payload)
+            except Exception as exc:
+                self._record_parse_error(exc)
+                return
+            with self._lock:
+                self.batch_count += 1
+            for inner in batch.frames:
+                self._handle_frame(inner)
+            return
+
+        self._handle_frame(frame)
+
+    def _handle_frame(self, frame: Any) -> None:
+        try:
             payload = decode_payload(frame)
             payload_dict = payload_to_dict(payload) if self.capture else {}
             received = ReceivedFrame(
@@ -434,17 +462,20 @@ class WsClient:
                 except Exception:
                     pass
         except Exception as exc:
-            error_text = f"{type(exc).__name__}: {exc}"
-            if self.capture and self.trace_frames:
-                self.recorder.record_ws(
-                    direction="recv",
-                    url=self.url,
-                    frame_type="PARSE_ERROR",
-                    frame_seq=None,
-                    payload={"error": error_text},
-                    ok=False,
-                    error=error_text,
-                )
+            self._record_parse_error(exc)
+
+    def _record_parse_error(self, exc: Exception) -> None:
+        error_text = f"{type(exc).__name__}: {exc}"
+        if self.capture and self.trace_frames:
+            self.recorder.record_ws(
+                direction="recv",
+                url=self.url,
+                frame_type="PARSE_ERROR",
+                frame_seq=None,
+                payload={"error": error_text},
+                ok=False,
+                error=error_text,
+            )
 
     def _serialize_payload(self, payload_msg: Any) -> tuple[bytes, dict[str, Any]]:
         if payload_msg is None:

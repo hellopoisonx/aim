@@ -17,6 +17,18 @@ import (
 	"github.com/zeromicro/go-zero/zrpc"
 )
 
+// WebSocketFrameBatch bounds opportunistic coalescing of queued server frames
+// into one FRAME_TYPE_FRAME_BATCH message. It only applies to clients that
+// negotiate the aim.batch subprotocol; every other client keeps one frame per
+// message.
+type WebSocketFrameBatch struct {
+	Enabled   bool `json:",default=true"` //nolint:staticcheck // go-zero conf uses json tag options for defaults.
+	MaxFrames int  `json:",default=64"`   //nolint:staticcheck // go-zero conf uses json tag options for defaults.
+	// MaxBytes must stay below the client's single-message read limit
+	// (coder/websocket clients default to 32 KiB).
+	MaxBytes int `json:",default=24576"` //nolint:staticcheck // go-zero conf uses json tag options for defaults.
+}
+
 type Config struct {
 	rest.RestConf
 	AuthRpc  zrpc.RpcClientConf
@@ -33,6 +45,11 @@ type Config struct {
 		MaxMsgSize      int64    `json:",default=1024"`  // max WS message size in bytes //nolint:staticcheck // go-zero conf uses json tag options for defaults.
 		ServerAckDelay  int      `json:",default=5"`     // seconds to delay ack response //nolint:staticcheck // go-zero conf uses json tag options for defaults.
 		HeartbeatInterv int      `json:",default=30"`    // seconds between heartbeats //nolint:staticcheck // go-zero conf uses json tag options for defaults.
+		// FrameBatch bounds opportunistic coalescing of queued server frames into
+		// one FRAME_TYPE_FRAME_BATCH message. It only applies to clients that
+		// negotiate the aim.batch subprotocol; every other client keeps one
+		// frame per message.
+		FrameBatch WebSocketFrameBatch `json:",optional"`
 	}
 	Redis struct {
 		// Addr is the Redis server address.
@@ -69,8 +86,13 @@ type Config struct {
 		// event producer.
 		ProducerGroup string `json:",default=aim-gateway-producer"`
 	}
-	PushConsumer  rocketmq.ConsumerConf `json:",optional"`
-	AttachmentRpc zrpc.RpcClientConf
+	PushConsumer rocketmq.ConsumerConf `json:",optional"`
+	// PushFlushTimeoutMs bounds how long the push consumer waits for the
+	// frames of one broker batch to hit their sockets before acknowledging the
+	// batch. Frames still in flight are left to the connection writers, so the
+	// next batch queues behind them and gets coalesced. 0 waits for every write.
+	PushFlushTimeoutMs int `json:",default=50"` //nolint:staticcheck // go-zero conf uses json tag options for defaults.
+	AttachmentRpc      zrpc.RpcClientConf
 	// GatewayNodeID identifies this gateway instance for the directory service.
 	// Populated from env AIM_GATEWAY_NODE_ID; startup fails if empty.
 	GatewayNodeID string `json:",optional"` //nolint:staticcheck // go-zero conf uses json tag options for defaults.

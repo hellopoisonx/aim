@@ -105,6 +105,7 @@ message WsFrame {
 | `FRAME_TYPE_PUSH_FRIEND_APPLICATION` | 108 | `PushFriendApplicationPayload` | 推送好友申请状态/通知。 |
 | `FRAME_TYPE_PUSH_READ_RECEIPT` | 109 | `PushReadReceiptPayload` | 推送已读游标更新。 |
 | `FRAME_TYPE_PUSH_TIMELINE_CURSOR` | 110 | `PushTimelineCursorPayload` | 大群时间线游标：有新消息，客户端按游标拉取正文。 |
+| `FRAME_TYPE_FRAME_BATCH` | 111 | `FrameBatch` | 并帧信封：仅对协商了 `aim.batch` 子协议的连接发送，内层是若干条完整 `WsFrame`。 |
 
 ### 3.3 轻量 pending 队列建议
 
@@ -123,7 +124,7 @@ message WsFrame {
 | `FRAME_TYPE_TOKEN_EXPIRED` | 否 | 连接控制帧；客户端应以 close code、token 过期时间和 refresh 流程处理，不做 pending。 |
 | `FRAME_TYPE_SERVER_ACK` | 否 | 它确认客户端上行帧，不属于服务端推送 pending；客户端发送消息的 pending 由 `client_msg_id`、重试和历史拉取兜底。 |
 
-服务端已实现基于 L1 内存缓存的 per-connection pending 窗口：只对白名单帧（`PUSH_MESSAGE`、`PUSH_NOTIFICATION`、`PUSH_FRIEND_APPLICATION`、`PUSH_READ_RECEIPT`、`PUSH_TIMELINE_CURSOR`）启用，默认每连接最多 128 帧、TTL 5 分钟；只保存已由 writer 分配正数 `seq` 且成功写出的帧。客户端心跳携带 `last_seq` 时，gateway 先推进 `LastAckedSeq` 并清理 `seq <= last_seq` 的 pending，再返回心跳 `SERVER_ACK`，随后用原始 `seq` 补发 `seq > last_seq` 的白名单帧。客户端计算 `last_seq` 时只应基于已处理的白名单 pending 推送帧，不能因为先收到心跳 ACK 就跳过尚未处理的 replay 帧。该机制不跨断线/重连持久化，离线或重连后的最终状态仍以 REST 历史/快照接口为准。
+服务端已实现基于 L1 内存缓存的 per-connection pending 窗口：只对白名单帧（`PUSH_MESSAGE`、`PUSH_NOTIFICATION`、`PUSH_FRIEND_APPLICATION`、`PUSH_READ_RECEIPT`、`PUSH_TIMELINE_CURSOR`）启用，默认每连接最多 128 帧、TTL 5 分钟；只保存已由 writer 分配正数 `seq` 且成功写出的帧。`FRAME_TYPE_FRAME_BATCH` 信封本身不进入 pending、不参与 ACK，pending 以内层每条 `WsFrame` 为单位。客户端心跳携带 `last_seq` 时，gateway 先推进 `LastAckedSeq` 并清理 `seq <= last_seq` 的 pending，再返回心跳 `SERVER_ACK`，随后用原始 `seq` 补发 `seq > last_seq` 的白名单帧。客户端计算 `last_seq` 时只应基于已处理的白名单 pending 推送帧，不能因为先收到心跳 ACK 就跳过尚未处理的 replay 帧。该机制不跨断线/重连持久化，离线或重连后的最终状态仍以 REST 历史/快照接口为准。
 
 ## 4. Payload 结构
 
@@ -436,6 +437,23 @@ message ServerAckPayload {
 | `status` | `ACCEPTED` / `REJECTED` / `RETRYABLE`；心跳和已读成功 ACK 当前可能为 `UNSPECIFIED` 且 `code=0`。 |
 | `message_id` | 消息发送被接受时的服务端消息 ID；非消息 ACK 为 `0`。 |
 
+### 4.15 并帧信封：`FrameBatch`
+
+```protobuf
+// FrameType = FRAME_TYPE_FRAME_BATCH (111)
+message FrameBatch {
+  repeated WsFrame frames = 1;
+}
+```
+
+网关在写队列里同时就绪多条服务端帧时，会把它们合并进一个 `WsFrame{type=FRAME_TYPE_FRAME_BATCH, payload=FrameBatch}` 的 WebSocket 消息里写出，以减少 syscall 与客户端事件循环开销。只做**机会性合并**：不加人为延迟，队列里只有一条时仍按普通单帧写出。
+
+- 仅对 WebSocket 握手时声明了子协议 `aim.batch`（`Sec-WebSocket-Protocol: aim.batch`）且网关回选了该子协议的连接生效；未声明的连接永远一帧一个消息。
+- 内层每条 `WsFrame` 与未并帧时完全一致：各自持有独立的 `seq`、`trace_id`、`payload`。客户端必须按 `frames` 顺序逐条处理，ACK、pending、心跳重放都以内层帧为单位。
+- 信封帧自身 `seq` 恒为 `0`、无 `trace_id`，不参与 ACK、pending、重放；客户端不得对信封计数，也不要对信封回 ACK。
+- 网关 `WebSocket.FrameBatch` 配置：`Enabled`（默认 `true`）、`MaxFrames`（默认 `64`）、`MaxBytes`（默认 `24576`，低于 `coder/websocket` 客户端默认 32 KiB 单消息读上限）。
+- 解析失败或未知内层帧：客户端跳过该内层帧继续处理其余帧，不要因一帧失败重置 pending 游标。
+
 ## 5. ACK 映射与重试策略
 
 `FRAME_TYPE_SEND_MESSAGE` 调用 core `Transfer` 后映射为 `SERVER_ACK`：
@@ -459,7 +477,7 @@ message ServerAckPayload {
 ### 6.1 建连
 
 1. 调 REST `POST /api/auth/login` 或 `POST /api/auth/refresh` 获取 access token。
-2. 发起 `GET /ws`，Header 带 `Authorization: Bearer <access_token>`。
+2. 发起 `GET /ws`，Header 带 `Authorization: Bearer <access_token>`；可附带子协议 `aim.batch` 声明支持并帧信封（旧网关不回选，连接照常建立且不并帧）。
 3. 连接成功后，可调用 REST `GET /api/presence/friends` 获取好友在线状态初始快照。
 4. 启动心跳定时器（建议 `20s~30s`）。
 
@@ -506,6 +524,7 @@ message ServerAckPayload {
 - 必须使用 Protobuf binary：先序列化具体 payload，再填入 `WsFrame.payload`，最后序列化 `WsFrame`。
 - 不要发送 JSON 字符串或文本帧。
 - 客户端必须容忍新增未知字段；proto3 未知字段应忽略。
+- 客户端必须容忍 `FRAME_TYPE_FRAME_BATCH` 信封（仅协商 `aim.batch` 后出现）：先解出 `FrameBatch.frames`，再把每条内层 `WsFrame` 当作普通服务端帧按顺序处理。
 - 新增帧类型时只能追加编号，不复用历史编号。
 - `mentions` 使用十进制用户 ID 字符串，避免跨语言精度问题。
 - `conversation_type` 合法值为 `direct` / `group`；客户端需容忍少数 fallback 推送为空字符串。

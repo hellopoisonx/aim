@@ -46,6 +46,7 @@ class _FakeWebSocketApp:
         on_message=None,
         on_error=None,
         on_close=None,
+        subprotocols=None,
     ):
         self.url = url
         self.header = header
@@ -53,6 +54,7 @@ class _FakeWebSocketApp:
         self.on_message = on_message
         self.on_error = on_error
         self.on_close = on_close
+        self.subprotocols = subprotocols
         self.closed = threading.Event()
         self.sock = None
         self.sent = []
@@ -81,6 +83,7 @@ class _FailingWebSocketApp:
         on_message=None,
         on_error=None,
         on_close=None,
+        **kwargs,
     ):
         self.on_error = on_error
         self.on_close = on_close
@@ -315,6 +318,61 @@ class WsTests(unittest.TestCase):
         frame.ParseFromString(fake.sent[-1])
         self.assertTrue(frame.traceparent.startswith(f"00-{ref_trace_id}-"))
 
+    def test_frame_batch_envelope_dispatches_inner_frames_in_order(self):
+        """FRAME_TYPE_FRAME_BATCH 信封按原顺序逐条分发，信封 seq=0 不推进 pending。"""
+        client, fake, recorder, _ = _connected_client()
+        seen = []
+        client.on_frame = lambda received: seen.append((received.frame_type, received.seq))
+
+        def push(seq: int, content: str) -> ws_pb2.WsFrame:
+            frame = ws_pb2.WsFrame()
+            frame.type = ws_pb2.FRAME_TYPE_PUSH_MESSAGE
+            frame.seq = seq
+            frame.payload = ws_pb2.PushMessagePayload(
+                message_id=seq, conversation_id=10, content=content
+            ).SerializeToString()
+            return frame
+
+        envelope = ws_pb2.WsFrame()
+        envelope.type = ws_pb2.FRAME_TYPE_FRAME_BATCH
+        envelope.seq = 0
+        envelope.payload = ws_pb2.FrameBatch(
+            frames=[push(5, "a"), push(6, "b"), push(7, "c")]
+        ).SerializeToString()
+
+        client._on_message(None, envelope.SerializeToString())
+
+        self.assertEqual(
+            seen,
+            [
+                (ws_pb2.FRAME_TYPE_PUSH_MESSAGE, 5),
+                (ws_pb2.FRAME_TYPE_PUSH_MESSAGE, 6),
+                (ws_pb2.FRAME_TYPE_PUSH_MESSAGE, 7),
+            ],
+        )
+        self.assertEqual(client.batch_count, 1)
+        self.assertEqual(client.last_pending_seq(), 7, "inner frames advance the pending cursor")
+        self.assertEqual([r.seq for r in client.frames], [5, 6, 7])
+        self.assertEqual(
+            [r["frame_type"] for r in recorder.records if r.get("direction") == "recv"],
+            ["FRAME_TYPE_PUSH_MESSAGE"] * 3,
+            "the envelope itself is not traced as a frame",
+        )
+        # 建连时声明 aim.batch 子协议：网关注册并帧能力后才会发送信封。
+        _FakeWebSocketApp.instances = []
+        _FakeWebSocketApp.on_open_hook = None
+        with mock.patch.object(websocket, "WebSocketApp", _FakeWebSocketApp):
+            handshake = WsClient(url="ws://127.0.0.1:8888/ws", token="t", timeout=1.0)
+            _FakeWebSocketApp.on_open_hook = lambda: None
+            handshake.connect()
+            self.assertEqual(_FakeWebSocketApp.instances[0].subprotocols, ["aim.batch"])
+            handshake.disconnect()
+
+        # 单帧路径不变。
+        client._on_message(None, push(8, "d").SerializeToString())
+        self.assertEqual(client.batch_count, 1)
+        self.assertEqual(client.last_pending_seq(), 8)
+
     def test_wait_for_frame_wakes_on_background_receive(self):
         client, _, _, _ = _connected_client()
         result = {}
@@ -497,6 +555,7 @@ class WsTests(unittest.TestCase):
                 on_message=None,
                 on_error=None,
                 on_close=None,
+                **kwargs,
             ):
                 self.closed = threading.Event()
 

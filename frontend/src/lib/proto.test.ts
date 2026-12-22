@@ -5,6 +5,8 @@ import {
   decodePushMessagePayload,
   decodeSendMessagePayload,
   decodeServerAckPayload,
+  FRAME_BATCH_SUBPROTOCOL,
+  decodeFrameBatch,
   decodeWsFrame,
   encodePushMessagePayload,
   encodeSendMessagePayload,
@@ -115,6 +117,48 @@ describe("ws protobuf wire codec", () => {
     expect(isReplayableServerFrame(FrameType.PUSH_TYPING)).toBe(false)
     expect(isReplayableServerFrame(FrameType.PUSH_PRESENCE)).toBe(false)
     expect(isReplayableServerFrame(FrameType.SERVER_ACK)).toBe(false)
+  })
+
+  it("decodes a FRAME_BATCH envelope into its ordered inner frames", () => {
+    expect(FrameType.FRAME_BATCH).toBe(111)
+    expect(FRAME_BATCH_SUBPROTOCOL).toBe("aim.batch")
+    // The envelope itself never counts as pending: only inner frames carry seq.
+    expect(isReplayableServerFrame(FrameType.FRAME_BATCH)).toBe(false)
+
+    const inner = [7, 8, 9].map((seq) =>
+      encodeWsFrame({
+        type: FrameType.PUSH_MESSAGE,
+        seq,
+        payload: encodePushMessagePayload({
+          message_id: String(1000 + seq),
+          conversation_id: "42",
+          message_type: "text",
+          content: `m${seq}`,
+          sender_id: "1",
+          sent_at: 1700000000000 + seq,
+          conversation_type: "group",
+          client_msg_id: `c${seq}`,
+          is_system: false,
+          sender_info: { name: "A", email: "a@example.com" },
+          mentions: [],
+        }),
+        timestamp: 1700000000000 + seq,
+        trace_id: `trace-${seq}`,
+      })
+    )
+    // FrameBatch { repeated WsFrame frames = 1 } → tag 0x0A, varint length, bytes.
+    const parts: number[] = []
+    for (const bytes of inner) {
+      expect(bytes.length).toBeLessThan(128)
+      parts.push(0x0a, bytes.length, ...bytes)
+    }
+    const envelope = new Uint8Array(parts)
+
+    const decoded = decodeFrameBatch(envelope)
+    expect(decoded.map((f) => f.seq)).toEqual([7, 8, 9])
+    expect(decoded.map((f) => f.trace_id)).toEqual(["trace-7", "trace-8", "trace-9"])
+    expect(decoded.map((f) => decodePushMessagePayload(f.payload).content)).toEqual(["m7", "m8", "m9"])
+    expect(decodeFrameBatch(new Uint8Array(0))).toEqual([])
   })
 
   it("tokenizes <mark> search snippets without HTML injection", () => {
