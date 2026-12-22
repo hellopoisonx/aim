@@ -60,7 +60,6 @@ from testsdk import (  # noqa: E402
     RateLimiter,
     ReportPrinter,
     SdkApiError,
-    UserSendPacer,
     ensure_api_ok,
 )
 
@@ -297,6 +296,34 @@ def seed_dataset(
     if not seed.accounts:
         return seed
 
+    # Wait for the registered user profiles to be indexed by search.rpc before
+    # creating friendships / conversations: group creation requires every
+    # member's logic user profile to already exist.
+    users_check = [
+        {
+            "name": "users",
+            "account": seed.accounts[0],
+            "scope": "users",
+            "query": marker,
+            "expected": min(len(seed.accounts), 100),
+        }
+    ]
+    t0 = time.perf_counter()
+    users_ready = wait_search_ready(
+        base_url, users_check, timeout=args.ready_timeout, interval=1.0
+    )
+    writer.add_event(
+        "wait_users_ready",
+        request_summary={"users": len(seed.accounts)},
+        response_summary=users_ready,
+        ok=bool(users_ready.get("users", {}).get("ready")),
+        status=200 if users_ready.get("users", {}).get("ready") else 504,
+        duration_ms=(time.perf_counter() - t0) * 1000.0,
+    )
+    if not users_ready.get("users", {}).get("ready"):
+        seed.ready = users_ready
+        return seed
+
     pair_target = min(args.pairs, len(seed.accounts) // 2)
     if pair_target > 0:
         t0 = time.perf_counter()
@@ -453,6 +480,33 @@ def seed_dataset(
 # ===============================================================================
 
 
+class _RatePacer:
+    """Smooth per-user request pacing (no blocking past a stage deadline)."""
+
+    def __init__(self, quota_per_minute: int, window: float = 60.0):
+        self._interval = window / quota_per_minute if quota_per_minute > 0 else 0.0
+        self._lock = threading.Lock()
+        self._next: Dict[int, float] = {}
+
+    def wait(self, uid: int, deadline: Optional[float]) -> bool:
+        if self._interval <= 0:
+            return True
+        now = time.monotonic()
+        with self._lock:
+            slot = max(now, self._next.get(uid, now))
+            self._next[uid] = slot + self._interval
+        while True:
+            now = time.monotonic()
+            if now >= slot:
+                break
+            if deadline is not None and now >= deadline:
+                return False
+            time.sleep(min(0.05, slot - now))
+        if deadline is not None and time.monotonic() >= deadline:
+            return False
+        return True
+
+
 class _WorkerContext:
     def __init__(self) -> None:
         self.http: Any = None
@@ -480,7 +534,7 @@ def run_search_stage(
     paginate_ratio: float,
     conversation_ratio: float,
     timeout: float = 15.0,
-    pacer: Optional[UserSendPacer] = None,
+    pacer: Optional[_RatePacer] = None,
 ) -> Dict[str, Any]:
     """Run one benchmark stage and return metrics plus search-specific stats."""
 
@@ -526,10 +580,18 @@ def run_search_stage(
             ctx.http = None
             local.ctx = None
 
+    effective_duration = duration if duration > 0 else (0.0 if requests > 0 else 10.0)
+    stage_deadline = (
+        time.monotonic() + effective_duration
+        if effective_duration > 0 and requests <= 0
+        else None
+    )
+
     def task() -> Any:
         ctx = get_ctx()
         if pacer is not None and ctx.account is not None:
-            pacer.acquire(ctx.account.user_id)
+            if not pacer.wait(ctx.account.user_id, stage_deadline):
+                return SKIP_METRICS
         t0 = time.perf_counter()
         query = build_query(marker, query_mode, ctx.rng)
         params: Dict[str, Any] = {"q": query, "limit": limit}
@@ -571,7 +633,6 @@ def run_search_stage(
             ctx.cursor_id = 0
         return elapsed
 
-    effective_duration = duration if duration > 0 else (0.0 if requests > 0 else 10.0)
     gen = LoadGenerator(
         metrics,
         rate_limiter,
@@ -650,7 +711,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--pairs", type=int, default=3, help="造数好友关系对数")
     parser.add_argument("--messages", type=int, default=20, help="造数消息条数")
     parser.add_argument("--marker", type=str, default="", help="自定义搜索 token（默认随机）")
-    parser.add_argument("--ready-timeout", type=float, default=20.0, help="等待索引就绪超时（秒）")
+    parser.add_argument("--ready-timeout", type=float, default=60.0, help="等待索引就绪超时（秒）")
     parser.add_argument(
         "--ignore-ready",
         action="store_true",
@@ -711,7 +772,7 @@ def main(argv: Optional[List[str]] = None) -> None:
             print(f"  Artifacts: {paths['dir']}")
             return
 
-    pacer = UserSendPacer(args.user_quota) if args.user_quota > 0 else None
+    pacer = _RatePacer(args.user_quota) if args.user_quota > 0 else None
     results: List[Dict[str, Any]] = []
     for index, stage in enumerate(stages, 1):
         print(f"\n  --- 阶段 {index}/{len(stages)}: {stage} ---")

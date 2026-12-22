@@ -452,7 +452,7 @@ python dev-tool/bench/search_bench.py [--args]
 | `--conversation-ratio` | all/messages 阶段带 `conversation_id` 比例 | 0.5 |
 | `--pairs` / `--messages` | 造数好友对数 / 消息数 | 3 / 20 |
 | `--user-quota` | 每用户 60s 预限速配额（0=关闭） | 90 |
-| `--ready-timeout` / `--ignore-ready` | 等索引超时 / 未就绪仍继续 | 20s / 关闭 |
+| `--ready-timeout` / `--ignore-ready` | 等索引超时 / 未就绪仍继续 | 60s / 关闭 |
 | `--max-error` | 阶段允许最大错误率 | 0.01 |
 | `--output` / `--artifacts-root` | JSON 报告 / 产物根目录 | — / `test-artifacts` |
 
