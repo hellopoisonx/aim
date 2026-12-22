@@ -184,32 +184,19 @@ export interface SystemMessageEvent {
   name?: string
   avatar?: string
 }
-export interface SearchUserResultItem {
-  user: UserInfo
-  snippet: string
-}
-
-export interface SearchFriendResultItem {
-  friendship: FriendshipItem
-  user: UserInfo
-  snippet: string
-}
-
-export interface SearchConversationResultItem {
-  conversation: ConversationItem
-  snippet: string
-}
-
-export interface SearchMessageResultItem {
-  message: MessageItem
-  snippet: string
+export interface SearchHitItem {
+  source_type: "user" | "friend" | "conversation" | "message" | "friend_application" | string
+  source_id: string
+  user_id: EntityId
+  friend_id: EntityId
+  conversation_id: EntityId
+  message_id: EntityId
+  source_created_at: number
+  source_updated_at: number
 }
 
 export interface SearchResponse {
-  users: SearchUserResultItem[]
-  friends: SearchFriendResultItem[]
-  conversations: SearchConversationResultItem[]
-  messages: SearchMessageResultItem[]
+  hits: SearchHitItem[]
   next_cursor_created_at: number
   next_cursor_id: EntityId
   has_more: boolean

@@ -59,41 +59,6 @@ export async function sha256Hex(buffer: ArrayBuffer): Promise<string> {
   return out
 }
 
-export interface SnippetToken {
-  text: string
-  highlighted: boolean
-}
-
-export function tokenizeMarkedSnippet(snippet: string): SnippetToken[] {
-  if (!snippet) return []
-  const tokens: SnippetToken[] = []
-  const regex = /<mark>(.*?)<\/mark>/gi
-  let lastIndex = 0
-  let match = regex.exec(snippet)
-  while (match !== null) {
-    if (match.index > lastIndex) {
-      tokens.push({
-        text: snippet.slice(lastIndex, match.index),
-        highlighted: false,
-      })
-    }
-    if (match[1]) {
-      tokens.push({
-        text: match[1],
-        highlighted: true,
-      })
-    }
-    lastIndex = regex.lastIndex
-    match = regex.exec(snippet)
-  }
-  if (lastIndex < snippet.length) {
-    tokens.push({
-      text: snippet.slice(lastIndex),
-      highlighted: false,
-    })
-  }
-  return tokens
-}
 
 export function hasId(id: string | number | null | undefined): boolean {
   if (id === null || id === undefined) return false

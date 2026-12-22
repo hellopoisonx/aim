@@ -31,9 +31,11 @@ type WebSocketFrameBatch struct {
 
 type Config struct {
 	rest.RestConf
-	AuthRpc  zrpc.RpcClientConf
-	LogicRpc zrpc.RpcClientConf
-	Auth     struct {
+	// search RPC exposes reference-only UnifiedSearch.
+	SearchRpc zrpc.RpcClientConf
+	AuthRpc   zrpc.RpcClientConf
+	LogicRpc  zrpc.RpcClientConf
+	Auth      struct {
 		AccessSecret string
 	}
 	WebSocket struct {

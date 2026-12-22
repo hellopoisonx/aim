@@ -50,7 +50,7 @@
 
 - **好友管理**：申请/接受/拒绝 + 自定义标签体系
 - **群组管理**：创建、加人/踢人、群主转让、管理员授予/撤销、退群、解散
-- **聚合搜索**：统一搜索用户、好友、群组、消息内容
+- **聚合搜索**：独立 `search` 域异步消费事件索引用户、好友、好友申请、会话、消息，`/api/search` 仅返回出处引用
 - **在线状态**：Presence 状态广播
 
 ### 附件系统
@@ -146,7 +146,8 @@ graph TB
 | **aim-gateway**      | 对外入口，REST API 代理 + WebSocket 连接管理，JWT 验签                                |
 | **aim-auth**         | 注册/登录、JWT 签发与刷新、多设备会话管理；注册成功后以事务消息发布 `UserCreatedEvent` |
 | **aim-core**         | 消息路由与投递，RocketMQ 消费者集群                                                    |
-| **aim-logic**        | 用户/好友/群组/Bot 业务逻辑、聚合搜索                                                 |
+| **aim-logic**        | 用户/好友/群组/Bot 业务逻辑、搜索权威投影                                              |
+| **aim-search**       | 独立搜索索引（`aim_search`）、异步消费者、引用-only 聚合搜索、历史回填                 |
 | **aim-attachment**   | 附件上传预签名、元数据管理、下载授权                                                  |
 | **aim-data-parsing** | 异步提取附件媒体元数据、生成缩略图                                                    |
 
@@ -287,7 +288,7 @@ API 契约定义在 [`app/gateway/api/gateway.api`](app/gateway/api/gateway.api)
 | 用户          | `/api/users`         | 用户查询、好友申请           |
 | 会话          | `/api/conversations` | 会话 CRUD、群管理、历史消息  |
 | 好友          | `/api/friends`       | 好友列表、标签管理           |
-| 搜索          | `/api/search`        | 聚合搜索                     |
+| 搜索          | `/api/search`        | 引用-only 聚合搜索           |
 | 附件          | `/api/attachments`   | 上传/下载/查询               |
 | Bot OpenAPI   | `/api/bot/v1`        | 第三方 Bot 接口              |
 | 用户 Bot 管理 | `/api/user/bots`     | Bot 创建/管理/Token 管理     |

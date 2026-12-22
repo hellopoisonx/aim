@@ -172,6 +172,9 @@ export function App() {
   const [groupSettingsOpen, setGroupSettingsOpen] = useState(false)
   const [searchDialogOpen, setSearchDialogOpen] = useState(false)
   const [searchScoped, setSearchScoped] = useState(false)
+  const [contactsInitialTab, setContactsInitialTab] = useState<
+    "friends" | "applications" | "discover"
+  >("friends")
 
   const activeConvIdRef = useRef<EntityId | null>(null)
   activeConvIdRef.current = activeConvId
@@ -832,7 +835,10 @@ export function App() {
                 variant={activeNav === "contacts" ? "default" : "ghost"}
                 size="icon"
                 className="relative"
-                onClick={() => setActiveNav("contacts")}
+                onClick={() => {
+                  setContactsInitialTab("friends")
+                  setActiveNav("contacts")
+                }}
               >
                 <UsersIcon className="size-4" />
                 {pendingFriendAppsCount > 0 ? (
@@ -933,6 +939,7 @@ export function App() {
           presenceMap={presenceMap}
           onRefreshContacts={refreshContactsData}
           onStartDirectChat={handleStartDirectChat}
+          initialTab={contactsInitialTab}
         />
       ) : (
         <div className="flex-1 flex h-full overflow-hidden">
@@ -1169,12 +1176,17 @@ export function App() {
         scopedConversation={searchScoped ? activeConversation : null}
         currentUserId={session.userId}
         friends={friends}
-        onSelectConversation={(convId) => {
+        conversations={conversations}
+        onSelectConversation={(convId, _messageId) => {
           setActiveConvId(convId)
           setActiveNav("chat")
         }}
         onStartDirectChat={handleStartDirectChat}
         onFriendRequested={() => void refreshContactsData()}
+        onOpenApplications={() => {
+          setContactsInitialTab("applications")
+          setActiveNav("contacts")
+        }}
       />
     </div>
   )

@@ -1,0 +1,2 @@
+-- The search index uses PostgreSQL's built-in tsvector/GIN support.
+-- No extension is required; this file keeps the NNN_extensions.sql convention.

@@ -19,13 +19,6 @@ type ConversationMemberDetail struct {
 	JoinedAt time.Time
 }
 
-// ConversationSearchRow is a conversation plus search ranking metadata.
-type ConversationSearchRow struct {
-	orm.Conversation
-	Rank    float64
-	Snippet string
-}
-
 // CreateConversation inserts an active conversation.
 func (s *Store) CreateConversation(ctx context.Context, id int64, conversationType sharedconversation.Type, name, avatar string, creatorID int64) (orm.Conversation, error) {
 	conv := orm.Conversation{
@@ -284,30 +277,6 @@ WHERE cm.conversation_id = ?`
 
 	var rows []ConversationMemberDetail
 	if err := s.db.WithContext(ctx).Raw(query, conversationID).Scan(&rows).Error; err != nil {
-		return nil, err
-	}
-
-	return rows, nil
-}
-
-// SearchConversationsByName searches group conversations visible to the user.
-func (s *Store) SearchConversationsByName(ctx context.Context, userID int64, search string, limit int32) ([]ConversationSearchRow, error) {
-	const query = `
-SELECT c.id, c.conversation_type, c.is_active, c.name, c.avatar, c.creator_id, c.created_at,
-       similarity(c.name, ?) AS rank,
-       ts_headline('simple', c.name, plainto_tsquery('simple', ?),
-                   'StartSel=<mark>, StopSel=</mark>, MaxWords=12, MinWords=1, ShortWord=1') AS snippet
-FROM conversations c
-JOIN conversation_members cm ON cm.conversation_id = c.id
-WHERE cm.user_id = ?
-  AND c.is_active = true
-  AND c.name <> ''
-  AND c.name ILIKE '%' || ? || '%'
-ORDER BY rank DESC, c.created_at DESC, c.id DESC
-LIMIT ?`
-
-	var rows []ConversationSearchRow
-	if err := s.db.WithContext(ctx).Raw(query, search, search, userID, search, limit).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 

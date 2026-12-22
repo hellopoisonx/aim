@@ -34,12 +34,15 @@ func friendApplicationResult(ctx context.Context, svcCtx *svc.ServiceContext, ac
 
 	if svcCtx.FriendAppPub != nil {
 		if err := svcCtx.FriendAppPub.PublishFriendApplication(ctx, events.FriendApplicationEvent{
-			TargetUserID: requesterID,
-			UserID:       actorID,
-			FriendID:     requesterID,
-			Status:       f.GetStatus(),
-			CreatedAt:    f.GetCreatedAt(),
-			UpdatedAt:    f.GetUpdatedAt(),
+			TargetUserID:    requesterID,
+			UserID:          actorID,
+			FriendID:        requesterID,
+			Status:          f.GetStatus(),
+			CreatedAt:       f.GetCreatedAt(),
+			UpdatedAt:       f.GetUpdatedAt(),
+			RequesterUserID: requesterID,
+			RecipientUserID: actorID,
+			ActorID:         actorID,
 		}); err != nil {
 			logc.Alert(ctx, fmt.Sprintf("publish friend application after %s failed: %v", action, err))
 		}

@@ -20,6 +20,7 @@ type fakeTagStore struct {
 	notFoundTag  bool
 	listedTags   []orm.FriendTag
 	requestedIDs []int64
+	tagFriendIDs []int64
 }
 
 func (f *fakeTagStore) CreateFriendTag(_ context.Context, id, userID int64, name string) (orm.FriendTag, error) {
@@ -69,6 +70,10 @@ func (f *fakeTagStore) ListFriendTagsForFriend(_ context.Context, _, _ int64) ([
 
 func (f *fakeTagStore) ListFriendsByTagID(_ context.Context, _, _ int64) ([]orm.Friendship, error) {
 	return nil, nil
+}
+
+func (f *fakeTagStore) ListFriendIDsByTag(_ context.Context, _, _ int64) ([]int64, error) {
+	return f.tagFriendIDs, nil
 }
 
 func (f *fakeTagStore) ListFriendsByTagName(_ context.Context, _ int64, _ string) ([]orm.Friendship, error) {

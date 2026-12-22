@@ -2,17 +2,10 @@ package dao
 
 import (
 	"context"
-	"time"
 
 	"github.com/hellopoisonx/aim/app/logic/rpc/model/orm"
 	sharedconversation "github.com/hellopoisonx/aim/app/shared/conversation"
 )
-
-// MessageSearchRow is a message plus search highlighting metadata.
-type MessageSearchRow struct {
-	orm.Message
-	Snippet string
-}
 
 // InsertMessage persists an archived message and allocates its per-conversation
 // timeline seq. Callers run it inside a transaction so the seq bump and the
@@ -129,70 +122,4 @@ func (s *Store) CountMessagesByConversation(ctx context.Context, conversationID 
 	}
 
 	return count, nil
-}
-
-// SearchMessagesGlobal searches messages across all conversations the user
-// belongs to, with cursor pagination.
-func (s *Store) SearchMessagesGlobal(ctx context.Context, userID int64, search string, cursorCreatedAt *time.Time, cursorID int64, limit int32) ([]MessageSearchRow, error) {
-	const query = `
-SELECT m.id, m.conversation_id, m.sender_id, m.message_type, m.content, m.client_msg_id, m.mentions, m.created_at,
-       ts_headline('simple', m.content #>> '{}', plainto_tsquery('simple', ?),
-                   'StartSel=<mark>, StopSel=</mark>, MaxWords=18, MinWords=3, ShortWord=1') AS snippet
-FROM messages m
-JOIN conversation_members cm ON cm.conversation_id = m.conversation_id AND cm.user_id = ?
-WHERE (
-        to_tsvector('simple', m.content #>> '{}') @@ plainto_tsquery('simple', ?)
-        OR (m.content #>> '{}') ILIKE '%' || ? || '%'
-      )
-  AND (
-        ?::timestamptz IS NULL
-        OR m.created_at < ?::timestamptz
-        OR (m.created_at = ?::timestamptz AND m.id < ?)
-      )
-ORDER BY m.created_at DESC, m.id DESC
-LIMIT ?`
-
-	var rows []MessageSearchRow
-	if err := s.db.WithContext(ctx).Raw(query,
-		search, userID, search, search,
-		cursorCreatedAt, cursorCreatedAt, cursorCreatedAt, cursorID,
-		limit,
-	).Scan(&rows).Error; err != nil {
-		return nil, err
-	}
-
-	return rows, nil
-}
-
-// SearchMessagesInConversation searches messages inside one conversation.
-func (s *Store) SearchMessagesInConversation(ctx context.Context, userID, conversationID int64, search string, cursorCreatedAt *time.Time, cursorID int64, limit int32) ([]MessageSearchRow, error) {
-	const query = `
-SELECT m.id, m.conversation_id, m.sender_id, m.message_type, m.content, m.client_msg_id, m.mentions, m.created_at,
-       ts_headline('simple', m.content #>> '{}', plainto_tsquery('simple', ?),
-                   'StartSel=<mark>, StopSel=</mark>, MaxWords=18, MinWords=3, ShortWord=1') AS snippet
-FROM messages m
-JOIN conversation_members cm ON cm.conversation_id = m.conversation_id AND cm.user_id = ?
-WHERE m.conversation_id = ?
-  AND (
-        to_tsvector('simple', m.content #>> '{}') @@ plainto_tsquery('simple', ?)
-        OR (m.content #>> '{}') ILIKE '%' || ? || '%'
-      )
-  AND (
-        ?::timestamptz IS NULL
-        OR m.created_at < ?::timestamptz
-        OR (m.created_at = ?::timestamptz AND m.id < ?)
-      )
-ORDER BY m.created_at DESC, m.id DESC
-LIMIT ?`
-
-	var rows []MessageSearchRow
-	if err := s.db.WithContext(ctx).Raw(query,
-		search, userID, conversationID, search, search,
-		cursorCreatedAt, cursorCreatedAt, cursorCreatedAt, cursorID,
-		limit,
-	).Scan(&rows).Error; err != nil {
-		return nil, err
-	}
-
-	return rows, nil
 }

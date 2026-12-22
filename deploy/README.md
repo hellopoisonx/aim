@@ -118,6 +118,8 @@ Seaweed:
 
 ```bash
 deploy/deploy.sh migrate     # 显式跑一次 auth / logic 的 PostgreSQL 迁移 + RocketMQ topic + SeaweedFS bucket
+# 历史回填搜索索引（独立一次性命令；先启动 search 与消费者）
+docker compose --env-file deploy/env/local.env -f deploy/compose/base.yaml -f deploy/compose/dev.yaml --profile backfill run --rm search-backfill
 deploy/deploy.sh up          # docker compose up -d --build（自动包含 migrate）
 deploy/deploy.sh status      # 容器与 healthcheck 状态
 deploy/deploy.sh logs aim-gateway --tail 200

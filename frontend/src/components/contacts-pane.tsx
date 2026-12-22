@@ -10,7 +10,7 @@ import {
   UserPlusIcon,
   XIcon,
 } from "lucide-react"
-import { type SyntheticEvent, useState } from "react"
+import { type SyntheticEvent, useEffect, useState } from "react"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -41,6 +41,7 @@ interface ContactsPaneProps {
   presenceMap: Record<EntityId, string>
   onRefreshContacts: () => Promise<void>
   onStartDirectChat: (friendUserId: EntityId, friendName?: string) => Promise<void>
+  initialTab?: "friends" | "applications" | "discover"
 }
 
 export function ContactsPane({
@@ -51,7 +52,12 @@ export function ContactsPane({
   presenceMap,
   onRefreshContacts,
   onStartDirectChat,
+  initialTab = "friends",
 }: ContactsPaneProps) {
+  const [activeTab, setActiveTab] = useState(initialTab)
+  useEffect(() => {
+    setActiveTab(initialTab)
+  }, [initialTab])
   const [selectedTagId, setSelectedTagId] = useState<EntityId | null>(null)
   const [newTagName, setNewTagName] = useState("")
   const [editingTagId, setEditingTagId] = useState<EntityId | null>(null)
@@ -237,7 +243,13 @@ export function ContactsPane({
         </div>
       ) : null}
 
-      <Tabs defaultValue="friends" className="flex-1 flex flex-col overflow-hidden p-6">
+      <Tabs
+        value={activeTab}
+        onValueChange={(value) =>
+          setActiveTab(value as "friends" | "applications" | "discover")
+        }
+        className="flex-1 flex flex-col overflow-hidden p-6"
+      >
         <TabsList className="w-fit">
           <TabsTrigger value="friends">
             我的好友 ({friends.length})

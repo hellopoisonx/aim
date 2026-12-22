@@ -8,6 +8,7 @@ import (
 	"github.com/hellopoisonx/aim/app/logic/rpc/model/dao"
 	"github.com/hellopoisonx/aim/app/logic/rpc/model/orm"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
+	"github.com/hellopoisonx/aim/app/shared/events"
 )
 
 const (
@@ -42,12 +43,20 @@ type FriendTagStore interface {
 	GetFriendshipByPair(ctx context.Context, userID, friendID int64) (orm.Friendship, error)
 	ListFriendTags(ctx context.Context, userID int64) ([]orm.FriendTag, error)
 	GetFriendshipBidirectional(ctx context.Context, userID, friendID int64) ([]orm.Friendship, error)
+	ListFriendIDsByTag(ctx context.Context, userID, tagID int64) ([]int64, error)
+}
+
+// FriendTagSearchTxRunner runs a tag mutation and its search source events in
+// one database transaction.
+type FriendTagSearchTxRunner interface {
+	WithFriendTagSearchTx(ctx context.Context, evts []events.SearchSourceChangedEvent, fn func(FriendTagStore) error) error
 }
 
 // FriendshipTagService provides friend tag operations.
 type FriendshipTagService struct {
-	store FriendTagStore
-	idGen IDGenerator
+	store    FriendTagStore
+	idGen    IDGenerator
+	searchTx FriendTagSearchTxRunner
 }
 
 // IDGenerator generates unique IDs (Snowflake).
@@ -55,9 +64,40 @@ type IDGenerator interface {
 	NextID() (int64, error)
 }
 
+type FriendshipTagServiceOption func(*FriendshipTagService)
+
+func WithFriendTagSearchTxRunner(runner FriendTagSearchTxRunner) FriendshipTagServiceOption {
+	return func(s *FriendshipTagService) {
+		s.searchTx = runner
+	}
+}
+
 // NewFriendshipTagService creates a new FriendshipTagService.
-func NewFriendshipTagService(store FriendTagStore, idGen IDGenerator) *FriendshipTagService {
-	return &FriendshipTagService{store: store, idGen: idGen}
+func NewFriendshipTagService(store FriendTagStore, idGen IDGenerator, opts ...FriendshipTagServiceOption) *FriendshipTagService {
+	svc := &FriendshipTagService{store: store, idGen: idGen}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(svc)
+		}
+	}
+	return svc
+}
+
+func (s *FriendshipTagService) runTagTx(ctx context.Context, evts []events.SearchSourceChangedEvent, fn func(FriendTagStore) error) error {
+	if s.searchTx == nil {
+		return fn(s.store)
+	}
+	return s.searchTx.WithFriendTagSearchTx(ctx, evts, fn)
+}
+
+func (s *FriendshipTagService) friendEvents(userID int64, friendIDs []int64) []events.SearchSourceChangedEvent {
+	evts := make([]events.SearchSourceChangedEvent, 0, len(friendIDs))
+	for _, friendID := range friendIDs {
+		evts = append(evts, newSearchSourceEvent(
+			s.idGen, events.SearchSourceFriend, pairSourceID(userID, friendID), events.SearchOpUpsert, 0,
+		))
+	}
+	return evts
 }
 
 // CreateTag creates a new friend tag for the user.
@@ -95,12 +135,34 @@ func (s *FriendshipTagService) RenameTag(ctx context.Context, userID, tagID int6
 		return orm.FriendTag{}, err
 	}
 
-	return s.store.RenameFriendTag(ctx, userID, tagID, name)
+	friendIDs, err := s.store.ListFriendIDsByTag(ctx, userID, tagID)
+	if err != nil {
+		return orm.FriendTag{}, err
+	}
+	var renamed orm.FriendTag
+	err = s.runTagTx(ctx, s.friendEvents(userID, friendIDs), func(store FriendTagStore) error {
+		var renameErr error
+		renamed, renameErr = store.RenameFriendTag(ctx, userID, tagID, name)
+		return renameErr
+	})
+	if err != nil {
+		return orm.FriendTag{}, err
+	}
+	return renamed, nil
 }
 
 // DeleteTag deletes a tag and cascade-deletes all assignments.
 func (s *FriendshipTagService) DeleteTag(ctx context.Context, userID, tagID int64) (bool, error) {
-	rows, err := s.store.DeleteFriendTag(ctx, userID, tagID)
+	friendIDs, err := s.store.ListFriendIDsByTag(ctx, userID, tagID)
+	if err != nil {
+		return false, err
+	}
+	var rows int64
+	err = s.runTagTx(ctx, s.friendEvents(userID, friendIDs), func(store FriendTagStore) error {
+		var deleteErr error
+		rows, deleteErr = store.DeleteFriendTag(ctx, userID, tagID)
+		return deleteErr
+	})
 	if err != nil {
 		return false, err
 	}
@@ -136,7 +198,9 @@ func (s *FriendshipTagService) SetTags(ctx context.Context, userID, friendID int
 			return err
 		}
 	}
-	return s.store.ReplaceFriendTags(ctx, userID, friendID, tagIDs)
+	return s.runTagTx(ctx, s.friendEvents(userID, []int64{friendID}), func(store FriendTagStore) error {
+		return store.ReplaceFriendTags(ctx, userID, friendID, tagIDs)
+	})
 }
 
 // UntagFriend detaches one tag from one friend, leaving the tag and every
@@ -145,7 +209,12 @@ func (s *FriendshipTagService) UntagFriend(ctx context.Context, userID, friendID
 	if err := s.ensureAcceptedFriend(ctx, userID, friendID); err != nil {
 		return false, err
 	}
-	rows, err := s.store.RemoveFriendTagAssignment(ctx, userID, friendID, tagID)
+	var rows int64
+	err := s.runTagTx(ctx, s.friendEvents(userID, []int64{friendID}), func(store FriendTagStore) error {
+		var removeErr error
+		rows, removeErr = store.RemoveFriendTagAssignment(ctx, userID, friendID, tagID)
+		return removeErr
+	})
 	if err != nil {
 		return false, err
 	}

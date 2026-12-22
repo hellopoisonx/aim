@@ -310,3 +310,50 @@ func TestNewSDKMessageSetsTag(t *testing.T) {
 	untagged := newSDKMessage("aim-gateway-push", []byte("{}"), "", "", "")
 	assert.Nil(t, untagged.GetTag())
 }
+
+func TestSendTransactionalBatchCommitsAllMessagesAfterLocalTx(t *testing.T) {
+	sender := &fakeSender{}
+	producer := newTestProducer(sender)
+	// Per-message transactions are tracked by fakeSender.tx; give each its own.
+	var journals []EventJournal
+	producer.journalsTx = func(ctx context.Context, _ *gorm.DB, in []EventJournal, localTx func(context.Context, *gorm.DB) error) error {
+		journals = append(journals, in...)
+		return localTx(ctx, nil)
+	}
+	producer.journals.Store(&gorm.DB{})
+
+	ran := false
+	err := producer.SendTransactionalBatch(context.Background(), &gorm.DB{}, []TransactionalMessage{
+		{Topic: "aim-conversation-events", EventUID: "conversation.event:1", Key: "9"},
+		{Topic: "aim-search-source-events", EventUID: "search.source:2", Key: "9"},
+	}, func(context.Context, *gorm.DB) error {
+		ran = true
+		return nil
+	})
+	require.NoError(t, err)
+	assert.True(t, ran)
+	assert.Len(t, sender.sentTx, 2)
+	assert.Len(t, journals, 2)
+	require.NotNil(t, sender.tx)
+	assert.Equal(t, 1, sender.tx.commits)
+	assert.Zero(t, sender.tx.rollbacks)
+}
+
+func TestSendTransactionalBatchRollsBackOnLocalTxError(t *testing.T) {
+	sender := &fakeSender{}
+	producer := newTestProducer(sender)
+	localErr := errors.New("business failure")
+	producer.journalsTx = func(ctx context.Context, _ *gorm.DB, _ []EventJournal, _ func(context.Context, *gorm.DB) error) error {
+		return localErr
+	}
+	producer.journals.Store(&gorm.DB{})
+
+	err := producer.SendTransactionalBatch(context.Background(), &gorm.DB{}, []TransactionalMessage{
+		{Topic: "t", EventUID: "e1"},
+	}, func(context.Context, *gorm.DB) error { return nil })
+	require.ErrorIs(t, err, localErr)
+	assert.Len(t, sender.sentTx, 1)
+	require.NotNil(t, sender.tx)
+	assert.Zero(t, sender.tx.commits)
+	assert.Equal(t, 1, sender.tx.rollbacks)
+}

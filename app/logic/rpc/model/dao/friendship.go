@@ -8,17 +8,6 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// FriendSearchRow is an accepted friend plus profile/search metadata.
-type FriendSearchRow struct {
-	UserID   int64
-	FriendID int64
-	Email    string
-	Nickname string
-	Avatar   string
-	Rank     float64
-	Snippet  string
-}
-
 // GetFriendshipBidirectional returns both directions of a relationship.
 func (s *Store) GetFriendshipBidirectional(ctx context.Context, userID, friendID int64) ([]orm.Friendship, error) {
 	var rows []orm.Friendship
@@ -173,55 +162,6 @@ ORDER BY deduped.updated_at DESC`
 	return rows, nil
 }
 
-// SearchFriendsByQuery searches accepted friends by nickname, email or tag.
-func (s *Store) SearchFriendsByQuery(ctx context.Context, userID int64, search string, limit int32) ([]FriendSearchRow, error) {
-	const query = `
-SELECT DISTINCT ON (peer_id)
-    ?::bigint AS user_id,
-    peer_id AS friend_id,
-    ui.email,
-    ui.nickname,
-    ui.avatar,
-    similarity(ui.nickname || ' ' || ui.email, ?) AS rank,
-    ts_headline('simple', ui.nickname || ' ' || ui.email, plainto_tsquery('simple', ?),
-                'StartSel=<mark>, StopSel=</mark>, MaxWords=12, MinWords=1, ShortWord=1') AS snippet
-FROM (
-    SELECT CASE WHEN user_id = ? THEN friend_id ELSE user_id END AS peer_id
-    FROM friendships
-    WHERE status = 'accepted' AND (user_id = ? OR friend_id = ?)
-    UNION
-    SELECT fta.friend_id AS peer_id
-    FROM friend_tag_assignments fta
-    JOIN friend_tags ft ON ft.id = fta.tag_id AND ft.user_id = fta.user_id
-    WHERE fta.user_id = ? AND ft.name ILIKE '%' || ? || '%'
- ) peers
-JOIN user_info ui ON ui.id = peer_id
-WHERE ui.nickname ILIKE '%' || ? || '%'
-   OR ui.email ILIKE '%' || ? || '%'
-   OR EXISTS (
-       SELECT 1
-       FROM friend_tag_assignments fta
-       JOIN friend_tags ft ON ft.id = fta.tag_id AND ft.user_id = fta.user_id
-       WHERE fta.user_id = ? AND fta.friend_id = peer_id AND ft.name ILIKE '%' || ? || '%'
-   )
-ORDER BY peer_id, rank DESC, ui.id ASC
-LIMIT ?`
-
-	var rows []FriendSearchRow
-	if err := s.db.WithContext(ctx).Raw(query,
-		userID, search, search,
-		userID, userID, userID,
-		userID, search,
-		search, search,
-		userID, search,
-		limit,
-	).Scan(&rows).Error; err != nil {
-		return nil, err
-	}
-
-	return rows, nil
-}
-
 // CreateFriendTag inserts a tag for the user.
 func (s *Store) CreateFriendTag(ctx context.Context, id, userID int64, name string) (orm.FriendTag, error) {
 	tag := orm.FriendTag{ID: id, UserID: userID, Name: name}
@@ -360,4 +300,18 @@ ORDER BY ft.name ASC, ft.id ASC`
 	}
 
 	return tags, nil
+}
+
+// ListFriendIDsByTag lists the friends currently assigned a user-owned tag.
+func (s *Store) ListFriendIDsByTag(ctx context.Context, userID, tagID int64) ([]int64, error) {
+	var ids []int64
+	if err := s.db.WithContext(ctx).
+		Model(&orm.FriendTagAssignment{}).
+		Where("user_id = ? AND tag_id = ?", userID, tagID).
+		Distinct("friend_id").
+		Order("friend_id").
+		Pluck("friend_id", &ids).Error; err != nil {
+		return nil, err
+	}
+	return ids, nil
 }

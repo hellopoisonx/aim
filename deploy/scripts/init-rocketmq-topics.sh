@@ -66,6 +66,7 @@ update_topic aim-read-receipt-events "-a +message.type=FIFO"
 update_topic aim-user-events "-a +message.type=TRANSACTION"
 update_topic aim-conversation-events "-a +message.type=TRANSACTION"
 update_topic aim-attachment-uploaded "-a +message.type=TRANSACTION"
+update_topic aim-search-source-events "-a +message.type=TRANSACTION"
 
 # ── Normal topics ───────────────────────────────────────────────────────────
 update_topic aim-presence-events ""
@@ -96,6 +97,11 @@ aim-logic-system-message
 aim-logic-user-created
 aim-logic-bot-webhook
 aim-data-parsing-uploaded
+aim-search-message-transfer
+aim-search-system-messages
+aim-search-user-events
+aim-search-friend-applications
+aim-search-source-events
 "
 
 # Groups that consume FIFO topics must consume in order.
@@ -104,6 +110,7 @@ aim-core-delivery
 aim-core-read-receipt
 aim-logic-archive
 aim-logic-bot-webhook
+aim-search-message-transfer
 "
 
 # ── Producer groups ─────────────────────────────────────────────────────────

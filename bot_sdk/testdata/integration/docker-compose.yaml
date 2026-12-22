@@ -98,6 +98,8 @@ services:
         condition: service_started
       aim-attachment:
         condition: service_started
+      aim-search:
+        condition: service_started
     networks:
       - aim-network
       - aim_shared
@@ -144,6 +146,53 @@ services:
       - ../../../app/logic/rpc/model/migrations:/migrations:ro
       - ../../../deploy/scripts/migrate-postgres.sh:/scripts/migrate-postgres.sh:ro
     command: ["/bin/sh", "/scripts/migrate-postgres.sh"]
+    networks:
+      - aim-network
+
+  search-migrate:
+    image: postgres:17-alpine
+    container_name: aim-it-search-migrate
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: user
+      POSTGRES_PASSWORD: password
+      AIM_DATABASE: aim_search
+      AIM_MIGRATIONS_DIR: /migrations
+    volumes:
+      - ../../../app/search/rpc/model/migrations:/migrations:ro
+      - ../../../deploy/scripts/migrate-postgres.sh:/scripts/migrate-postgres.sh:ro
+    command: ["/bin/sh", "/scripts/migrate-postgres.sh"]
+    networks:
+      - aim-network
+
+  aim-search:
+    build:
+      context: ../../..
+      dockerfile: app/search/rpc/Dockerfile
+    container_name: aim-it-search
+    expose:
+      - "8083"
+    volumes:
+      - ./etc/search.yaml:/app/etc/search.yaml:ro
+    depends_on:
+      search-migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      rocketmq-proxy:
+        condition: service_started
+      rocketmq-init:
+        condition: service_completed_successfully
+      aim-it-etcd:
+        condition: service_healthy
+      tempo:
+        condition: service_started
+      aim-logic:
+        condition: service_started
     networks:
       - aim-network
 

@@ -1,0 +1,43 @@
+syntax = "proto3";
+
+package search;
+
+option go_package = "./pb";
+
+service SearchService {
+  rpc UnifiedSearch(UnifiedSearchReq) returns (UnifiedSearchResp);
+}
+
+message UnifiedSearchReq {
+  int64 user_id = 1;
+  string query = 2;
+  // scopes uses the public plural vocabulary:
+  // users / friends / conversations / messages / friend_applications.
+  repeated string scopes = 3;
+  int64 conversation_id = 4;
+  int64 cursor_created_at = 5;
+  int64 cursor_id = 6;
+  int32 limit = 7;
+}
+
+// SearchHit references an authoritative record. It never carries body text or
+// snippets; clients resolve details through the existing business APIs.
+message SearchHit {
+  // source_type is one of user/friend/conversation/message/friend_application.
+  string source_type = 1;
+  // source_id is the stable source key inside its type.
+  string source_id = 2;
+  int64 user_id = 3;
+  int64 friend_id = 4;
+  int64 conversation_id = 5;
+  int64 message_id = 6;
+  int64 source_created_at = 7; // unix milliseconds
+  int64 source_updated_at = 8; // unix milliseconds
+}
+
+message UnifiedSearchResp {
+  repeated SearchHit hits = 1;
+  int64 next_cursor_created_at = 2;
+  int64 next_cursor_id = 3;
+  bool has_more = 4;
+}

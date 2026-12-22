@@ -59,11 +59,12 @@ type Message struct {
 // Publish are no-ops on it (the work is droppable); SendTransactional returns an
 // error because silently reporting a committed transaction would lose an event.
 type Producer struct {
-	producer  messageSender
-	group     string
-	topics    []string
-	journals  atomic.Pointer[gorm.DB]
-	journalTx journalTx
+	producer   messageSender
+	group      string
+	topics     []string
+	journals   atomic.Pointer[gorm.DB]
+	journalTx  journalTx
+	journalsTx journalsTx
 }
 
 // ProducerOption customises producer construction.
@@ -99,7 +100,7 @@ func NewProducer(conf ProducerConf, opts ...ProducerOption) (*Producer, error) {
 		return nil, errors.New("rocketmq: producer group is required")
 	}
 
-	p := &Producer{group: conf.Group, journalTx: gormJournalTx, topics: []string{conf.Topic}}
+	p := &Producer{group: conf.Group, journalTx: gormJournalTx, journalsTx: gormJournalsTx, topics: []string{conf.Topic}}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(p)

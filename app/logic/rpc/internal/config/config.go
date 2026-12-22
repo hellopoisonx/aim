@@ -17,6 +17,9 @@ type Config struct {
 	// transactional transfer events; logic's archive consumer and core's
 	// delivery consumer handle them on the same path as user messages.
 	ConversationEventProducerConf rocketmq.ProducerConf `json:",optional"`
+	// SearchSourceProducerConf configures the transactional topic used to
+	// trigger search index refresh from logic mutations.
+	SearchSourceProducerConf rocketmq.ProducerConf `json:",optional"`
 	// TransferProducerConf publishes accepted messages to the FIFO delivery
 	// topic consumed by core.
 	TransferProducerConf rocketmq.ProducerConf `json:",optional"`

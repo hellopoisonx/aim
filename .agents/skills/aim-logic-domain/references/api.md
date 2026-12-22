@@ -472,3 +472,17 @@ message ConversationResponse {
   int64 creator_id = 8;  // 新增：创建者 ID
 }
 ```
+
+
+### SearchProjectionService（搜索域投影，旧聚合搜索已删除）
+
+```protobuf
+service SearchProjectionService {
+  rpc GetSearchProjection(GetSearchProjectionReq) returns (GetSearchProjectionResp);
+  rpc ListSearchProjections(ListSearchProjectionsReq) returns (ListSearchProjectionsResp);
+}
+```
+
+- 请求按 `source_type`（`user/friend/conversation/message/friend_application`）+ 稳定 `source_id` 读取权威投影；`ListSearchProjections` 按 `cursor` 分批用于历史回填。
+- 投影返回引用字段、`visible_user_ids`、`is_public`、transient `text_fields/content_type`、来源版本时间与 `last_event_id`；原文不落 logic 搜索表，只在 RPC 临时传递。
+- 旧 `SearchService.UnifiedSearch` 已迁移到独立 `app/search/rpc`（见 `aim-search-domain`）；logic 不再注册 `SearchService`。

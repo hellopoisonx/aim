@@ -7,7 +7,7 @@ package server
 import (
 	"context"
 
-	friendshipservicelogic "github.com/hellopoisonx/aim/app/logic/rpc/internal/logic/friendshipservice"
+	"github.com/hellopoisonx/aim/app/logic/rpc/internal/logic/friendshipservice"
 	"github.com/hellopoisonx/aim/app/logic/rpc/internal/svc"
 	"github.com/hellopoisonx/aim/app/logic/rpc/pb"
 )
@@ -23,7 +23,7 @@ func NewFriendshipServiceServer(svcCtx *svc.ServiceContext) *FriendshipServiceSe
 	}
 }
 
-// AddFriend sends a friend request or accepts an existing pending one.
+// AddFriend sends a friend request.
 func (s *FriendshipServiceServer) AddFriend(ctx context.Context, in *pb.AddFriendReq) (*pb.AddFriendResp, error) {
 	l := friendshipservicelogic.NewAddFriendLogic(ctx, s.svcCtx)
 	return l.AddFriend(in)

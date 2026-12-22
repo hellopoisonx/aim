@@ -21,6 +21,11 @@ LogicRpc:
     Hosts:
       - etcd:2379
     Key: logic.rpc
+SearchRpc:
+  Etcd:
+    Hosts:
+      - etcd:2379
+    Key: search.rpc
 Auth:
   AccessSecret: aim-dev-access-secret
 WebSocket:

@@ -634,20 +634,15 @@ type RotateUserBotTokenResponse struct {
 	PlaintextToken string           `json:"plaintext_token"`
 }
 
-type SearchConversationResultItem struct {
-	Conversation ConversationItem `json:"conversation"`
-	Snippet      string           `json:"snippet"`
-}
-
-type SearchFriendResultItem struct {
-	Friendship FriendshipItem `json:"friendship"`
-	User       UserInfo       `json:"user"`
-	Snippet    string         `json:"snippet"`
-}
-
-type SearchMessageResultItem struct {
-	Message MessageItem `json:"message"`
-	Snippet string      `json:"snippet"`
+type SearchHitItem struct {
+	SourceType      string `json:"source_type"`
+	SourceId        string `json:"source_id"`
+	UserId          int64  `json:"user_id"`
+	FriendId        int64  `json:"friend_id"`
+	ConversationId  int64  `json:"conversation_id"`
+	MessageId       int64  `json:"message_id"`
+	SourceCreatedAt int64  `json:"source_created_at"`
+	SourceUpdatedAt int64  `json:"source_updated_at"`
 }
 
 type SearchRequest struct {
@@ -660,18 +655,10 @@ type SearchRequest struct {
 }
 
 type SearchResponse struct {
-	Users               []SearchUserResultItem         `json:"users"`
-	Friends             []SearchFriendResultItem       `json:"friends"`
-	Conversations       []SearchConversationResultItem `json:"conversations"`
-	Messages            []SearchMessageResultItem      `json:"messages"`
-	NextCursorCreatedAt int64                          `json:"next_cursor_created_at"`
-	NextCursorId        int64                          `json:"next_cursor_id"`
-	HasMore             bool                           `json:"has_more"`
-}
-
-type SearchUserResultItem struct {
-	User    UserInfo `json:"user"`
-	Snippet string   `json:"snippet"`
+	Hits                []SearchHitItem `json:"hits"`
+	NextCursorCreatedAt int64           `json:"next_cursor_created_at"`
+	NextCursorId        int64           `json:"next_cursor_id"`
+	HasMore             bool            `json:"has_more"`
 }
 
 type SenderInfo struct {

@@ -778,10 +778,11 @@ paths:
     get:
       tags: [Search]
       operationId: searchUnified
-      summary: 统一搜索用户、好友、会话与消息
+      summary: 统一搜索用户、好友、会话、消息与好友申请（仅返回出处引用）
       description: |
-        需要 Bearer JWT。`scope` 可用逗号组合 `users`、`friends`、`conversations`、`messages`；为空时搜索全部类型。
-        消息搜索可用 `(cursor_created_at, cursor_id)` 游标分页，并可通过 `conversation_id` 限定会话。
+        需要 Bearer JWT。`scope` 可用逗号组合 `users`、`friends`、`conversations`、`messages`、`friend_applications`；为空时搜索全部类型。
+        响应 `hits[]` 只返回出处引用与定位元数据（`source_type/source_id` 及 `user_id/friend_id/conversation_id/message_id`），不返回完整业务对象、正文或 snippet；客户端通过现有业务接口解析详情。
+        全部 scope 共用 `(cursor_created_at, cursor_id)` 统一游标分页，并可通过 `conversation_id` 限定消息搜索。
       security:
         - BearerAuth: []
       parameters:
@@ -793,7 +794,7 @@ paths:
         - $ref: '#/components/parameters/SearchLimitQuery'
       responses:
         "200":
-          description: 按 scope 分类的搜索结果
+          description: 引用-only 搜索结果（hits 仅含出处引用与定位元数据）
           content:
             application/json:
               schema:
@@ -1635,8 +1636,8 @@ components:
       required: false
       schema:
         type: string
-        example: users,friends,conversations,messages
-      description: 逗号分隔的搜索范围；可选 `users`、`friends`、`conversations`、`messages`，为空表示全部。
+        example: users,friends,conversations,messages,friend_applications
+      description: 逗号分隔的搜索范围；可选 `users`、`friends`、`conversations`、`messages`、`friend_applications`，为空表示全部。
     SearchConversationIdQuery:
       name: conversation_id
       in: query
@@ -2370,50 +2371,29 @@ components:
           required: [body]
           properties:
             body: { $ref: '#/components/schemas/DownloadAttachmentResponse' }
-    SearchUserResultItem:
+    SearchHitItem:
       type: object
-      required: [user, snippet]
+      required: [source_type, source_id, user_id, friend_id, conversation_id, message_id, source_created_at, source_updated_at]
       properties:
-        user: { $ref: '#/components/schemas/UserInfo' }
-        snippet: { type: string, description: 命中片段，命中词使用 `<mark>...</mark>` 包裹。 }
-    SearchFriendResultItem:
-      type: object
-      required: [friendship, user, snippet]
-      properties:
-        friendship: { $ref: '#/components/schemas/FriendshipItem' }
-        user: { $ref: '#/components/schemas/UserInfo' }
-        snippet: { type: string, description: 命中片段，命中词使用 `<mark>...</mark>` 包裹。 }
-    SearchConversationResultItem:
-      type: object
-      required: [conversation, snippet]
-      properties:
-        conversation: { $ref: '#/components/schemas/ConversationItem' }
-        snippet: { type: string, description: 命中片段，命中词使用 `<mark>...</mark>` 包裹。 }
-    SearchMessageResultItem:
-      type: object
-      required: [message, snippet]
-      properties:
-        message: { $ref: '#/components/schemas/MessageItem' }
-        snippet: { type: string, description: 命中片段，命中词使用 `<mark>...</mark>` 包裹。 }
+        source_type: { type: string, enum: [user, friend, conversation, message, friend_application], description: 内部单数来源类型。 }
+        source_id: { type: string, description: "稳定出处键：user=user_id；friend/friend_application=\"{owner}:{peer}\"；conversation=conversation_id；message=message_id。" }
+        user_id: { type: integer, format: int64, description: 可定位原记录的用户引用，无则为 0。 }
+        friend_id: { type: integer, format: int64, description: 好友关系的对端用户引用，无则为 0。 }
+        conversation_id: { type: integer, format: int64, description: 会话/消息所在会话引用，无则为 0。 }
+        message_id: { type: integer, format: int64, description: 消息引用，无则为 0。 }
+        source_created_at: { type: integer, format: int64, description: 来源创建时间，Unix milliseconds。 }
+        source_updated_at: { type: integer, format: int64, description: 来源更新时间，Unix milliseconds。 }
     SearchResponse:
       type: object
-      required: [users, friends, conversations, messages, next_cursor_created_at, next_cursor_id, has_more]
+      required: [hits, next_cursor_created_at, next_cursor_id, has_more]
       properties:
-        users:
+        hits:
           type: array
-          items: { $ref: '#/components/schemas/SearchUserResultItem' }
-        friends:
-          type: array
-          items: { $ref: '#/components/schemas/SearchFriendResultItem' }
-        conversations:
-          type: array
-          items: { $ref: '#/components/schemas/SearchConversationResultItem' }
-        messages:
-          type: array
-          items: { $ref: '#/components/schemas/SearchMessageResultItem' }
-        next_cursor_created_at: { type: integer, format: int64, description: 消息搜索下一页游标时间；非消息 scope 或无更多结果时为 0。 }
-        next_cursor_id: { type: integer, format: int64, description: 消息搜索下一页游标 ID；非消息 scope 或无更多结果时为 0。 }
-        has_more: { type: boolean, description: 消息搜索是否还有下一页。 }
+          description: 引用-only 命中结果，不包含正文、完整业务对象或 snippet。
+          items: { $ref: '#/components/schemas/SearchHitItem' }
+        next_cursor_created_at: { type: integer, format: int64, description: 统一游标时间；无更多结果时为 0。 }
+        next_cursor_id: { type: integer, format: int64, description: 统一游标 ID；无更多结果时为 0。 }
+        has_more: { type: boolean, description: 是否还有下一页。 }
     SearchResponseEnvelope:
       allOf:
         - $ref: '#/components/schemas/SuccessEnvelopeBase'

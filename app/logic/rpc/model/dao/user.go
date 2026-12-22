@@ -8,13 +8,6 @@ import (
 	shareduser "github.com/hellopoisonx/aim/app/shared/user"
 )
 
-// UserSearchRow is a user_info row plus search ranking metadata.
-type UserSearchRow struct {
-	orm.UserInfo
-	Rank    float64
-	Snippet string
-}
-
 // CreateUserInfo inserts a human profile (status enabled, user_type human).
 func (s *Store) CreateUserInfo(ctx context.Context, id int64, email, nickname, avatar string) (orm.UserInfo, error) {
 	return s.createUserInfo(ctx, id, email, nickname, avatar, shareduser.TypeHuman)
@@ -109,28 +102,6 @@ LIMIT ?`
 
 	var rows []orm.UserInfo
 	if err := s.db.WithContext(ctx).Raw(query, search, search, limit).Scan(&rows).Error; err != nil {
-		return nil, err
-	}
-
-	return rows, nil
-}
-
-// SearchUserInfoByQuery returns profiles matching nickname or email with rank
-// and highlighted snippet.
-func (s *Store) SearchUserInfoByQuery(ctx context.Context, search string, limit int32) ([]UserSearchRow, error) {
-	const query = `
-SELECT id, email, status, nickname, avatar, created_at, updated_at, user_type,
-       similarity(nickname || ' ' || email, ?) AS rank,
-       ts_headline('simple', nickname || ' ' || email, plainto_tsquery('simple', ?),
-                   'StartSel=<mark>, StopSel=</mark>, MaxWords=12, MinWords=1, ShortWord=1') AS snippet
-FROM user_info
-WHERE nickname ILIKE '%' || ? || '%'
-   OR email ILIKE '%' || ? || '%'
-ORDER BY rank DESC, created_at DESC, id ASC
-LIMIT ?`
-
-	var rows []UserSearchRow
-	if err := s.db.WithContext(ctx).Raw(query, search, search, search, search, limit).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 

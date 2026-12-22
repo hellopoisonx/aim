@@ -47,6 +47,7 @@ model/
 | 013 | `013_user_bots.sql` | 用户侧 Bot 所有权 |
 | 014 | `014_outbox_records.sql` | 事务发件箱（已被 015 删除） |
 | 015 | `015_event_journal.sql` | 事务消息回查表 `event_journal`，并 `DROP TABLE outbox_records` |
+| 019 | `019_drop_legacy_search_indexes.sql` | 删除旧聚合搜索专用索引（保留 `pg_trgm` 与其他功能索引） |
 
 ### 004_group_management.sql 详细
 
@@ -69,7 +70,7 @@ Docker Compose 的 `logic-migrate` 调用 `deploy/scripts/migrate-postgres.sh`�
 
 ## DAO 规则
 
-- DAO 方法按聚合命名：`CreateConversation`、`GetConversationMembers`、`UpsertFriendship`、`SearchMessagesGlobal` 等。
+- DAO 方法按聚合命名：`CreateConversation`、`GetConversationMembers`、`UpsertFriendship`、`GetMessageByID` 等；搜索投影批量查询位于 `model/dao/search_projection.go`。
 - 列表查询返回稳定排序；分页查询必须明确 limit 和 cursor 条件。
 - nullable 列在 `orm/` 中用指针表达，业务层用 `nil` 判断，不要猜零值含义。
 - 复杂查询（全文检索、`DISTINCT ON`、`UPDATE ... FROM ... RETURNING`）在 DAO 内用 `Raw`/`Exec` 实现。

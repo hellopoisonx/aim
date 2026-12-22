@@ -14,6 +14,7 @@ import (
 	"github.com/hellopoisonx/aim/app/shared/bottoken"
 	sharedcache "github.com/hellopoisonx/aim/app/shared/cache"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
+	"github.com/hellopoisonx/aim/app/shared/events"
 	"github.com/hellopoisonx/aim/app/shared/snowflake"
 	shareduser "github.com/hellopoisonx/aim/app/shared/user"
 
@@ -131,11 +132,18 @@ type BotTxRunner interface {
 	WithTx(ctx context.Context, fn func(tx BotManagementQuerier) error) error
 }
 
+// BotSearchTxRunner runs a bot profile mutation and its search source events
+// in one database transaction.
+type BotSearchTxRunner interface {
+	WithBotSearchTx(ctx context.Context, evts []events.SearchSourceChangedEvent, fn func(BotManagementQuerier) error) error
+}
+
 // BotService implements BotService RPC business logic.
 type BotService struct {
 	queries       BotQuerier
 	management    BotManagementQuerier
 	txRunner      BotTxRunner
+	searchTx      BotSearchTxRunner
 	idGen         *snowflake.Snowflake
 	botTokenCache *sharedcache.TypedCache[dao.BotTokenWithUser]
 }
@@ -157,6 +165,12 @@ func WithBotTxRunner(runner BotTxRunner) BotServiceOption {
 func WithBotIDGenerator(idGen *snowflake.Snowflake) BotServiceOption {
 	return func(s *BotService) {
 		s.idGen = idGen
+	}
+}
+
+func WithBotSearchTxRunner(runner BotSearchTxRunner) BotServiceOption {
+	return func(s *BotService) {
+		s.searchTx = runner
 	}
 }
 
@@ -427,6 +441,14 @@ func (s *BotService) inBotManagementTx(ctx context.Context, fn func(BotManagemen
 	return s.txRunner.WithTx(ctx, fn)
 }
 
+func (s *BotService) runBotSearchTx(ctx context.Context, botUserID int64, fn func(BotManagementQuerier) error) error {
+	if s.searchTx == nil {
+		return s.inBotManagementTx(ctx, fn)
+	}
+	evt := newSearchSourceEvent(s.idGen, events.SearchSourceUser, numericSourceID(botUserID), events.SearchOpUpsert, 0)
+	return s.searchTx.WithBotSearchTx(ctx, []events.SearchSourceChangedEvent{evt}, fn)
+}
+
 func (s *BotService) CreateUserBot(ctx context.Context, ownerUserID, botUserID int64, email, nickname, avatar string) (UserBotInfo, error) {
 	if ownerUserID <= 0 {
 		return UserBotInfo{}, errorx.NewCodeError(errorx.CodeBadInput, "owner_user_id is required")
@@ -450,7 +472,7 @@ func (s *BotService) CreateUserBot(ctx context.Context, ownerUserID, botUserID i
 		avatar = defaultBotAvatar
 	}
 
-	err := s.inBotManagementTx(ctx, func(q BotManagementQuerier) error {
+	err := s.runBotSearchTx(ctx, botUserID, func(q BotManagementQuerier) error {
 		if _, err := q.CreateUserBotProfile(ctx, botUserID, email, nickname, avatar); err != nil {
 			return err
 		}
@@ -517,12 +539,15 @@ func (s *BotService) UpdateUserBotProfile(ctx context.Context, ownerUserID, botU
 		avatar = defaultBotAvatar
 	}
 
-	queries, err := s.managementQueries()
-	if err != nil {
-		return UserBotInfo{}, err
-	}
-
-	info, err := queries.UpdateManagedUserBotProfile(ctx, ownerUserID, botUserID, nickname, avatar)
+	var (
+		info orm.UserInfo
+		err  error
+	)
+	err = s.runBotSearchTx(ctx, botUserID, func(q BotManagementQuerier) error {
+		var updateErr error
+		info, updateErr = q.UpdateManagedUserBotProfile(ctx, ownerUserID, botUserID, nickname, avatar)
+		return updateErr
+	})
 	if err != nil {
 		return UserBotInfo{}, botManagementErr(err, "bot not found")
 	}
@@ -541,7 +566,12 @@ func (s *BotService) SetUserBotStatus(ctx context.Context, ownerUserID, botUserI
 		status = shareduser.StatusEnabled
 	}
 
-	info, err := queries.UpdateManagedUserBotStatus(ctx, ownerUserID, botUserID, status)
+	var info orm.UserInfo
+	err = s.runBotSearchTx(ctx, botUserID, func(q BotManagementQuerier) error {
+		var updateErr error
+		info, updateErr = q.UpdateManagedUserBotStatus(ctx, ownerUserID, botUserID, status)
+		return updateErr
+	})
 	if err != nil {
 		return UserBotInfo{}, botManagementErr(err, "bot not found")
 	}
@@ -568,7 +598,7 @@ func (s *BotService) DeleteUserBot(ctx context.Context, ownerUserID, botUserID i
 
 	tokens, _ := queries.ListBotTokensByBot(ctx, botUserID)
 	var deleted bool
-	err = s.inBotManagementTx(ctx, func(q BotManagementQuerier) error {
+	err = s.runBotSearchTx(ctx, botUserID, func(q BotManagementQuerier) error {
 		if _, err := q.UpdateManagedUserBotStatus(ctx, ownerUserID, botUserID, 0); err != nil {
 			return err
 		}

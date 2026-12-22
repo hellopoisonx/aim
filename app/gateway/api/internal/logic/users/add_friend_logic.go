@@ -72,12 +72,15 @@ func (l *AddFriendLogic) AddFriend(req *types.AddFriendRequest) (resp *types.Add
 		// hiccup must not fail the REST call.
 		if l.svcCtx.FriendAppPub != nil {
 			if err := l.svcCtx.FriendAppPub.PublishFriendApplication(l.ctx, events.FriendApplicationEvent{
-				TargetUserID: item.FriendId,
-				UserID:       item.UserId,
-				FriendID:     item.FriendId,
-				Status:       item.Status,
-				CreatedAt:    item.CreatedAt,
-				UpdatedAt:    item.UpdatedAt,
+				TargetUserID:    item.FriendId,
+				UserID:          item.UserId,
+				FriendID:        item.FriendId,
+				Status:          item.Status,
+				CreatedAt:       item.CreatedAt,
+				UpdatedAt:       item.UpdatedAt,
+				RequesterUserID: userID,
+				RecipientUserID: item.FriendId,
+				ActorID:         userID,
 			}); err != nil {
 				logc.Alert(l.ctx, fmt.Sprintf("publish friend application failed: %v", err))
 			}

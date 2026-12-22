@@ -12,3 +12,5 @@
 
 - ”refresh token 和 access token 的签发属于 auth 域， 但是 access token （jwt） 的快速验签发生在 gateway 域“
 - ”只要涉及到 REST API， 一定归属于 gateway 域， 其他域只暴露内部grpc调用接口， 由gateway代理转发“
+
+- "搜索、search、search_documents、索引、回填、UnifiedSearch、好友申请搜索" -> `aim-search-domain`（若涉及 REST 入口仍先看 `aim-gateway-domain`）

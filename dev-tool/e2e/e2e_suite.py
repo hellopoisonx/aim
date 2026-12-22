@@ -750,6 +750,7 @@ def main() -> int:
                 )
 
                 # 统一搜索
+                # 统一搜索（引用-only 契约）
                 def search_ready():
                     resp = alice_http.get(
                         "/api/search",
@@ -762,19 +763,49 @@ def main() -> int:
                     if not resp.is_api_ok():
                         return False, {"status": resp.status_code, "body": resp.body}
                     data = resp.data or {}
-                    users = data.get("users") or []
+                    hits = data.get("hits") or []
                     ok = any(
-                        int((item.get("user") or {}).get("id", 0))
-                        == env["ids"]["alice"]
-                        for item in users
-                    )
-                    return ok, {"users": users[:3], "conversations": data.get("conversations", [])[:3]}
+                        item.get("source_type") == "user"
+                        and str(item.get("source_id", ""))
+                        == str(env["ids"]["alice"])
+                        and int(item.get("user_id", 0)) == env["ids"]["alice"]
+                        for item in hits
+                    ) and all("snippet" not in item for item in hits)
+                    ok = ok and "users" not in data and "messages" not in data
+                    return ok, {"hits": hits[:3], "has_more": data.get("has_more")}
 
                 case.eventually(
                     search_ready,
                     timeout=5.0,
                     interval=0.4,
-                    description="统一搜索命中 Alice",
+                    description="统一搜索命中 Alice 且仅返回引用",
+                )
+
+                def application_search_ready():
+                    resp = alice_http.get(
+                        "/api/search",
+                        params={
+                            "q": env["accounts"]["alice"].username,
+                            "scope": "friend_applications",
+                            "limit": 20,
+                        },
+                    )
+                    if not resp.is_api_ok():
+                        return False, {"status": resp.status_code, "body": resp.body}
+                    hits = (resp.data or {}).get("hits") or []
+                    expected = f"{env['ids']['alice']}:{env['ids']['bob']}"
+                    ok = any(
+                        item.get("source_type") == "friend_application"
+                        and str(item.get("source_id", "")) == expected
+                        for item in hits
+                    )
+                    return ok, {"hits": hits[:3]}
+
+                case.eventually(
+                    application_search_ready,
+                    timeout=5.0,
+                    interval=0.4,
+                    description="好友申请 scope 命中 Alice→Bob",
                 )
 
                 alice_ws.disconnect()

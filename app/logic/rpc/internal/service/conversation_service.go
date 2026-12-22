@@ -134,6 +134,14 @@ type TransactionalConversationTxRunner interface {
 	WithEventTx(ctx context.Context, message rocketmq.TransactionalMessage, fn func(tx ConversationStore) error) error
 }
 
+// TransactionalConversationBatchTxRunner publishes multiple transactional
+// messages atomically with the callback (used when a conversation mutation is
+// both a system-message event and a search source change trigger).
+type TransactionalConversationBatchTxRunner interface {
+	TransactionalConversationTxRunner
+	WithEventsTx(ctx context.Context, messages []rocketmq.TransactionalMessage, fn func(tx ConversationStore) error) error
+}
+
 type systemMessageContent struct {
 	Event       string  `json:"event"`
 	OperatorID  int64   `json:"operator_id"`
@@ -146,6 +154,7 @@ type ConversationService struct {
 	txRunner      ConversationTxRunner
 	idGen         *snowflake.Snowflake
 	eventTopic    string
+	searchTopic   string
 	convCache     *sharedcache.TypedCache[orm.Conversation]
 	membersCache  *sharedcache.TypedCache[[]orm.ConversationMember]
 	timelineCache TimelineCache
@@ -175,6 +184,14 @@ func WithTimelineCache(cache TimelineCache) ConversationServiceOption {
 func WithTransactionalEvents(topic string) ConversationServiceOption {
 	return func(s *ConversationService) {
 		s.eventTopic = topic
+	}
+}
+
+// WithSearchSourceEvents publishes conversation search source triggers on topic
+// in the same local transaction as the mutation.
+func WithSearchSourceEvents(topic string) ConversationServiceOption {
+	return func(s *ConversationService) {
+		s.searchTopic = topic
 	}
 }
 
@@ -213,33 +230,56 @@ func (s *ConversationService) transactionalEventsEnabled() bool {
 	return ok
 }
 
-// inTxWithEvent runs fn inside a database transaction and publishes payload as
-// a transactional event in the same commit. Without a transactional runner it
-// degrades to a plain transaction and no event is published.
-//
-// The payload must therefore be complete before the transaction starts: the
-// half message body is fixed at send time. Both user messages and system
-// messages publish through this path, so the shared archive consumer owns the
-// timeline seq, the window warm and the timeline event.
-func (s *ConversationService) inTxWithEvent(ctx context.Context, payload events.TransferEvent, fn func(tx ConversationStore) error) error {
-	if !s.transactionalEventsEnabled() {
-		return s.InTx(ctx, fn)
-	}
-	runner := s.txRunner.(TransactionalConversationTxRunner)
+// inTxWithEvents runs fn inside a database transaction and publishes payload
+// (when non-nil) and search source events transactionally in the same commit.
+// Without a transactional runner it degrades to a plain transaction and no
+// event is published.
+func (s *ConversationService) inTxWithEvents(ctx context.Context, payload *events.TransferEvent, searchEvts []events.SearchSourceChangedEvent, fn func(tx ConversationStore) error) error {
+	var messages []rocketmq.TransactionalMessage
 
-	payload.TraceContextFields = tracing.InjectTraceContext(ctx)
-	body, err := json.Marshal(payload)
-	if err != nil {
-		logc.Errorf(ctx, "failed to marshal conversation event: %v", err)
-		return err
+	if payload != nil && s.transactionalEventsEnabled() {
+		ev := *payload
+		ev.TraceContextFields = tracing.InjectTraceContext(ctx)
+		body, err := json.Marshal(ev)
+		if err != nil {
+			logc.Errorf(ctx, "failed to marshal conversation event: %v", err)
+			return err
+		}
+		messages = append(messages, rocketmq.TransactionalMessage{
+			Topic:    s.eventTopic,
+			EventUID: conversationEventUID(ev.MessageID),
+			Key:      strconv.FormatInt(ev.ConversationID, 10),
+			Body:     body,
+		})
+	}
+	if s.searchTopic != "" && len(searchEvts) > 0 {
+		searchMessages, err := BuildSearchEventMessages(ctx, s.searchTopic, searchEvts)
+		if err != nil {
+			return err
+		}
+		messages = append(messages, searchMessages...)
 	}
 
-	return runner.WithEventTx(ctx, rocketmq.TransactionalMessage{
-		Topic:    s.eventTopic,
-		EventUID: conversationEventUID(payload.MessageID),
-		Key:      strconv.FormatInt(payload.ConversationID, 10),
-		Body:     body,
-	}, fn)
+	if len(messages) == 0 {
+		return s.withStore(ctx, fn)
+	}
+	if batch, ok := s.txRunner.(TransactionalConversationBatchTxRunner); ok {
+		return batch.WithEventsTx(ctx, messages, fn)
+	}
+	if len(messages) == 1 && payload != nil {
+		if runner, ok := s.txRunner.(TransactionalConversationTxRunner); ok {
+			return runner.WithEventTx(ctx, messages[0], fn)
+		}
+	}
+	return s.withStore(ctx, fn)
+}
+
+func (s *ConversationService) conversationSearchEvent(conversationID int64) events.SearchSourceChangedEvent {
+	var gen IDGenerator
+	if s.idGen != nil {
+		gen = s.idGen
+	}
+	return newSearchSourceEvent(gen, events.SearchSourceConversation, numericSourceID(conversationID), events.SearchOpUpsert, 0)
 }
 
 // conversationEventUID is the deterministic event identity used by the
@@ -295,7 +335,7 @@ func (s *ConversationService) buildSystemMessage(event string, operatorID int64,
 // the archive consumer allocates its seq, warms the timeline window and
 // publishes the timeline event. Without transactional publishing the message is
 // inserted inside the mutation transaction so local runs keep a record.
-func (s *ConversationService) insertSystemMessageTx(ctx context.Context, conversationID, operatorID int64, event string, contentTargetIDs, notifyTargetIDs []int64, mutate func(ConversationStore) error) error {
+func (s *ConversationService) insertSystemMessageTx(ctx context.Context, conversationID, operatorID int64, event string, contentTargetIDs, notifyTargetIDs []int64, searchEvts []events.SearchSourceChangedEvent, mutate func(ConversationStore) error) error {
 	messageID, err := s.idGen.NextID()
 	if err != nil {
 		return err
@@ -328,7 +368,7 @@ func (s *ConversationService) insertSystemMessageTx(ctx context.Context, convers
 		return nil
 	}
 
-	return s.inTxWithEvent(ctx, events.TransferEvent{
+	return s.inTxWithEvents(ctx, &events.TransferEvent{
 		MessageID:      messageID,
 		ConversationID: conversationID,
 		SenderID:       0,
@@ -337,7 +377,7 @@ func (s *ConversationService) insertSystemMessageTx(ctx context.Context, convers
 		TargetUserIDs:  notifyTargetIDs,
 		Timestamp:      time.Now().UnixMilli(),
 		IsSystem:       true,
-	}, mutate)
+	}, searchEvts, mutate)
 }
 
 func (s *ConversationService) memberRole(ctx context.Context, conversationID, userID int64) (sharedconversation.Role, error) {
@@ -593,7 +633,7 @@ func (s *ConversationService) CreateConversation(ctx context.Context, conversati
 	}
 
 	var conv orm.Conversation
-	err = s.withStore(ctx, func(store ConversationStore) error {
+	err = s.inTxWithEvents(ctx, nil, []events.SearchSourceChangedEvent{s.conversationSearchEvent(conversationID)}, func(store ConversationStore) error {
 		created, err := store.CreateConversation(ctx, conversationID, conversationType, name, avatar, creatorID)
 		if err != nil {
 			return err
@@ -926,7 +966,7 @@ func (s *ConversationService) AddGroupMembers(ctx context.Context, conversationI
 		targetUserIDs = append(targetUserIDs, mid)
 	}
 
-	err = s.insertSystemMessageTx(ctx, conversationID, operatorID, "member_joined", newMemberIDs, targetUserIDs, func(tx ConversationStore) error {
+	err = s.insertSystemMessageTx(ctx, conversationID, operatorID, "member_joined", newMemberIDs, targetUserIDs, []events.SearchSourceChangedEvent{s.conversationSearchEvent(conversationID)}, func(tx ConversationStore) error {
 		existingMembers, err := tx.GetConversationMembers(ctx, conversationID)
 		if err != nil {
 			return err
@@ -1017,7 +1057,7 @@ func (s *ConversationService) RemoveGroupMembers(ctx context.Context, conversati
 		}
 	}
 
-	err = s.insertSystemMessageTx(ctx, conversationID, operatorID, "member_removed", removeMemberIDs, memberUserIDs(members), func(tx ConversationStore) error {
+	err = s.insertSystemMessageTx(ctx, conversationID, operatorID, "member_removed", removeMemberIDs, memberUserIDs(members), []events.SearchSourceChangedEvent{s.conversationSearchEvent(conversationID)}, func(tx ConversationStore) error {
 		_, err := tx.RemoveConversationMembers(ctx, conversationID, removeMemberIDs)
 		return err
 	})
@@ -1054,7 +1094,7 @@ func (s *ConversationService) LeaveGroup(ctx context.Context, conversationID, us
 		return err
 	}
 
-	err = s.insertSystemMessageTx(ctx, conversationID, userID, "member_left", []int64{userID}, memberUserIDs(members), func(tx ConversationStore) error {
+	err = s.insertSystemMessageTx(ctx, conversationID, userID, "member_left", []int64{userID}, memberUserIDs(members), []events.SearchSourceChangedEvent{s.conversationSearchEvent(conversationID)}, func(tx ConversationStore) error {
 		_, err := tx.RemoveConversationMembers(ctx, conversationID, []int64{userID})
 		return err
 	})
@@ -1087,7 +1127,7 @@ func (s *ConversationService) DismissGroup(ctx context.Context, conversationID, 
 		return err
 	}
 
-	err = s.insertSystemMessageTx(ctx, conversationID, operatorID, "group_dismissed", nil, memberUserIDs(members), func(tx ConversationStore) error {
+	err = s.insertSystemMessageTx(ctx, conversationID, operatorID, "group_dismissed", nil, memberUserIDs(members), []events.SearchSourceChangedEvent{s.conversationSearchEvent(conversationID)}, func(tx ConversationStore) error {
 		return tx.DeactivateConversation(ctx, conversationID)
 	})
 	if err != nil {
@@ -1145,7 +1185,7 @@ func (s *ConversationService) UpdateGroupInfo(ctx context.Context, conversationI
 		return orm.Conversation{}, err
 	}
 
-	err = s.insertSystemMessageTx(ctx, conversationID, operatorID, eventType, nil, memberUserIDs(members), func(tx ConversationStore) error {
+	err = s.insertSystemMessageTx(ctx, conversationID, operatorID, eventType, nil, memberUserIDs(members), []events.SearchSourceChangedEvent{s.conversationSearchEvent(conversationID)}, func(tx ConversationStore) error {
 		return tx.UpdateConversation(ctx, conversationID, name, avatar)
 	})
 	if err != nil {

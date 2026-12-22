@@ -5,7 +5,7 @@ import {
   UserPlusIcon,
   UsersIcon,
 } from "lucide-react"
-import { type SyntheticEvent, useMemo, useState } from "react"
+import { type SyntheticEvent, useEffect, useMemo, useState } from "react"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -23,13 +23,11 @@ import type {
   ConversationItem,
   EntityId,
   FriendshipItem,
+  SearchHitItem,
   SearchResponse,
+  UserInfo,
 } from "@/lib/types"
-import {
-  formatTimestamp,
-  initialsFromName,
-  tokenizeMarkedSnippet,
-} from "@/lib/utils"
+import { formatTimestamp, hasId, initialsFromName } from "@/lib/utils"
 
 interface SearchDialogProps {
   open: boolean
@@ -37,29 +35,23 @@ interface SearchDialogProps {
   scopedConversation?: ConversationItem | null
   currentUserId: EntityId
   friends: FriendshipItem[]
-  onSelectConversation: (conversationId: EntityId) => void
+  conversations: ConversationItem[]
+  onSelectConversation: (conversationId: EntityId, messageId?: EntityId) => void
   onStartDirectChat: (targetUserId: EntityId, name?: string) => Promise<void>
   onFriendRequested: () => void
+  onOpenApplications: () => void
 }
 
-function HighlightedSnippet({ snippet }: { snippet: string }) {
-  const tokens = tokenizeMarkedSnippet(snippet)
-  return (
-    <span className="text-xs text-muted-foreground break-all">
-      {tokens.map((tok, idx) =>
-        tok.highlighted ? (
-          <mark
-            key={idx}
-            className="rounded-xs bg-primary/15 px-0.5 text-foreground font-medium"
-          >
-            {tok.text}
-          </mark>
-        ) : (
-          <span key={idx}>{tok.text}</span>
-        )
-      )}
-    </span>
-  )
+type SearchScope =
+  | "all"
+  | "messages"
+  | "conversations"
+  | "friends"
+  | "users"
+  | "friend_applications"
+
+function userKey(id: EntityId): string {
+  return String(id)
 }
 
 export function SearchDialog({
@@ -68,14 +60,16 @@ export function SearchDialog({
   scopedConversation,
   currentUserId,
   friends,
+  conversations,
   onSelectConversation,
   onStartDirectChat,
   onFriendRequested,
+  onOpenApplications,
 }: SearchDialogProps) {
   const [query, setQuery] = useState("")
-  const [scope, setScope] = useState<
-    "all" | "messages" | "conversations" | "friends" | "users"
-  >(scopedConversation ? "messages" : "all")
+  const [scope, setScope] = useState<SearchScope>(
+    scopedConversation ? "messages" : "all"
+  )
   const [onlyCurrentConv, setOnlyCurrentConv] = useState(
     Boolean(scopedConversation)
   )
@@ -83,25 +77,101 @@ export function SearchDialog({
   const [loading, setLoading] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [addingUserId, setAddingUserId] = useState<EntityId | null>(null)
-  // Users the user is already friends with must not show an "add friend"
-  // button, and the search result must not contain the user itself.
+  const [userProfiles, setUserProfiles] = useState<Record<string, UserInfo>>({})
+
   const friendIds = useMemo(() => {
-    const ids = new Set<EntityId>()
+    const ids = new Set<string>()
     for (const friend of friends) {
       const peerId =
         friend.user_id === currentUserId ? friend.friend_id : friend.user_id
-      ids.add(peerId)
-    }
-    for (const item of results?.friends ?? []) {
-      ids.add(item.user.id)
+      ids.add(userKey(peerId))
     }
     return ids
-  }, [friends, currentUserId, results])
+  }, [friends, currentUserId])
 
-  const visibleUsers = useMemo(
-    () => (results?.users ?? []).filter((item) => item.user.id !== currentUserId),
-    [results, currentUserId]
+  const conversationById = useMemo(() => {
+    const map = new Map<string, ConversationItem>()
+    for (const conversation of conversations) {
+      map.set(userKey(conversation.conversation_id), conversation)
+    }
+    return map
+  }, [conversations])
+
+  const friendByPeerId = useMemo(() => {
+    const map = new Map<string, FriendshipItem>()
+    for (const friend of friends) {
+      const peerId =
+        friend.user_id === currentUserId ? friend.friend_id : friend.user_id
+      map.set(userKey(peerId), friend)
+    }
+    return map
+  }, [friends, currentUserId])
+
+  const hits = results?.hits ?? []
+  const userHits = hits.filter((hit) => hit.source_type === "user")
+  const friendHits = hits.filter((hit) => hit.source_type === "friend")
+  const conversationHits = hits.filter(
+    (hit) => hit.source_type === "conversation"
   )
+  const messageHits = hits.filter((hit) => hit.source_type === "message")
+  const applicationHits = hits.filter(
+    (hit) => hit.source_type === "friend_application"
+  )
+
+  useEffect(() => {
+    if (!open || hits.length === 0) return
+    const idsToFetch = new Set<string>()
+    const consider = (id: EntityId) => {
+      if (!hasId(id) || userKey(id) === userKey(currentUserId)) return
+      const key = userKey(id)
+      if (!userProfiles[key]) idsToFetch.add(key)
+    }
+    for (const hit of hits) {
+      if (hit.source_type === "user") consider(hit.user_id)
+      if (hit.source_type === "friend") consider(hit.friend_id)
+      if (hit.source_type === "friend_application") {
+        consider(hit.user_id)
+        consider(hit.friend_id)
+      }
+    }
+    if (idsToFetch.size === 0) return
+    let cancelled = false
+    void Promise.all(
+      Array.from(idsToFetch).map(async (id) => {
+        try {
+          const user = await aimApi.getUserById(id)
+          if (!cancelled) {
+            setUserProfiles((prev) => ({ ...prev, [id]: user }))
+          }
+        } catch {
+          // Reference-only hits degrade to the numeric id when profile lookup fails.
+        }
+      })
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [open, hits, currentUserId, userProfiles])
+
+  function profileFor(id: EntityId): { name: string; avatar?: string } {
+    const key = userKey(id)
+    const profile = userProfiles[key]
+    if (profile) {
+      return { name: profile.nickname || profile.email, avatar: profile.avatar }
+    }
+    const friend = friendByPeerId.get(key)
+    if (friend) {
+      return {
+        name: friend.name || `用户 #${key}`,
+        avatar: friend.avatar,
+      }
+    }
+    if (key === userKey(currentUserId)) {
+      return { name: "我" }
+    }
+    return { name: `用户 #${key}` }
+  }
+
   async function runSearch(cursor?: { createdAt: number; id: EntityId }) {
     const trimmed = query.trim()
     if (!trimmed) return
@@ -128,7 +198,7 @@ export function SearchDialog({
       if (cursor && results) {
         setResults({
           ...data,
-          messages: [...results.messages, ...(data.messages ?? [])],
+          hits: [...results.hits, ...(data.hits ?? [])],
         })
       } else {
         setResults(data)
@@ -157,13 +227,17 @@ export function SearchDialog({
     }
   }
 
+  function peerIdForFriendHit(hit: SearchHitItem): EntityId {
+    return hit.user_id === currentUserId ? hit.friend_id : hit.user_id
+  }
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-2xl max-h-[calc(100dvh-2rem)] flex flex-col overflow-hidden p-0 gap-0">
         <DialogHeader className="px-6 pt-6 pb-2 shrink-0">
           <DialogTitle>统一搜索</DialogTitle>
           <DialogDescription>
-            搜索消息记录、会话、好友或全站用户
+            搜索消息记录、会话、好友、好友申请或全站用户
           </DialogDescription>
         </DialogHeader>
         <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-2 space-y-3">
@@ -188,9 +262,7 @@ export function SearchDialog({
               value={onlyCurrentConv ? "messages" : scope}
               onValueChange={(v) => {
                 setOnlyCurrentConv(false)
-                setScope(
-                  v as "all" | "messages" | "conversations" | "friends" | "users"
-                )
+                setScope(v as SearchScope)
               }}
             >
               <TabsList>
@@ -198,6 +270,7 @@ export function SearchDialog({
                 <TabsTrigger value="messages">消息</TabsTrigger>
                 <TabsTrigger value="conversations">会话</TabsTrigger>
                 <TabsTrigger value="friends">好友</TabsTrigger>
+                <TabsTrigger value="friend_applications">好友申请</TabsTrigger>
                 <TabsTrigger value="users">用户</TabsTrigger>
               </TabsList>
             </Tabs>
@@ -209,7 +282,9 @@ export function SearchDialog({
                 size="sm"
                 onClick={() => setOnlyCurrentConv((prev) => !prev)}
               >
-                仅当前会话: {scopedConversation.name || `#${scopedConversation.conversation_id}`}
+                仅当前会话:{" "}
+                {scopedConversation.name ||
+                  `#${scopedConversation.conversation_id}`}
               </Button>
             ) : null}
           </div>
@@ -223,220 +298,289 @@ export function SearchDialog({
           <div className="rounded-md border p-3">
             {!results ? (
               <div className="h-80 flex items-center justify-center text-sm text-muted-foreground">
-                输入关键词搜索消息、群组、好友或用户
+                输入关键词搜索消息、群组、好友、好友申请或用户
               </div>
             ) : (
               <div className="space-y-5">
-                {results.conversations?.length ? (
+                {conversationHits.length ? (
                   <div className="space-y-2">
                     <div className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
                       <UsersIcon className="size-3.5" />
-                      <span>会话 ({results.conversations.length})</span>
+                      <span>会话 ({conversationHits.length})</span>
                     </div>
                     <div className="space-y-1">
-                      {results.conversations.map((item) => (
-                        <button
-                          key={item.conversation.conversation_id}
-                          type="button"
-                          onClick={() => {
-                            onSelectConversation(item.conversation.conversation_id)
-                            onOpenChange(false)
-                          }}
-                          className="w-full flex items-center justify-between gap-3 rounded-md p-2 text-left hover:bg-accent transition-colors"
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <Avatar className="size-8">
-                              <AvatarImage src={item.conversation.avatar} />
-                              <AvatarFallback>
-                                {initialsFromName(item.conversation.name, "C")}
-                              </AvatarFallback>
-                            </Avatar>
-                            <div className="min-w-0">
-                              <div className="text-sm font-medium truncate">
-                                {item.conversation.name ||
-                                  `会话 #${item.conversation.conversation_id}`}
+                      {conversationHits.map((hit) => {
+                        const conversation = conversationById.get(hit.source_id)
+                        const conversationId = hit.conversation_id || hit.source_id
+                        const name =
+                          conversation?.name || `会话 #${hit.source_id}`
+                        return (
+                          <button
+                            key={`conversation-${hit.source_id}`}
+                            type="button"
+                            onClick={() => {
+                              onSelectConversation(conversationId)
+                              onOpenChange(false)
+                            }}
+                            className="w-full flex items-center justify-between gap-3 rounded-md p-2 text-left hover:bg-accent transition-colors"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <Avatar className="size-8">
+                                <AvatarImage src={conversation?.avatar} />
+                                <AvatarFallback>
+                                  {initialsFromName(name, "C")}
+                                </AvatarFallback>
+                              </Avatar>
+                              <div className="min-w-0">
+                                <div className="text-sm font-medium truncate">
+                                  {name}
+                                </div>
+                                <div className="text-xs text-muted-foreground">
+                                  会话 #{hit.source_id}
+                                </div>
                               </div>
-                              <HighlightedSnippet snippet={item.snippet} />
-                          </div>
-                        </div>
-                        <Badge variant="outline">
-                          {item.conversation.conversation_type === "group"
-                            ? "群聊"
-                            : "单聊"}
-                        </Badge>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
-
-              {results.friends?.length ? (
-                <div className="space-y-2">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
-                    <MessageSquareIcon className="size-3.5" />
-                    <span>好友 ({results.friends.length})</span>
-                  </div>
-                  <div className="space-y-1">
-                    {results.friends.map((item) => (
-                      <div
-                        key={item.user.id}
-                        className="flex items-center justify-between gap-3 rounded-md p-2 hover:bg-accent"
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <Avatar className="size-8">
-                            <AvatarImage src={item.user.avatar} />
-                            <AvatarFallback>
-                              {initialsFromName(
-                                item.user.nickname || item.friendship.name
-                              )}
-                            </AvatarFallback>
-                          </Avatar>
-                          <div className="min-w-0">
-                            <div className="text-sm font-medium truncate">
-                              {item.user.nickname || item.friendship.name}
                             </div>
-                            <HighlightedSnippet snippet={item.snippet} />
-                          </div>
-                        </div>
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => {
-                            void onStartDirectChat(
-                              item.user.id,
-                              item.user.nickname || item.friendship.name
-                            )
-                            onOpenChange(false)
-                          }}
-                        >
-                          发消息
-                        </Button>
-                      </div>
-                    ))}
+                            <Badge variant="outline">
+                              {conversation?.conversation_type === "group"
+                                ? "群聊"
+                                : "单聊"}
+                            </Badge>
+                          </button>
+                        )
+                      })}
+                    </div>
                   </div>
-                </div>
-              ) : null}
+                ) : null}
 
-              {visibleUsers.length ? (
-                <div className="space-y-2">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
-                    <UserPlusIcon className="size-3.5" />
-                    <span>用户 ({visibleUsers.length})</span>
-                  </div>
-                  <div className="space-y-1">
-                    {visibleUsers.map((item) => (
-                      <div
-                        key={item.user.id}
-                        className="flex items-center justify-between gap-3 rounded-md p-2 hover:bg-accent"
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <Avatar className="size-8">
-                            <AvatarImage src={item.user.avatar} />
-                            <AvatarFallback>
-                              {initialsFromName(item.user.nickname)}
-                            </AvatarFallback>
-                          </Avatar>
-                          <div className="min-w-0">
-                            <div className="text-sm font-medium truncate">
-                              {item.user.nickname} (ID: {item.user.id})
+                {friendHits.length ? (
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+                      <MessageSquareIcon className="size-3.5" />
+                      <span>好友 ({friendHits.length})</span>
+                    </div>
+                    <div className="space-y-1">
+                      {friendHits.map((hit) => {
+                        const peerId = peerIdForFriendHit(hit)
+                        const profile = profileFor(peerId)
+                        return (
+                          <div
+                            key={`friend-${hit.source_id}`}
+                            className="flex items-center justify-between gap-3 rounded-md p-2 hover:bg-accent"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <Avatar className="size-8">
+                                <AvatarImage src={profile.avatar} />
+                                <AvatarFallback>
+                                  {initialsFromName(profile.name)}
+                                </AvatarFallback>
+                              </Avatar>
+                              <div className="min-w-0">
+                                <div className="text-sm font-medium truncate">
+                                  {profile.name}
+                                </div>
+                                <div className="text-xs text-muted-foreground">
+                                  好友标签命中
+                                </div>
+                              </div>
                             </div>
-                            <HighlightedSnippet snippet={item.snippet} />
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          {friendIds.has(item.user.id) ? (
                             <Button
                               size="sm"
                               variant="secondary"
                               onClick={() => {
-                                void onStartDirectChat(
-                                  item.user.id,
-                                  item.user.nickname
-                                )
+                                void onStartDirectChat(peerId, profile.name)
                                 onOpenChange(false)
                               }}
                             >
                               发消息
                             </Button>
-                          ) : (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              disabled={addingUserId === item.user.id}
-                              onClick={() => void handleAddFriend(item.user.id)}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                ) : null}
+
+                {applicationHits.length ? (
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+                      <UserPlusIcon className="size-3.5" />
+                      <span>好友申请 ({applicationHits.length})</span>
+                    </div>
+                    <div className="space-y-1">
+                      {applicationHits.map((hit) => {
+                        const requester = profileFor(hit.user_id)
+                        const recipient = profileFor(hit.friend_id)
+                        return (
+                          <button
+                            key={`friend-application-${hit.source_id}`}
+                            type="button"
+                            onClick={() => {
+                              onOpenApplications()
+                              onOpenChange(false)
+                            }}
+                            className="w-full flex items-center justify-between gap-3 rounded-md p-2 text-left hover:bg-accent transition-colors"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-sm font-medium truncate">
+                                {requester.name} → {recipient.name}
+                              </div>
+                              <div className="text-xs text-muted-foreground">
+                                好友申请记录 #{hit.source_id}
+                              </div>
+                            </div>
+                            <span className="text-xs text-muted-foreground">
+                              {formatTimestamp(hit.source_updated_at)}
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                ) : null}
+
+                {userHits.filter((hit) => hit.user_id !== currentUserId).length ? (
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+                      <UserPlusIcon className="size-3.5" />
+                      <span>
+                        用户 (
+                        {
+                          userHits.filter(
+                            (hit) => hit.user_id !== currentUserId
+                          ).length
+                        }
+                        )
+                      </span>
+                    </div>
+                    <div className="space-y-1">
+                      {userHits
+                        .filter((hit) => hit.user_id !== currentUserId)
+                        .map((hit) => {
+                          const profile = profileFor(hit.user_id)
+                          const isFriend = friendIds.has(userKey(hit.user_id))
+                          return (
+                            <div
+                              key={`user-${hit.source_id}`}
+                              className="flex items-center justify-between gap-3 rounded-md p-2 hover:bg-accent"
                             >
-                              加好友
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <Avatar className="size-8">
+                                  <AvatarImage src={profile.avatar} />
+                                  <AvatarFallback>
+                                    {initialsFromName(profile.name)}
+                                  </AvatarFallback>
+                                </Avatar>
+                                <div className="min-w-0">
+                                  <div className="text-sm font-medium truncate">
+                                    {profile.name} (ID: {hit.user_id})
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {isFriend ? (
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    onClick={() => {
+                                      void onStartDirectChat(
+                                        hit.user_id,
+                                        profile.name
+                                      )
+                                      onOpenChange(false)
+                                    }}
+                                  >
+                                    发消息
+                                  </Button>
+                                ) : (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    disabled={addingUserId === hit.user_id}
+                                    onClick={() =>
+                                      void handleAddFriend(hit.user_id)
+                                    }
+                                  >
+                                    加好友
+                                  </Button>
+                                )}
+                              </div>
+                            </div>
+                          )
+                        })}
+                    </div>
                   </div>
-                </div>
-              ) : null}
+                ) : null}
 
-              {results.messages?.length ? (
-                <div className="space-y-2">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
-                    <FileTextIcon className="size-3.5" />
-                    <span>消息 ({results.messages.length})</span>
-                  </div>
-                  <div className="space-y-1">
-                    {results.messages.map((item) => (
-                      <button
-                        key={item.message.id}
+                {messageHits.length ? (
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+                      <FileTextIcon className="size-3.5" />
+                      <span>消息 ({messageHits.length})</span>
+                    </div>
+                    <div className="space-y-1">
+                      {messageHits.map((hit) => {
+                        const conversation = conversationById.get(
+                          String(hit.conversation_id)
+                        )
+                        const conversationName =
+                          conversation?.name ||
+                          `会话 #${hit.conversation_id}`
+                        return (
+                          <button
+                            key={`message-${hit.source_id}`}
+                            type="button"
+                            onClick={() => {
+                              onSelectConversation(
+                                hit.conversation_id,
+                                hit.message_id || hit.source_id
+                              )
+                              onOpenChange(false)
+                            }}
+                            className="w-full flex items-center justify-between gap-3 rounded-md border p-2.5 text-left hover:bg-accent transition-colors"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-sm font-medium truncate">
+                                {conversationName}
+                              </div>
+                              <div className="text-xs text-muted-foreground">
+                                消息 #{hit.message_id || hit.source_id}
+                              </div>
+                            </div>
+                            <span className="text-xs text-muted-foreground shrink-0">
+                              {formatTimestamp(hit.source_created_at)}
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                    {results.has_more ? (
+                      <Button
                         type="button"
-                        onClick={() => {
-                          onSelectConversation(item.message.conversation_id)
-                          onOpenChange(false)
-                        }}
-                        className="w-full flex flex-col gap-1 rounded-md border p-2.5 text-left hover:bg-accent transition-colors"
+                        variant="outline"
+                        size="sm"
+                        className="w-full"
+                        disabled={loading}
+                        onClick={() =>
+                          void runSearch({
+                            createdAt: results.next_cursor_created_at,
+                            id: results.next_cursor_id,
+                          })
+                        }
                       >
-                        <div className="flex items-center justify-between text-xs text-muted-foreground">
-                          <span className="font-medium text-foreground">
-                            {item.message.sender_info?.name ||
-                              `用户 #${item.message.sender_id}`}{" "}
-                            · 会话 #{item.message.conversation_id}
-                          </span>
-                          <span>{formatTimestamp(item.message.created_at)}</span>
-                        </div>
-                        <HighlightedSnippet
-                          snippet={item.snippet || item.message.content}
-                        />
-                      </button>
-                    ))}
+                        加载更多结果
+                      </Button>
+                    ) : null}
                   </div>
-                  {results.has_more ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="w-full"
-                      disabled={loading}
-                      onClick={() =>
-                        void runSearch({
-                          createdAt: results.next_cursor_created_at,
-                          id: results.next_cursor_id,
-                        })
-                      }
-                    >
-                      加载更多消息结果
-                    </Button>
-                  ) : null}
-                </div>
-              ) : null}
+                ) : null}
 
-              {!results.conversations?.length &&
-                !results.friends?.length &&
-                !visibleUsers.length &&
-                !results.messages?.length ? (
-                <div className="h-64 flex items-center justify-center text-sm text-muted-foreground">
-                  未找到匹配结果
-                </div>
-              ) : null}
-            </div>
-          )}
-        </div>
+                {hits.length === 0 ? (
+                  <div className="h-64 flex items-center justify-center text-sm text-muted-foreground">
+                    未找到匹配结果
+                  </div>
+                ) : null}
+              </div>
+            )}
+          </div>
         </div>
       </DialogContent>
     </Dialog>

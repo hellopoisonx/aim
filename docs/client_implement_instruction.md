@@ -414,38 +414,45 @@ DELETE /api/friends/:friend_id/tags/:tag_id
 ```
 GET /api/search
   ?q=搜索关键词
-  &scope=users,friends,conversations,messages   // 可选，逗号分隔
+  &scope=users,friends,conversations,messages,friend_applications   // 可选，逗号分隔
   &conversation_id=456                           // 可选，限定消息搜索会话
-  &cursor_created_at=1700000000000              // 可选，消息分页游标
+  &cursor_created_at=1700000000000              // 可选，统一分页游标
   &cursor_id=10001                              // 可选
   &limit=20                                     // 可选，默认 20，最大 100
 ```
 
-返回按 scope 分类的结果，每条含 `snippet` 高亮片段：
+响应只返回**出处引用**，不再返回完整业务对象、正文或 `snippet`：
 
 ```json
 {
   "code": 0,
   "body": {
-    "users": [{"user": {...}, "snippet": "含<mark>关键</mark>词的片段"}],
-    "friends": [{"friendship": {...}, "user": {...}, "snippet": "..."}],
-    "conversations": [{"conversation": {...}, "snippet": "..."}],
-    "messages": [{"message": {...}, "snippet": "..."}],
-    "next_cursor_created_at": ...,
-    "next_cursor_id": ...,
+    "hits": [
+      {
+        "source_type": "message",
+        "source_id": "10001",
+        "user_id": 0,
+        "friend_id": 0,
+        "conversation_id": 456,
+        "message_id": 10001,
+        "source_created_at": 1700000000000,
+        "source_updated_at": 1700000000000
+      }
+    ],
+    "next_cursor_created_at": 1700000000000,
+    "next_cursor_id": 10001,
     "has_more": false
   }
 }
 ```
 
-**搜索特点**：
+**契约说明**：
 
-- scope 为空时搜索所有类型
-- 消息搜索通过 `conversation_members` 做访问控制，只返回当前用户参与的会话消息
-- snippet 中命中部分用 `<mark>...</mark>` 标记
-- 消息搜索使用 `(created_at DESC, id DESC)` 游标分页
-
----
+- `scope` 支持 `users`、`friends`、`conversations`、`messages`、`friend_applications`，为空时搜索全部类型。
+- `source_type` 为内部单数：`user/friend/conversation/message/friend_application`；`source_id` 是稳定出处键（用户=user_id，好友/申请=`{owner}:{peer}`，会话=conversation_id，消息=message_id）。
+- 客户端按引用复用现有接口与本地缓存解析展示：用户用 `GET /api/users/by-id/:id`；好友/会话用本地缓存；消息命中打开所在会话并保留 `message_id` 供后续定位；好友申请命中打开申请列表。
+- 权限在服务端 SQL 层校验：用户资料全站可见，好友仅关系所有者可见，好友申请仅申请人与接收人可见，会话/消息仅当前成员可见。
+- 所有 scope 共用 `(cursor_created_at, cursor_id)` 统一游标分页。
 
 ### 3.7 用户侧 Bot 管理
 

@@ -7,7 +7,7 @@ package server
 import (
 	"context"
 
-	conversationservicelogic "github.com/hellopoisonx/aim/app/logic/rpc/internal/logic/conversationservice"
+	"github.com/hellopoisonx/aim/app/logic/rpc/internal/logic/conversationservice"
 	"github.com/hellopoisonx/aim/app/logic/rpc/internal/svc"
 	"github.com/hellopoisonx/aim/app/logic/rpc/pb"
 )

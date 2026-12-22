@@ -7,7 +7,7 @@ import (
 	"google.golang.org/grpc"
 )
 
-func TestRegisterLogicServersIncludesSearchService(t *testing.T) {
+func TestRegisterLogicServersIncludesSearchProjectionService(t *testing.T) {
 	grpcServer := grpc.NewServer()
 	registerLogicServers(grpcServer, &svc.ServiceContext{})
 
@@ -17,7 +17,7 @@ func TestRegisterLogicServersIncludesSearchService(t *testing.T) {
 		"logic.UserService",
 		"logic.ConversationService",
 		"logic.FriendshipService",
-		"logic.SearchService",
+		"logic.SearchProjectionService",
 		"logic.BotService",
 		"logic.MessageService",
 	} {

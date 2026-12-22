@@ -13,6 +13,7 @@ import (
 	"github.com/hellopoisonx/aim/app/logic/rpc/model/dao"
 	"github.com/hellopoisonx/aim/app/logic/rpc/model/orm"
 	sharedcache "github.com/hellopoisonx/aim/app/shared/cache"
+	"github.com/hellopoisonx/aim/app/shared/events"
 	"github.com/hellopoisonx/aim/app/shared/gormdb"
 	"github.com/hellopoisonx/aim/app/shared/rocketmq"
 	sharedrpc "github.com/hellopoisonx/aim/app/shared/rpc"
@@ -24,16 +25,16 @@ import (
 )
 
 type ServiceContext struct {
-	Config              config.Config
-	PermissionChecker   service.PermissionChecker
-	UserInfoService     service.UserInfoQuerier
-	ConversationService service.ConversationQuerier
-	BotService          *service.BotService
-	FriendTagService    *service.FriendshipTagService
-	FriendshipService   *service.FriendshipService
-	SearchService       *service.SearchService
-	DAO                 *dao.Store
-	IDGen               *snowflake.Snowflake
+	Config                  config.Config
+	PermissionChecker       service.PermissionChecker
+	UserInfoService         service.UserInfoQuerier
+	ConversationService     service.ConversationQuerier
+	BotService              *service.BotService
+	FriendTagService        *service.FriendshipTagService
+	FriendshipService       *service.FriendshipService
+	SearchProjectionService *service.SearchProjectionService
+	DAO                     *dao.Store
+	IDGen                   *snowflake.Snowflake
 	// Authorizer decides conversation permissions; nil without Postgres.
 	Authorizer       rbac.Authorizer
 	CacheManager     *sharedcache.CacheManager
@@ -49,6 +50,8 @@ type ServiceContext struct {
 	// EventProducer publishes conversation events as transactional messages.
 	// Nil when RocketMQ is not configured.
 	EventProducer *rocketmq.Producer
+	// SearchSourceTopic is the transactional topic for search source triggers.
+	SearchSourceTopic string
 	// TransferProducer publishes accepted messages to the FIFO delivery topic.
 	// Nil when RocketMQ is not configured.
 	TransferProducer *rocketmq.Producer
@@ -113,30 +116,71 @@ func NewServiceContext(c config.Config) *ServiceContext {
 			UserType:     svcCtx.UserTypeCache,
 		}),
 	)
-	svcCtx.UserInfoService = service.NewUserInfoService(store, service.WithUserInfoCache(svcCtx.UserCache), service.WithUserTypeCache(svcCtx.UserTypeCache))
+	searchTopic := c.SearchSourceProducerConf.Topic
+	if searchTopic == "" {
+		searchTopic = events.TopicSearchSourceEvents
+	}
+	svcCtx.SearchSourceTopic = searchTopic
+	conversationTopic := c.ConversationEventProducerConf.Topic
+	producerConf := c.ConversationEventProducerConf
+	if !producerConf.IsConfigured() && c.SearchSourceProducerConf.IsConfigured() {
+		producerConf = c.SearchSourceProducerConf
+		if conversationTopic == "" {
+			conversationTopic = events.TopicConversationEvents
+		}
+	}
+	if producerConf.IsConfigured() {
+		extraTopics := make([]string, 0, 2)
+		if searchTopic != "" && searchTopic != producerConf.Topic {
+			extraTopics = append(extraTopics, searchTopic)
+		}
+		if conversationTopic != "" && conversationTopic != producerConf.Topic && conversationTopic != searchTopic {
+			extraTopics = append(extraTopics, conversationTopic)
+		}
+		producer, err := rocketmq.NewProducer(
+			producerConf,
+			rocketmq.WithJournalChecker(store.DB()),
+			rocketmq.WithExtraTopics(extraTopics...),
+		)
+		if err != nil {
+			logc.Must(fmt.Errorf("logic service: transactional event producer: %w", err))
+		}
+		svcCtx.EventProducer = producer
+		logc.Infof(context.Background(),
+			"transactional events: conversation_topic=%s search_topic=%s endpoint=%s",
+			conversationTopic, searchTopic, producerConf.Endpoint,
+		)
+	}
+
+	svcCtx.UserInfoService = service.NewUserInfoService(
+		store,
+		service.WithUserInfoCache(svcCtx.UserCache),
+		service.WithUserTypeCache(svcCtx.UserTypeCache),
+		service.WithUserInfoSearchTxRunner(userInfoSearchTxRunner{svc: svcCtx}),
+		service.WithUserInfoIDGenerator(idGen),
+	)
 	svcCtx.BotService = service.NewBotService(store, store,
 		service.WithBotTokenCache(svcCtx.BotTokenCache),
 		service.WithBotTxRunner(botTxRunner{store: store}),
+		service.WithBotSearchTxRunner(botSearchTxRunner{svc: svcCtx}),
 		service.WithBotIDGenerator(idGen),
 	)
-	svcCtx.FriendTagService = service.NewFriendshipTagService(store, idGen)
-	svcCtx.FriendshipService = service.NewFriendshipService(store)
-	svcCtx.SearchService = service.NewSearchService(store)
+	svcCtx.FriendTagService = service.NewFriendshipTagService(
+		store, idGen,
+		service.WithFriendTagSearchTxRunner(friendTagSearchTxRunner{svc: svcCtx}),
+	)
+	svcCtx.FriendshipService = service.NewFriendshipService(
+		store,
+		service.WithFriendshipSearchTxRunner(friendshipSearchTxRunner{svc: svcCtx}),
+		service.WithFriendshipIDGenerator(idGen),
+	)
+	svcCtx.SearchProjectionService = service.NewSearchProjectionService(store)
 
 	var convOpts []service.ConversationServiceOption
-
-	if c.ConversationEventProducerConf.IsConfigured() {
-		producer, err := rocketmq.NewProducer(c.ConversationEventProducerConf, rocketmq.WithJournalChecker(store.DB()))
-		if err != nil {
-			logc.Must(fmt.Errorf("logic service: conversation event producer: %w", err))
-		}
-		svcCtx.EventProducer = producer
-		convOpts = append(convOpts, service.WithTransactionalEvents(c.ConversationEventProducerConf.Topic))
-		logc.Infof(context.Background(),
-			"conversation events: transactional topic=%s endpoint=%s",
-			c.ConversationEventProducerConf.Topic, c.ConversationEventProducerConf.Endpoint,
-		)
+	if conversationTopic != "" && svcCtx.EventProducer != nil {
+		convOpts = append(convOpts, service.WithTransactionalEvents(conversationTopic))
 	}
+	convOpts = append(convOpts, service.WithSearchSourceEvents(searchTopic))
 
 	initTimelineCache(svcCtx, c)
 
@@ -231,9 +275,61 @@ func (r conversationTxRunner) WithTx(ctx context.Context, fn func(tx service.Con
 // WithEventTx commits the business rows and the event journal in one database
 // transaction and resolves the half message accordingly.
 func (r conversationTxRunner) WithEventTx(ctx context.Context, message rocketmq.TransactionalMessage, fn func(tx service.ConversationStore) error) error {
+	if r.producer == nil {
+		return r.WithTx(ctx, fn)
+	}
 	return r.producer.SendTransactional(ctx, r.store.DB(), message, func(ctx context.Context, tx *gorm.DB) error {
 		return fn(dao.New(tx))
 	})
+}
+
+func (r conversationTxRunner) WithEventsTx(ctx context.Context, messages []rocketmq.TransactionalMessage, fn func(tx service.ConversationStore) error) error {
+	if r.producer == nil || len(messages) == 0 {
+		return r.WithTx(ctx, fn)
+	}
+	return r.producer.SendTransactionalBatch(ctx, r.store.DB(), messages, func(ctx context.Context, tx *gorm.DB) error {
+		return fn(dao.New(tx))
+	})
+}
+
+func (s *ServiceContext) runSearchEventsTx(ctx context.Context, evts []events.SearchSourceChangedEvent, fn func(tx *dao.Store) error) error {
+	if s == nil || s.DAO == nil {
+		return errors.New("logic service: database is not configured")
+	}
+	if s.EventProducer == nil || s.SearchSourceTopic == "" {
+		return s.DAO.WithTx(ctx, func(tx *dao.Store) error { return fn(tx) })
+	}
+	messages, err := service.BuildSearchEventMessages(ctx, s.SearchSourceTopic, evts)
+	if err != nil {
+		return err
+	}
+	return s.EventProducer.SendTransactionalBatch(ctx, s.DAO.DB(), messages, func(ctx context.Context, tx *gorm.DB) error {
+		return fn(dao.New(tx))
+	})
+}
+
+type userInfoSearchTxRunner struct{ svc *ServiceContext }
+
+func (r userInfoSearchTxRunner) WithUserInfoSearchTx(ctx context.Context, evts []events.SearchSourceChangedEvent, fn func(service.UserInfoStore) error) error {
+	return r.svc.runSearchEventsTx(ctx, evts, func(tx *dao.Store) error { return fn(tx) })
+}
+
+type botSearchTxRunner struct{ svc *ServiceContext }
+
+func (r botSearchTxRunner) WithBotSearchTx(ctx context.Context, evts []events.SearchSourceChangedEvent, fn func(service.BotManagementQuerier) error) error {
+	return r.svc.runSearchEventsTx(ctx, evts, func(tx *dao.Store) error { return fn(tx) })
+}
+
+type friendTagSearchTxRunner struct{ svc *ServiceContext }
+
+func (r friendTagSearchTxRunner) WithFriendTagSearchTx(ctx context.Context, evts []events.SearchSourceChangedEvent, fn func(service.FriendTagStore) error) error {
+	return r.svc.runSearchEventsTx(ctx, evts, func(tx *dao.Store) error { return fn(tx) })
+}
+
+type friendshipSearchTxRunner struct{ svc *ServiceContext }
+
+func (r friendshipSearchTxRunner) WithFriendshipSearchTx(ctx context.Context, evts []events.SearchSourceChangedEvent, fn func(service.FriendshipStore) error) error {
+	return r.svc.runSearchEventsTx(ctx, evts, func(tx *dao.Store) error { return fn(tx) })
 }
 
 type botTxRunner struct {

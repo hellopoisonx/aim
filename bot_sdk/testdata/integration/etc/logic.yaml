@@ -48,6 +48,11 @@ SystemMessageConsumerConf:
   Endpoint: rocketmq-proxy:8081
   Group: aim-logic-system-message
   Topic: aim-conversation-events
+# 搜索索引变更触发生产者：资料/好友/标签/会话变更与业务写入同事务发布。
+SearchSourceProducerConf:
+  Endpoint: rocketmq-proxy:8081
+  Group: aim-logic-producer
+  Topic: aim-search-source-events
   Concurrency: 1
 # 群管理系统消息生产者：群成员/群信息变更时与变更同事务发布系统消息 TransferEvent。
 ConversationEventProducerConf:

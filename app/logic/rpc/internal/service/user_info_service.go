@@ -8,6 +8,7 @@ import (
 	"github.com/hellopoisonx/aim/app/logic/rpc/model/orm"
 	sharedcache "github.com/hellopoisonx/aim/app/shared/cache"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
+	"github.com/hellopoisonx/aim/app/shared/events"
 )
 
 const DefaultUserAvatar string = "https://implement.me"
@@ -49,11 +50,19 @@ func normalizeAvatar(avatar string) string {
 	return avatar
 }
 
+// UserInfoSearchTxRunner runs a profile mutation and its search source events
+// in one database transaction.
+type UserInfoSearchTxRunner interface {
+	WithUserInfoSearchTx(ctx context.Context, evts []events.SearchSourceChangedEvent, fn func(UserInfoStore) error) error
+}
+
 // UserInfoService handles user profile operations.
 type UserInfoService struct {
 	store         UserInfoStore
 	userCache     *sharedcache.TypedCache[orm.UserInfo]
 	userTypeCache *sharedcache.TypedCache[string]
+	searchTx      UserInfoSearchTxRunner
+	idGen         IDGenerator
 }
 
 type UserInfoServiceOption func(*UserInfoService)
@@ -67,6 +76,18 @@ func WithUserInfoCache(cache *sharedcache.TypedCache[orm.UserInfo]) UserInfoServ
 func WithUserTypeCache(cache *sharedcache.TypedCache[string]) UserInfoServiceOption {
 	return func(s *UserInfoService) {
 		s.userTypeCache = cache
+	}
+}
+
+func WithUserInfoSearchTxRunner(runner UserInfoSearchTxRunner) UserInfoServiceOption {
+	return func(s *UserInfoService) {
+		s.searchTx = runner
+	}
+}
+
+func WithUserInfoIDGenerator(idGen IDGenerator) UserInfoServiceOption {
+	return func(s *UserInfoService) {
+		s.idGen = idGen
 	}
 }
 
@@ -126,7 +147,9 @@ func (s UserInfoService) GetUserInfoByNickname(ctx context.Context, nickname str
 
 // CreateUserInfo creates a new user profile.
 func (s UserInfoService) CreateUserInfo(ctx context.Context, id int64, email, nickname, avatar string) (orm.UserInfo, error) {
-	info, err := s.store.CreateUserInfo(ctx, id, email, nickname, normalizeAvatar(avatar))
+	info, err := s.runProfileMutation(ctx, id, func(store UserInfoStore) (orm.UserInfo, error) {
+		return store.CreateUserInfo(ctx, id, email, nickname, normalizeAvatar(avatar))
+	})
 	if err != nil {
 		if errors.Is(err, dao.ErrDuplicateKey) {
 			return orm.UserInfo{}, ErrUserExists
@@ -142,7 +165,9 @@ func (s UserInfoService) CreateUserInfo(ctx context.Context, id int64, email, ni
 
 // UpdateUserInfoProfile updates nickname and avatar.
 func (s UserInfoService) UpdateUserInfoProfile(ctx context.Context, id int64, nickname, avatar string) (orm.UserInfo, error) {
-	info, err := s.store.UpdateUserInfoProfile(ctx, id, nickname, normalizeAvatar(avatar))
+	info, err := s.runProfileMutation(ctx, id, func(store UserInfoStore) (orm.UserInfo, error) {
+		return store.UpdateUserInfoProfile(ctx, id, nickname, normalizeAvatar(avatar))
+	})
 	if err != nil {
 		if errors.Is(err, dao.ErrNotFound) {
 			return orm.UserInfo{}, ErrUserNotFound
@@ -158,7 +183,9 @@ func (s UserInfoService) UpdateUserInfoProfile(ctx context.Context, id int64, ni
 
 // UpdateUserInfoStatus updates user status.
 func (s UserInfoService) UpdateUserInfoStatus(ctx context.Context, id int64, status int16) (orm.UserInfo, error) {
-	info, err := s.store.UpdateUserInfoStatus(ctx, id, status)
+	info, err := s.runProfileMutation(ctx, id, func(store UserInfoStore) (orm.UserInfo, error) {
+		return store.UpdateUserInfoStatus(ctx, id, status)
+	})
 	if err != nil {
 		if errors.Is(err, dao.ErrNotFound) {
 			return orm.UserInfo{}, ErrUserNotFound
@@ -170,6 +197,21 @@ func (s UserInfoService) UpdateUserInfoStatus(ctx context.Context, id int64, sta
 	_ = s.delUserInfoCache(ctx, info)
 
 	return info, nil
+}
+
+func (s UserInfoService) runProfileMutation(ctx context.Context, id int64, mutate func(UserInfoStore) (orm.UserInfo, error)) (orm.UserInfo, error) {
+	if s.searchTx == nil {
+		return mutate(s.store)
+	}
+
+	evt := newSearchSourceEvent(s.idGen, events.SearchSourceUser, numericSourceID(id), events.SearchOpUpsert, 0)
+	var info orm.UserInfo
+	err := s.searchTx.WithUserInfoSearchTx(ctx, []events.SearchSourceChangedEvent{evt}, func(store UserInfoStore) error {
+		var err error
+		info, err = mutate(store)
+		return err
+	})
+	return info, err
 }
 
 // SearchUserInfoByNickname searches users by nickname.

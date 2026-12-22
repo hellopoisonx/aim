@@ -38,7 +38,7 @@ type (
 	SetFriendTagsResp          = pb.SetFriendTagsResp
 
 	FriendshipService interface {
-		// AddFriend sends a friend request or accepts an existing pending one.
+		// AddFriend sends a friend request.
 		AddFriend(ctx context.Context, in *AddFriendReq, opts ...grpc.CallOption) (*AddFriendResp, error)
 		// ListFriendApplications lists pending friend applications received by the user.
 		ListFriendApplications(ctx context.Context, in *ListFriendApplicationsReq, opts ...grpc.CallOption) (*ListFriendApplicationsResp, error)
@@ -67,7 +67,7 @@ func NewFriendshipService(cli zrpc.Client) FriendshipService {
 	}
 }
 
-// AddFriend sends a friend request or accepts an existing pending one.
+// AddFriend sends a friend request.
 func (m *defaultFriendshipService) AddFriend(ctx context.Context, in *AddFriendReq, opts ...grpc.CallOption) (*AddFriendResp, error) {
 	client := pb.NewFriendshipServiceClient(m.cli.Conn())
 	return client.AddFriend(ctx, in, opts...)

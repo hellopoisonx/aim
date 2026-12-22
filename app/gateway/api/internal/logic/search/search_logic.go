@@ -5,12 +5,9 @@ import (
 	"strings"
 
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/authctx"
-
-	"github.com/hellopoisonx/aim/app/gateway/api/internal/pbconv"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/svc"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/types"
-	"github.com/hellopoisonx/aim/app/logic/rpc/client/searchservice"
-	logicpb "github.com/hellopoisonx/aim/app/logic/rpc/pb"
+	searchservice "github.com/hellopoisonx/aim/app/search/rpc/client/searchservice"
 	"github.com/hellopoisonx/aim/app/shared/errorx"
 )
 
@@ -40,7 +37,7 @@ func (l *SearchLogic) Search(req *types.SearchRequest) (resp *types.SearchRespon
 		}
 	}
 
-	rpcResp, err := l.svcCtx.LogicSearchClient.UnifiedSearch(l.ctx, &searchservice.UnifiedSearchReq{
+	rpcResp, err := l.svcCtx.SearchClient.UnifiedSearch(l.ctx, &searchservice.UnifiedSearchReq{
 		UserId:          userID,
 		Query:           req.Query,
 		Scopes:          scopes,
@@ -54,76 +51,26 @@ func (l *SearchLogic) Search(req *types.SearchRequest) (resp *types.SearchRespon
 	}
 
 	return &types.SearchResponse{
-		Users:               mapSearchUsers(rpcResp.GetUsers()),
-		Friends:             mapSearchFriends(rpcResp.GetFriends()),
-		Conversations:       mapSearchConversations(rpcResp.GetConversations()),
-		Messages:            mapSearchMessages(rpcResp.GetMessages()),
+		Hits:                mapSearchHits(rpcResp.GetHits()),
 		NextCursorCreatedAt: rpcResp.GetNextCursorCreatedAt(),
 		NextCursorId:        rpcResp.GetNextCursorId(),
 		HasMore:             rpcResp.GetHasMore(),
 	}, nil
 }
 
-// mapSearchUsers converts the RPC user hits into their REST shape.
-func mapSearchUsers(items []*logicpb.SearchUserResult) []types.SearchUserResultItem {
-	users := make([]types.SearchUserResultItem, 0, len(items))
-	for _, u := range items {
-		users = append(users, types.SearchUserResultItem{
-			User:    pbconv.UserInfo(u.GetUser()),
-			Snippet: u.GetSnippet(),
+func mapSearchHits(items []*searchservice.SearchHit) []types.SearchHitItem {
+	hits := make([]types.SearchHitItem, 0, len(items))
+	for _, hit := range items {
+		hits = append(hits, types.SearchHitItem{
+			SourceType:      hit.GetSourceType(),
+			SourceId:        hit.GetSourceId(),
+			UserId:          hit.GetUserId(),
+			FriendId:        hit.GetFriendId(),
+			ConversationId:  hit.GetConversationId(),
+			MessageId:       hit.GetMessageId(),
+			SourceCreatedAt: hit.GetSourceCreatedAt(),
+			SourceUpdatedAt: hit.GetSourceUpdatedAt(),
 		})
 	}
-
-	return users
-}
-
-// mapSearchFriends converts the RPC friend hits, including their tags.
-func mapSearchFriends(items []*logicpb.SearchFriendResult) []types.SearchFriendResultItem {
-	friends := make([]types.SearchFriendResultItem, 0, len(items))
-	for _, f := range items {
-		friends = append(friends, types.SearchFriendResultItem{
-			Friendship: pbconv.Friendship(f.GetFriendship()),
-			User:       pbconv.UserInfo(f.GetUser()),
-			Snippet:    f.GetSnippet(),
-		})
-	}
-
-	return friends
-}
-
-// mapSearchConversations converts the RPC conversation hits.
-func mapSearchConversations(items []*logicpb.SearchConversationResult) []types.SearchConversationResultItem {
-	conversations := make([]types.SearchConversationResultItem, 0, len(items))
-	for _, c := range items {
-		conversations = append(conversations, types.SearchConversationResultItem{
-			Conversation: pbconv.Conversation(c.GetConversation()),
-			Snippet:      c.GetSnippet(),
-		})
-	}
-
-	return conversations
-}
-
-// mapSearchMessages converts the RPC message hits. Results expose only the
-// matched message fields; search never returns sender profiles or read state.
-func mapSearchMessages(items []*logicpb.SearchMessageResult) []types.SearchMessageResultItem {
-	messages := make([]types.SearchMessageResultItem, 0, len(items))
-	for _, m := range items {
-		msg := m.GetMessage()
-		messages = append(messages, types.SearchMessageResultItem{
-			Message: types.MessageItem{
-				Id:             msg.GetId(),
-				ConversationId: msg.GetConversationId(),
-				SenderId:       msg.GetSenderId(),
-				MessageType:    msg.GetMessageType(),
-				Content:        msg.GetContent(),
-				ClientMsgId:    msg.GetClientMsgId(),
-				CreatedAt:      msg.GetCreatedAt(),
-				IsSystem:       msg.GetIsSystem(),
-			},
-			Snippet: m.GetSnippet(),
-		})
-	}
-
-	return messages
+	return hits
 }

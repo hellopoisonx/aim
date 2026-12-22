@@ -508,51 +508,52 @@ message RemoveFriendTagResp {
   FriendshipResponse friendship = 1;
 }
 
-// SearchService messages
-
-service SearchService {
-  rpc UnifiedSearch(UnifiedSearchReq) returns (UnifiedSearchResp);
+// SearchProjectionService projects authoritative logic data for the search
+// domain. Text fields are returned transiently over RPC and never stored in
+// aim_search.
+service SearchProjectionService {
+  rpc GetSearchProjection(GetSearchProjectionReq) returns (GetSearchProjectionResp);
+  rpc ListSearchProjections(ListSearchProjectionsReq) returns (ListSearchProjectionsResp);
 }
 
-message UnifiedSearchReq {
-  int64 user_id = 1;
-  string query = 2;
-  repeated string scopes = 3;
-  int64 conversation_id = 4;
-  int64 cursor_created_at = 5;
-  int64 cursor_id = 6;
-  int32 limit = 7;
+message GetSearchProjectionReq {
+  string source_type = 1;
+  string source_id = 2;
 }
 
-message SearchUserResult {
-  UserInfoResponse user = 1;
-  string snippet = 2;
+message SearchProjection {
+  string source_type = 1;
+  string source_id = 2;
+  int64 user_id = 3;
+  int64 friend_id = 4;
+  int64 conversation_id = 5;
+  int64 message_id = 6;
+  repeated int64 visible_user_ids = 7;
+  bool is_public = 8;
+  // text_fields carries transient raw text; content_type selects the cleaner
+  // (text/system/attachment/tags/relation).
+  repeated string text_fields = 9;
+  string content_type = 10;
+  int64 source_created_at = 11; // unix milliseconds
+  int64 source_updated_at = 12; // unix milliseconds
+  int64 last_event_id = 13;
+  bool deleted = 14;
 }
 
-message SearchFriendResult {
-  FriendshipResponse friendship = 1;
-  UserInfoResponse user = 2;
-  string snippet = 3;
+message GetSearchProjectionResp {
+  SearchProjection projection = 1;
 }
 
-message SearchConversationResult {
-  ConversationResponse conversation = 1;
-  string snippet = 2;
+message ListSearchProjectionsReq {
+  string source_type = 1;
+  string cursor = 2;
+  int32 limit = 3;
 }
 
-message SearchMessageResult {
-  MessageItem message = 1;
-  string snippet = 2;
-}
-
-message UnifiedSearchResp {
-  repeated SearchUserResult users = 1;
-  repeated SearchFriendResult friends = 2;
-  repeated SearchConversationResult conversations = 3;
-  repeated SearchMessageResult messages = 4;
-  int64 next_cursor_created_at = 5;
-  int64 next_cursor_id = 6;
-  bool has_more = 7;
+message ListSearchProjectionsResp {
+  repeated SearchProjection projections = 1;
+  string next_cursor = 2;
+  bool has_more = 3;
 }
 
 // BotService manages OpenAPI bots: token validation, profile lookup,

@@ -172,11 +172,6 @@ func TestIntegrationMessageJSONBColumns(t *testing.T) {
 	require.JSONEq(t, `{"text":"hello"}`, string(history[0].Content))
 	require.JSONEq(t, `[200]`, string(history[0].Mentions))
 
-	results, err := store.SearchMessagesInConversation(ctx, 100, conv.ID, "hello", nil, 0, 10)
-	require.NoError(t, err)
-	require.Len(t, results, 1)
-	require.Contains(t, results[0].Snippet, "hello")
-	require.JSONEq(t, `{"text":"hello"}`, string(results[0].Content))
 }
 
 func TestIntegrationBotWebhookTextArrayColumns(t *testing.T) {

@@ -21,6 +21,11 @@ LogicRpc:
     Hosts:
       - etcd:2379
     Key: logic.rpc
+SearchRpc:
+  Etcd:
+    Hosts:
+      - etcd:2379
+    Key: search.rpc
   # go-zero zrpc 默认 2000ms；大成员群操作（会话/成员批量写入 + 角色批量重建）需要余量。
   Timeout: 5000
 Auth:

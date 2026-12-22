@@ -82,6 +82,8 @@ services:
         condition: service_started
       aim-attachment:
         condition: service_started
+      aim-search:
+        condition: service_started
     networks:
       - aim-network
       - aim_shared
@@ -148,6 +150,22 @@ services:
     networks:
       - aim-network
 
+  search-migrate:
+    image: postgres:17-alpine
+    container_name: aim-search-migrate
+    env_file: *aim-env-file
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      AIM_DATABASE: aim_search
+      AIM_MIGRATIONS_DIR: /migrations
+    volumes:
+      - ../../app/search/rpc/model/migrations:/migrations:ro
+      - ../scripts/migrate-postgres.sh:/scripts/migrate-postgres.sh:ro
+    command: ["/bin/sh", "/scripts/migrate-postgres.sh"]
+    networks:
+      - aim-network
   aim-core:
     build:
       context: ../..
@@ -230,6 +248,57 @@ services:
       seaweed-bucket-init:
         condition: service_completed_successfully
       tempo:
+        condition: service_started
+    networks:
+      - aim-network
+
+  aim-search:
+    build:
+      context: ../..
+      dockerfile: app/search/rpc/Dockerfile
+    container_name: aim-search
+    expose:
+      - "8083"  # internal-only gRPC
+      - "9197"  # Prometheus metrics
+    volumes:
+      - ${AIM_CONFIG_DIR:-../config/local}/search.yaml:/app/etc/search.yaml:ro
+    depends_on:
+      search-migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      rocketmq-proxy:
+        condition: service_started
+      rocketmq-init:
+        condition: service_completed_successfully
+      etcd:
+        condition: service_healthy
+      tempo:
+        condition: service_started
+      aim-logic:
+        condition: service_started
+    networks:
+      - aim-network
+
+  # 历史数据回填：独立一次性命令，手动执行，不作为任何服务启动依赖。
+  search-backfill:
+    build:
+      context: ../..
+      dockerfile: app/search/rpc/Dockerfile
+    container_name: aim-search-backfill
+    profiles:
+      - backfill
+    command: ["./search-backfill", "-f", "etc/search.yaml"]
+    volumes:
+      - ${AIM_CONFIG_DIR:-../config/local}/search.yaml:/app/etc/search.yaml:ro
+    depends_on:
+      search-migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      etcd:
+        condition: service_healthy
+      aim-search:
         condition: service_started
     networks:
       - aim-network

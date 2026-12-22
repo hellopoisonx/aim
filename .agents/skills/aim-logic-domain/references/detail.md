@@ -140,3 +140,11 @@ ConversationEventProducerConf:
 - 配置：`TimelineProducerConf`（Group `aim-logic-timeline`，Topic `aim-timeline-events`），`ServiceContext.StartTimelineProducer/StopTimelineProducer` 在 `logic.go` 挂接生命周期，未配置时 producer 为 nil 只记录 alert。
 
 - 配置：`SystemMessageConsumerConf`（Group `aim-logic-system-message`，Topic `aim-conversation-events`）注册同一 `ArchiveConsumer`；`app/logic/rpc/etc/logic.yaml`、`deploy/config/{local,bench,prod.example}/logic.yaml` 与 `bot_sdk/testdata/integration/etc/logic.yaml` 均已配置。
+
+
+## 搜索权威投影与 source change 事件
+
+- `SearchProjectionService` 实现位于 `internal/service/search_projection_service.go`，只读批量投影 DAO 在 `model/dao/search_projection.go`；会话/消息投影包含当前成员 `visible_user_ids`，好友投影仅包含 owner 的标签文本（用户改名无需重写好友/申请索引）。
+- 用户/Bot 资料与状态、好友申请/接受/拒绝、好友标签增删改与设置、会话创建/成员增减/退群/解散/改名均在本地事务内发布 `events.SearchSourceChangedEvent` 到 `aim-search-source-events`（TRANSACTION）；事件只带 `event_id/op/source_type/source_id/occurred_at`。
+- 会话变更同时发布系统消息 TransferEvent 与 search source event 时使用 `rocketmq.Producer.SendTransactionalBatch`，两条 half message 与业务行/event_journal 同事务提交。
+- 旧聚合搜索实现、旧 `search_dao` 与旧索引由迁移 `019_drop_legacy_search_indexes.sql` 清理；保留 `pg_trgm` 和 `SearchUserInfoByNickname`。

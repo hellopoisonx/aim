@@ -23,4 +23,12 @@ type FriendApplicationEvent struct {
 	// CreatedAt and UpdatedAt are millisecond timestamps of the friendship row.
 	CreatedAt int64 `json:"created_at"`
 	UpdatedAt int64 `json:"updated_at"`
+
+	// RequesterUserID, RecipientUserID and ActorID make the application
+	// direction explicit for downstream consumers (search) that must not infer
+	// it from the push-oriented UserID/FriendID fields. They are optional for
+	// older producers.
+	RequesterUserID int64 `json:"requester_user_id,omitempty"`
+	RecipientUserID int64 `json:"recipient_user_id,omitempty"`
+	ActorID         int64 `json:"actor_id,omitempty"`
 }

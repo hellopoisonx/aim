@@ -15,7 +15,7 @@ import {
   isReplayableServerFrame,
 } from "@/lib/proto"
 import { parseApiJson, stringifyApiBody } from "@/lib/api"
-import { tokenizeMarkedSnippet } from "@/lib/utils"
+
 
 describe("ws protobuf wire codec", () => {
   it("round-trips WsFrame with SendMessagePayload and 64-bit Snowflake IDs", () => {
@@ -161,14 +161,6 @@ describe("ws protobuf wire codec", () => {
     expect(decodeFrameBatch(new Uint8Array(0))).toEqual([])
   })
 
-  it("tokenizes <mark> search snippets without HTML injection", () => {
-    const tokens = tokenizeMarkedSnippet("前缀<mark>高亮词</mark>后缀")
-    expect(tokens).toEqual([
-      { text: "前缀", highlighted: false },
-      { text: "高亮词", highlighted: true },
-      { text: "后缀", highlighted: false },
-    ])
-  })
 
   it("preserves 64-bit Snowflake IDs across JSON parse and stringify", () => {
     const raw =

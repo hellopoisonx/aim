@@ -80,6 +80,7 @@ NNN_description.sql
 auth-migrate       → deploy/scripts/migrate-postgres.sh → app/auth/rpc/model/migrations/*.sql
 logic-migrate      → deploy/scripts/migrate-postgres.sh → app/logic/rpc/model/migrations/*.sql
 attachment-migrate → deploy/scripts/migrate-postgres.sh → app/attachment/rpc/model/migrations/*.sql
+search-migrate     → deploy/scripts/migrate-postgres.sh → app/search/rpc/model/migrations/*.sql
 ```
 
 `migrate-postgres.sh` 的关键约定：
@@ -115,3 +116,5 @@ attachment-migrate → deploy/scripts/migrate-postgres.sh → app/attachment/rpc
 
 - `references/auth-model.md`
 - `references/logic-model.md`
+
+- `app/search/rpc/model/migrations/` 为独立 `aim_search` 库迁移（`search_documents` 只存引用/权限/tsvector，无正文字段），由 `search-migrate` 服务执行；`019_drop_legacy_search_indexes.sql` 清理旧聚合搜索索引。详见 `aim-search-domain` Skill。

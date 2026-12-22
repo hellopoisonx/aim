@@ -94,7 +94,7 @@ Gateway 在 REST 入口与 WebSocket 入口均提供滑动窗口限流,基于 Re
 | --- | --- | --- | --- |
 | GET | `/api/search?q=&scope=&conversation_id=&cursor_created_at=&cursor_id=&limit=` | `Auth` 中间件（JWT Bearer token） | `internal/handler/search/search_handler.go` |
 
-`GET /api/search` 调用 logic `SearchService.UnifiedSearch`。`scope` 可逗号组合 `users/friends/conversations/messages`，为空搜索全部；消息搜索通过 `(cursor_created_at, cursor_id)` 游标分页，`limit` 默认 20、上限 100。响应按 scope 分类返回 `snippet`（命中词用 `<mark>...</mark>` 包裹）。
+`GET /api/search` 调用独立搜索服务的 `SearchService.UnifiedSearch`（`SearchRpc`，不再走 logic）。`scope` 可逗号组合 `users/friends/conversations/messages/friend_applications`，为空搜索全部；全部 scope 共用 `(cursor_created_at, cursor_id)` 统一游标分页，`limit` 默认 20、上限 100。响应 `hits[]` 只返回出处引用（`source_type/source_id` 与 `user_id/friend_id/conversation_id/message_id`），不返回完整业务对象、正文或 `snippet`；客户端按引用调用 `GET /api/users/by-id/:id`、本地好友/会话缓存与现有导航解析展示。
 
 ### 代理转发 `logic` - `/api/conversations`
 

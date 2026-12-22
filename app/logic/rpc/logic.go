@@ -11,7 +11,7 @@ import (
 	serverfriendshipservice "github.com/hellopoisonx/aim/app/logic/rpc/internal/server/friendshipservice"
 	servermessageservice "github.com/hellopoisonx/aim/app/logic/rpc/internal/server/messageservice"
 	serverpermissionservice "github.com/hellopoisonx/aim/app/logic/rpc/internal/server/permissionservice"
-	serversearchservice "github.com/hellopoisonx/aim/app/logic/rpc/internal/server/searchservice"
+	serversearchprojectionservice "github.com/hellopoisonx/aim/app/logic/rpc/internal/server/searchprojectionservice"
 	serveruserservice "github.com/hellopoisonx/aim/app/logic/rpc/internal/server/userservice"
 	"github.com/hellopoisonx/aim/app/logic/rpc/internal/svc"
 	"github.com/hellopoisonx/aim/app/logic/rpc/pb"
@@ -50,7 +50,7 @@ func registerLogicServers(grpcServer *grpc.Server, ctx *svc.ServiceContext) {
 	pb.RegisterUserServiceServer(grpcServer, serveruserservice.NewUserServiceServer(ctx))
 	pb.RegisterConversationServiceServer(grpcServer, serverconversationservice.NewConversationServiceServer(ctx))
 	pb.RegisterFriendshipServiceServer(grpcServer, serverfriendshipservice.NewFriendshipServiceServer(ctx))
-	pb.RegisterSearchServiceServer(grpcServer, serversearchservice.NewSearchServiceServer(ctx))
+	pb.RegisterSearchProjectionServiceServer(grpcServer, serversearchprojectionservice.NewSearchProjectionServiceServer(ctx))
 	pb.RegisterBotServiceServer(grpcServer, serverbotservice.NewBotServiceServer(ctx))
 	pb.RegisterMessageServiceServer(grpcServer, servermessageservice.NewMessageServiceServer(ctx))
 }
