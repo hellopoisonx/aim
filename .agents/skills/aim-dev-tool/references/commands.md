@@ -457,6 +457,7 @@ python dev-tool/bench/fanout_bench.py [--args]
 | `--warmup` | float | 3.0 | 建连后预热秒数 |
 | `--settle` | float | 15.0 | 等待尾随推送的秒数，超时记为丢失 |
 | `--connect-workers` | int | 32 | 并发建连线程数 |
+| `--recv-workers` | int | 0 | 接收端多进程 worker 数；0=自动（每进程约 50 连接，接收成员 ≥20 至少 2 个进程） |
 | `--knee-factor` | float | 2.0 | 投递 P95 超过基线多少倍判为明显下降 |
 | `--min-delivery` | float | 0.99 | 送达率低于该值判为明显下降 |
 | `--max-error` | float | 0.01 | 发送错误率高于该值判为明显下降 |
@@ -528,6 +529,7 @@ python dev-tool/bench/mixed_bench.py [--args]
 | `--pull-debounce` | float | 0.02 | 收到游标后的合并等待秒数（客户端防抖） |
 | `--rate-limit-backoff` | float | 2.0 | 拉取被限流（42900）后的退避秒数 |
 | `--connect-workers` | int | 32 | 并发建连线程数 |
+| `--recv-workers` | int | 0 | 接收端多进程 worker 数；0=自动（每进程约 50 连接，接收成员 ≥20 至少 2 个进程） |
 | `--user-quota` | int | 90 | 每用户每 60s 发送上限（0=不节流） |
 | `--sync-wait` | float | 5.0 | 注册后等待用户事件同步到 logic 库的秒数 |
 | `--output` | str | — | JSON 报告路径 |

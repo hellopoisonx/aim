@@ -172,6 +172,7 @@ class WsClient:
         headers: Mapping[str, Any] | None = None,
         timeout: float = 15.0,
         on_frame: Callable[[ReceivedFrame], None] | None = None,
+        bench_on_frame: Callable[[int, Any, float], None] | None = None,
         trace_frames: bool = True,
         propagate_trace: bool = True,
         trace_context: TraceContext | None = None,
@@ -190,6 +191,7 @@ class WsClient:
         self.headers: dict[str, Any] = dict(headers or {})
         self.timeout = timeout
         self.on_frame = on_frame
+        self.bench_on_frame = bench_on_frame
         self.trace_frames = trace_frames
         self.propagate_trace = propagate_trace
         self.trace_context = trace_context
@@ -398,6 +400,16 @@ class WsClient:
         self._handle_frame(frame)
 
     def _handle_frame(self, frame: Any) -> None:
+        if self.bench_on_frame is not None and not self.capture:
+            # 压测轻量接收路径：跳过 ReceivedFrame/dataclass、_cond 锁与帧留存，
+            # 只解 payload 后回调 (frame_type, payload, received_at)，降低客户端占用。
+            try:
+                payload = decode_payload(frame)
+                if payload is not None:
+                    self.bench_on_frame(int(frame.type), payload, time.time())
+            except Exception as exc:
+                self._record_parse_error(exc)
+            return
         try:
             payload = decode_payload(frame)
             payload_dict = payload_to_dict(payload) if self.capture else {}

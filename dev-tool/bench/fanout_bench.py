@@ -49,6 +49,13 @@ from testsdk import (  # noqa: E402
     WsConnectionError,
     histogram_counts,
     latency_stats,
+    latency_stats,
+)
+
+from testsdk.recvpool import (  # noqa: E402
+    EVENT_PUSH_MESSAGE,
+    EVENT_SERVER_ACK,
+    ReceiverPool,
 )
 
 
@@ -172,6 +179,7 @@ class StageResult:
     messages_per_sender: int
     payload_bytes: int
     connected: int = 0
+    recv_workers: int = 0
     sent: int = 0
     sent_ok: int = 0
     send_errors: int = 0
@@ -196,22 +204,6 @@ class StageResult:
     error: str = ""
 
 
-def _make_handler(tracker: StageTracker):
-    def on_frame(received) -> None:
-        payload = received.payload
-        if payload is None:
-            return
-        now = time.time()
-        if received.frame_type == ws_pb2.FRAME_TYPE_PUSH_MESSAGE:
-            if payload.conversation_id != tracker.conversation_id:
-                return
-            tracker.record_recv(payload.client_msg_id, now)
-        elif received.frame_type == ws_pb2.FRAME_TYPE_SERVER_ACK:
-            tracker.record_ack(
-                payload.client_msg_id, int(payload.status), int(payload.code)
-            )
-
-    return on_frame
 
 
 def run_stage(
@@ -251,38 +243,87 @@ def run_stage(
         return res
 
     tracker = StageTracker(conv_id)
-    handler = _make_handler(tracker)
-    conns: List[Tuple[Account, object]] = []
+    candidate_indices = [
+        index for index, cred in enumerate(members) if cred.user_id != owner.user_id
+    ]
+    if pacer is not None:
+        candidate_indices.sort(
+            key=lambda index: pacer.remaining(members[index].user_id), reverse=True
+        )
+    sender_indices = candidate_indices[:senders]
+    sender_set = set(sender_indices)
+
+    def sender_on_frame(frame_type: int, payload: object, received_at: float) -> None:
+        if frame_type == ws_pb2.FRAME_TYPE_PUSH_MESSAGE:
+            if int(payload.conversation_id) != conv_id:
+                return
+            tracker.record_recv(payload.client_msg_id, received_at)
+        elif frame_type == ws_pb2.FRAME_TYPE_SERVER_ACK:
+            tracker.record_ack(
+                payload.client_msg_id, int(payload.status), int(payload.code)
+            )
+
+    sender_conns: Dict[int, object] = {}
     conn_lock = threading.Lock()
 
-    def connect(cred: Account) -> None:
-        ws = make_ws(args.ws_url, cred, on_frame=handler)
-        ws.connect()
+    def connect_sender(index: int) -> None:
+        ws = make_ws(args.ws_url, members[index], bench_on_frame=sender_on_frame)
+        try:
+            ws.connect()
+        except Exception:
+            return
         if ws.is_connected():
             with conn_lock:
-                conns.append((cred, ws))
+                sender_conns[index] = ws
 
+    receiver_items = [
+        (index, members[index], False)
+        for index in range(len(members))
+        if index not in sender_set
+    ]
+
+    def on_pool_events(events: List[tuple]) -> None:
+        for event in events:
+            if event[0] == EVENT_PUSH_MESSAGE:
+                tracker.record_recv(event[2], event[4])
+            elif event[0] == EVENT_SERVER_ACK:
+                tracker.record_ack(event[2], event[3], event[4])
+
+    pool = ReceiverPool(
+        args.ws_url,
+        conv_id,
+        receiver_items,
+        on_events=on_pool_events,
+        workers=int(getattr(args, "recv_workers", 0) or 0),
+    )
+    res.recv_workers = pool.workers
+    pool.start()
     with ThreadPoolExecutor(
-        max_workers=max(1, min(args.connect_workers, group_size))
+        max_workers=max(1, min(args.connect_workers, len(sender_indices) or 1))
     ) as executor:
-        list(executor.map(connect, members))
+        list(executor.map(connect_sender, sender_indices))
+    receiver_ready = pool.wait_ready(timeout=60.0)
+    connected_receivers = sum(1 for _, ok in receiver_ready if ok)
 
-    res.connected = len(conns)
+    res.connected = len(sender_conns) + connected_receivers
     if res.connected < 2:
         res.error = f"WS 连接不足: {res.connected}/{group_size}"
-        for _, ws in conns:
+        pool.stop()
+        for ws in sender_conns.values():
             ws.disconnect()
         return res
 
     time.sleep(args.warmup)
 
-    candidates = [(cred, ws) for cred, ws in conns if cred.user_id != owner.user_id]
-    if pacer is not None:
-        candidates.sort(key=lambda item: pacer.remaining(item[0].user_id), reverse=True)
-    active_senders = candidates[: min(senders, len(candidates))]
+    active_senders = [
+        (members[index], sender_conns[index])
+        for index in sender_indices
+        if index in sender_conns
+    ]
     if not active_senders:
         res.error = "没有可用于发送的成员连接"
-        for _, ws in conns:
+        pool.stop()
+        for ws in sender_conns.values():
             ws.disconnect()
         return res
     res.senders = len(active_senders)
@@ -328,6 +369,7 @@ def run_stage(
             break
         time.sleep(0.2)
 
+    pool.stop()
     sent_ok, received, delivery_lats, fanout_lats, ack_types = tracker.collect()
     res.sent = len(threads) * messages
     res.sent_ok = sent_ok
@@ -362,7 +404,7 @@ def run_stage(
         res.quota_wait_s = pacer.waited_s
         pacer.waited_s = 0.0
 
-    for _, ws in conns:
+    for ws in sender_conns.values():
         try:
             ws.disconnect()
         except Exception:
@@ -468,6 +510,12 @@ def main() -> None:
     parser.add_argument("--settle", type=float, default=15.0)
     parser.add_argument("--sync-wait", type=float, default=5.0)
     parser.add_argument("--connect-workers", type=int, default=32)
+    parser.add_argument(
+        "--recv-workers",
+        type=int,
+        default=0,
+        help="接收端多进程 worker 数（0=按在线成员数自动选取，每进程约 40 个连接）",
+    )
     parser.add_argument("--knee-factor", type=float, default=2.0)
     parser.add_argument("--min-delivery", type=float, default=0.99)
     parser.add_argument("--max-error", type=float, default=0.01)
@@ -514,6 +562,11 @@ def main() -> None:
         f"\n  AIM 写扩散压测 -- mode={args.mode}, 阶段数={len(plan)}, "
         f"每发送者消息数={args.messages}, payload={args.payload_bytes}B"
         + (f", RPS={args.rps}" if args.rps > 0 else "")
+    )
+    print(
+        "  注：投递延迟/吞吐为端到端口径（含客户端接收解帧尾部）；接收端使用多进程 worker"
+        f"（--recv-workers={args.recv_workers or 'auto'}），服务端推送上限见 Tempo"
+        " gateway.rocketmq.push.consume span"
     )
     pool_t0 = time.perf_counter()
     print(f"  [1/2] 注册用户池（{max_group} 个）...")
@@ -644,6 +697,8 @@ def main() -> None:
                 "min_delivery": args.min_delivery,
                 "max_error": args.max_error,
                 "gateway": args.base_url,
+                "recv_workers": args.recv_workers,
+                "measurement_note": "端到端投递延迟/吞吐含客户端接收解帧尾部；服务端推送上限见 Tempo gateway.rocketmq.push.consume span",
             },
             "stages": [asdict(item) for item in results],
             "knees": knees,

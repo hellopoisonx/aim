@@ -46,6 +46,13 @@ from testsdk import (  # noqa: E402
     latency_stats,
 )
 
+from testsdk.recvpool import (  # noqa: E402
+    EVENT_PUSH_MESSAGE,
+    EVENT_SERVER_ACK,
+    EVENT_TIMELINE_CURSOR,
+    ReceiverPool,
+)
+
 PASSWORD = "bench123456"
 
 
@@ -284,6 +291,7 @@ class StageResult:
     threshold: int = 0
     connected: int = 0
     focused: int = 0
+    recv_workers: int = 0
     conv_id: int = 0
     no_pull: bool = False
     sent: int = 0
@@ -360,34 +368,6 @@ def run_stage(
     pull_q: "queue.Queue" = queue.Queue()
     stop = threading.Event()
 
-    def make_handler(member: Member):
-        def on_frame(received) -> None:
-            payload = received.payload
-            if payload is None:
-                return
-            now = time.time()
-            if received.frame_type == ws_pb2.FRAME_TYPE_PUSH_MESSAGE:
-                if payload.conversation_id != conv_id:
-                    return
-                tracker.record_push(
-                    member.cred.user_id,
-                    payload.client_msg_id,
-                    now,
-                    len(payload.content or ""),
-                )
-            elif received.frame_type == ws_pb2.FRAME_TYPE_PUSH_TIMELINE_CURSOR:
-                if payload.conversation_id != conv_id:
-                    return
-                tracker.record_cursor(
-                    member.cred.user_id, int(payload.message_id), now
-                )
-                _enqueue(member, pull_q)
-            elif received.frame_type == ws_pb2.FRAME_TYPE_SERVER_ACK:
-                if int(payload.status) != ws_pb2.ACK_STATUS_ACCEPTED:
-                    tracker.record_ack_error()
-
-        return on_frame
-
     members: List[Member] = [Member(cred, args.base_url) for cred in members_creds]
     # 只有前 focus_n 个成员上报 FOCUS_CONVERSATION（--focus-ratio），其余成员不关注，
     # 用于验证 core 按「活跃关注设备数」而不是群成员数选择投递模式。
@@ -395,26 +375,116 @@ def run_stage(
     for index, member in enumerate(members):
         member.focused = index < focus_n
 
-    def connect(member: Member) -> None:
-        ws = make_ws(
-            args.ws_url, member.cred, on_frame=make_handler(member)
+    candidate_indices = [
+        index
+        for index, member in enumerate(members)
+        if member.cred.user_id != owner.user_id
+    ]
+    if pacer is not None:
+        candidate_indices.sort(
+            key=lambda index: pacer.remaining(members[index].cred.user_id),
+            reverse=True,
         )
-        ws.connect()
+    sender_indices = candidate_indices[:senders]
+    sender_set = set(sender_indices)
+
+    def make_sender_callback(member: Member):
+        uid = member.cred.user_id
+
+        def on_bench_frame(
+            frame_type: int, payload: object, received_at: float
+        ) -> None:
+            if frame_type == ws_pb2.FRAME_TYPE_PUSH_MESSAGE:
+                if int(payload.conversation_id) != conv_id:
+                    return
+                tracker.record_push(
+                    uid,
+                    payload.client_msg_id,
+                    received_at,
+                    len(payload.content or ""),
+                )
+            elif frame_type == ws_pb2.FRAME_TYPE_PUSH_TIMELINE_CURSOR:
+                if int(payload.conversation_id) != conv_id:
+                    return
+                tracker.record_cursor(uid, int(payload.message_id), received_at)
+                _enqueue(member, pull_q)
+            elif frame_type == ws_pb2.FRAME_TYPE_SERVER_ACK:
+                if int(payload.status) != ws_pb2.ACK_STATUS_ACCEPTED:
+                    tracker.record_ack_error()
+
+        return on_bench_frame
+
+    sender_conns: Dict[int, object] = {}
+    conn_lock = threading.Lock()
+
+    def connect_sender(index: int) -> None:
+        member = members[index]
+        ws = make_ws(
+            args.ws_url,
+            member.cred,
+            bench_on_frame=make_sender_callback(member),
+        )
+        try:
+            ws.connect()
+        except Exception:
+            return
         if ws.is_connected():
             try:
                 if member.focused:
                     ws.send_focus_conversation(conv_id)
             except Exception:
                 pass
-            member.ws = ws
+            with conn_lock:
+                sender_conns[index] = ws
+                member.ws = ws
 
+    receiver_items = [
+        (index, members[index].cred, members[index].focused)
+        for index in range(len(members))
+        if index not in sender_set
+    ]
+
+    def on_pool_events(events: List[tuple]) -> None:
+        for event in events:
+            kind = event[0]
+            if kind == EVENT_PUSH_MESSAGE:
+                member = members[event[1]]
+                tracker.record_push(
+                    member.cred.user_id, event[2], event[4], event[3]
+                )
+            elif kind == EVENT_TIMELINE_CURSOR:
+                member = members[event[1]]
+                tracker.record_cursor(member.cred.user_id, event[2], event[3])
+                _enqueue(member, pull_q)
+            elif kind == EVENT_SERVER_ACK:
+                if event[3] != ws_pb2.ACK_STATUS_ACCEPTED:
+                    tracker.record_ack_error()
+
+    pool = ReceiverPool(
+        args.ws_url,
+        conv_id,
+        receiver_items,
+        on_events=on_pool_events,
+        workers=int(getattr(args, "recv_workers", 0) or 0),
+    )
+    res.recv_workers = pool.workers
+    pool.start()
     with ThreadPoolExecutor(
-        max_workers=max(1, min(args.connect_workers, group_size))
+        max_workers=max(1, min(args.connect_workers, len(sender_indices) or 1))
     ) as executor:
-        list(executor.map(connect, members))
-    connected = [member for member in members if member.ws is not None]
-    res.connected = len(connected)
-    res.focused = sum(1 for member in connected if member.focused)
+        list(executor.map(connect_sender, sender_indices))
+    receiver_ready = pool.wait_ready(timeout=60.0)
+    connected_receivers = sum(1 for _, ok in receiver_ready if ok)
+    sender_connected = [
+        members[index] for index in sender_indices if index in sender_conns
+    ]
+    focused_receivers = sum(
+        1 for index, ok in receiver_ready if ok and members[index].focused
+    )
+    res.connected = len(sender_connected) + connected_receivers
+    res.focused = focused_receivers + sum(
+        1 for member in sender_connected if member.focused
+    )
     res.conv_id = conv_id
     res.no_pull = bool(args.no_pull)
     res.mode = (
@@ -422,6 +492,7 @@ def run_stage(
     )
     if res.connected < 2:
         res.error = f"WS 连接不足: {res.connected}/{group_size}"
+        pool.stop()
         for member in members:
             try:
                 if member.ws:
@@ -442,12 +513,13 @@ def run_stage(
 
     def refresh_focus() -> None:
         # FocusTTL 默认 120s，长阶段每 40s 重发 FOCUS_CONVERSATION 续约。
+        # 接收端 worker 进程自己续约；这里只给主进程里的发送者连接续约。
         while not stop.wait(40.0):
-            for member in connected:
-                if not member.focused:
+            for index, ws in list(sender_conns.items()):
+                if not members[index].focused:
                     continue
                 try:
-                    member.ws.send_focus_conversation(conv_id)
+                    ws.send_focus_conversation(conv_id)
                 except Exception:
                     pass
 
@@ -455,17 +527,11 @@ def run_stage(
 
     time.sleep(args.warmup)
 
-    candidates = [
-        member for member in connected if member.cred.user_id != owner.user_id
-    ]
-    if pacer is not None:
-        candidates.sort(
-            key=lambda member: pacer.remaining(member.cred.user_id), reverse=True
-        )
-    active = candidates[: min(senders, len(candidates))]
+    active = [members[index] for index in sender_indices if index in sender_conns]
     if not active:
         res.error = "没有可用于发送的成员连接"
         stop.set()
+        pool.stop()
         for member in members:
             try:
                 if member.ws:
@@ -519,7 +585,7 @@ def run_stage(
         if summary["visible_pairs"] >= expected:
             break
         time.sleep(0.2)
-
+    pool.stop()
     summary = tracker.collect()
     res.sent = len(active) * messages
     res.sent_ok = summary["sent_ok"]
@@ -689,6 +755,12 @@ def main() -> None:
     parser.add_argument("--connect-workers", type=int, default=32)
     parser.add_argument("--pull-workers", type=int, default=16)
     parser.add_argument(
+        "--recv-workers",
+        type=int,
+        default=0,
+        help="接收端多进程 worker 数（0=按在线成员数自动选取，每进程约 40 个连接）",
+    )
+    parser.add_argument(
         "--no-pull",
         action="store_true",
         help="游标模式下不拉取时间线（诊断用：只看游标帧到达延迟）",
@@ -739,6 +811,11 @@ def main() -> None:
         f"\n  AIM 读写混合压测 -- mode={args.mode}, 阶段数={len(plan)}, "
         f"每发送者消息数={args.messages}, payload={args.payload_bytes}B, "
         f"阈值={args.threshold}, 关注比例={args.focus_ratio}"
+    )
+    print(
+        "  注：可见/推送指标为端到端口径（含客户端接收解帧尾部）；接收端使用多进程 worker"
+        f"（--recv-workers={args.recv_workers or 'auto'}），服务端推送上限见 Tempo"
+        " gateway.rocketmq.push.consume span"
     )
     pool_t0 = time.perf_counter()
     print(f"  [1/2] 注册用户池（{max_group} 个）...")
@@ -824,6 +901,8 @@ def main() -> None:
                 "focus_ratio": args.focus_ratio,
                 "rps": args.rps,
                 "gateway": args.base_url,
+                "recv_workers": args.recv_workers,
+                "measurement_note": "端到端指标含客户端接收解帧尾部；服务端推送上限见 Tempo gateway.rocketmq.push.consume span",
             },
             duration_ms=res.total_duration_s * 1000.0,
             error=res.error,
@@ -838,6 +917,8 @@ def main() -> None:
             "config": {
                 "threshold": args.threshold,
                 "focus_ratio": args.focus_ratio,
+                "recv_workers": args.recv_workers,
+                "measurement_note": "端到端指标含客户端接收解帧尾部；服务端推送上限见 Tempo gateway.rocketmq.push.consume span",
                 "messages_per_sender": args.messages,
                 "rps": args.rps,
                 "payload_bytes": args.payload_bytes,

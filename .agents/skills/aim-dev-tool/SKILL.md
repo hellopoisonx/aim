@@ -563,6 +563,51 @@ mixed 100 用户/30s/200rps 实测 2,322 QPS、p95 12.3ms，19,246 个错误全�
 图表报告 `test-artifacts/20261222-103507-44b81924/report.html`。
 
 
+### 第八轮：压测接收端多进程化修复（2026-12-22 中午）
+
+第七轮 Tempo 复核发现端到端上限被压测客户端封顶：单进程 200 个 `WsClient` 线程共享 GIL，
+gateway 用 1.36s 写完 64,000 帧（46.9k 帧/s），但客户端 `last_recv` 落后约 1.7s。
+修复（dev-tool）：
+
+- `testsdk.WsClient` 新增 `bench_on_frame(frame_type, payload, received_at)` 轻量接收路径：
+  `capture=False` 时跳过 `ReceivedFrame`/dataclass、`_cond` 锁与帧留存，只解 payload 后回调；
+  `capture=True` 默认行为不变。
+- 新增 `testsdk/recvpool.py`（`ReceiverPool`）：接收端按成员拆到多个 worker 进程
+  （Linux 用 fork，每进程约 50 连接，接收成员 ≥20 时至少 2 个进程），
+  每个 worker 用 `bench_on_frame` 收帧并每 20ms 批量上报事件，父进程只保留发送者连接与聚合统计；
+  `fanout_bench.py` / `mixed_bench.py` 新增 `--recv-workers`（0=自动）。
+- 两个脚本输出与 JSON 增加 `recv_workers` 和 `measurement_note`，并打印提示：
+  端到端吞吐含客户端接收解帧尾部，服务端推送上限看 Tempo `gateway.rocketmq.push.consume` span。
+
+复跑结果（同第七轮参数；`--recv-workers` 自动）：
+
+| 阶段 | 第七轮（单进程接收） | 第八轮（多进程接收） | 服务端 Tempo（第八轮） |
+|------|---------------------|---------------------|----------------------|
+| fanoutpure 200×16 | 18,996~20,723 投递/s、p95 2.57~3.15s | **45,820 / 43,724 投递/s、p95 1.26s / 1.35s** | 46,880 帧/s（1.365s 写完 64,000 帧，push p50 1.76ms/p95 5.20ms） |
+| 写扩散 200×4 | 18,497/s、p95 818ms | **44,187/s、p95 338ms** | — |
+| 写扩散 200×16（fanoutbase） | 17,847/s、p95 3.37s | **43,660/s、p95 1.35s** | 44,580 帧/s（1.436s，push p50 1.85ms/p95 5.10ms） |
+| 写扩散 50×16 | 15,527/s、p95 845ms | 15,879/s、p95 893ms（2 worker） | — |
+| 游标 200×4 | 13,548/s、p95 1.50s | **20,889/s、p95 1.06s** | — |
+| 游标 200×16 | 4,552/s、可见 p95 15.1s | **20,032 / 19,329 帧/s、可见 p95 4.12s / 4.53s** | 20,443 帧/s（3.13s，push p50 2.19ms/p95 6.02ms） |
+| 游标 nopull 200×16 | 22,132 帧/s | 22,422 帧/s | — |
+| 游标 50×16 | 可见率 96.91%、p95 7.27s | 可见率 100%、p95 5.85s（80 次 `42900`） | — |
+
+benchmark 场景：ws-message 20×50 = 26.8ms/45.9ms（350 QPS，0 错）；presence 25/25；
+mixed 100 用户/30s/200rps = 2,328 QPS、p50/p95 6.4/11.7ms，19,754 个失败全部是已知 `api_42900` 配额。
+
+结论：
+
+- **客户端接收瓶颈已消除**：重载 200×16 端到端投递/帧吞吐从 ~20k 提升到 ~44–46k（写扩散）/
+  ~20k（游标），与 Tempo 聚合的服务端 push 帧速（44.6k / 46.9k 写扩散、20.4k 游标）相差约 2%，
+  端到端与服务端一致；游标 200×16 可见 p95 从 15.1s 降到 4.1s。
+- 写扩散 200×16 服务端 push 仍快于 core `DeliveryConsumer`（Concurrency=1，约 247 msg/s），
+  下一步瓶颈在 core 投递消费侧（已由 core TODO 跟踪）；游标链路服务端 20.4k 帧/s 仍是归档前置+
+  推送消费能力的上限。
+- 游标 50×16 可见率回到 100%（80 次拉取撞 `api_42900` 配额受限流退避吸收），低并发下仍受客户端拉取配额影响。
+
+产物：`test-artifacts/round8/`（各阶段 JSON 与重复 `*_r2.json`、`run.log`），
+图表报告 `test-artifacts/20261222-112318-7100bc0c/report.html`。
+
 ## 压测图表汇总（round_report.py）
 
 `dev-tool/bench/round_report.py` —— 把多阶段压测结果汇总成**一张单文件图表报告**
@@ -716,7 +761,7 @@ python dev-tool/fixtures/generate_fixtures.py --count 5000   # 自定义数量
 
 ## 最近变更
 
-- 2026-12-22: 第七轮压测复跑（详见「第七轮」小节）：验证网关并帧/异步扇出（8a7adc3）后的性能。结果与第六轮同量级（重载 200×16 重复采样 ±25%：fanoutpure 18,996~20,723 投递/s、p95 2.57~3.15s；游标 4,087~4,996 帧/s）；抽查 6 条 trace `ws.batch_size` 均为 1——当前单消息广播负载下写队列无多帧可合并，并帧未触发。游标 50×16 可见率 96.91% 因 143 次拉取撞 `api_42900` 配额。另记录一次 RocketMQ `TOPIC_NOT_FOUND` 导致 logic-archive/core-delivery 消费者停摆，重启 core/logic 恢复。
+- 2026-12-22: 第八轮压测复跑（详见「第八轮」小节）：修复压测接收端单进程 GIL 瓶颈——`WsClient` 新增 `bench_on_frame` 轻量路径，新增 `testsdk/recvpool.py` 多进程 `ReceiverPool`，`fanout_bench`/`mixed_bench` 新增 `--recv-workers`（0=自动）并输出 `recv_workers`/`measurement_note`。重载 200×16 端到端从 ~20k 提升到 43,660~45,820 投递/s（写扩散）、约 20k 帧/s（游标），与 Tempo 服务端 push 帧速（44.6~46.9k、20.4k）相差约 2%；游标 200×16 可见 p95 15.1s→4.1s。新增 6 个 unittest（85 个通过）。
 - 2026-12-21: 第六轮压测复跑（详见「第六轮」小节）：验证 `push.PartitionMembers` presence 批量化（e347005）后积压是否消除。中负载（群 200×4）端到端改善 12–20%、fanoutpure 200×16 投递 p95 2.67s→2.22s；重载（200×16）与第五轮持平，剩余积压来自 gateway PushConsumer 串行写帧与游标链路归档前置，与 presence 查询无关；全部阶段送达率/可见率 100%。
 - 2026-12-21: 第五轮压测复跑（详见「第五轮」小节）：core 投递模式改为按**活跃关注设备数**判定后重跑 A/B。`mixed_bench.py` 新增 `--focus-ratio`（只让一部分成员上报 `FOCUS_CONVERSATION`）与 `--no-pull`（游标模式不拉时间线，用于诊断）。结论：大群「少数设备真在看」的场景不再退化（群 200/并发 16、关注 20 个设备：可见 p95 2808ms、21132 帧/s，与写扩散基线 2862ms/20811 帧/s 持平；旧规则下同一场景会被强制走游标，p95 11297ms、5994 帧/s）；全员关注的场景仍与第四轮一致地退化 3~4 倍。同时修正第四轮的结论偏差：游标帧到达的服务端耗时只比写扩散慢 0.3~0.9s（`--pull-workers 2` 时游标帧 p95 3060ms，与 Tempo 写帧时刻 2.9s 吻合），可见延迟的大头是压测客户端自身（200 个 WS 读线程 + 16 个拉取线程抢 GIL）与 gateway 每用户 100 次/60s 限流。
 - 2026-12-21: `mixed_bench.py` 适配按活跃关注设备数选择投递模式：连接建立后每个成员上报 `FRAME_TYPE_FOCUS_CONVERSATION` 关注当前群聊并每 40s 续报，模式判定改为按已连接（已上报关注）设备数与 `--threshold`（对应服务端 `core.FocusFanoutThreshold`）比较，不再按群规模预判。`fanout_bench.py` 不上报关注，因此仍命中写扩散（活跃关注数 0）路径，无需改动。

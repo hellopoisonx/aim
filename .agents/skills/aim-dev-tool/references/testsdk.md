@@ -79,6 +79,8 @@ with TestRun(name="friend-flow") as run:
 - `connect()` 握手会注入当前 W3C `traceparent`/`tracestate`，并从 101 响应头提取 `trace_id`；`client.handshake_response_headers` / `client.trace_id` 可查看握手结果。
 - 压测/轻量模式：`capture=False` 跳过 trace、脱敏与状态快照（只保留原始请求与响应），`retain_frames=False` 不缓存收到的帧；`heartbeat_interval` 开启自动心跳，`reconnect(max_retries=...)` / `ensure_connected(...)` 显式重连，`last_pending_seq()` / `send_heartbeat()` 自动携带 `HeartbeatPayload.last_seq`。
 - 压测场景回调可直接使用 `ReceivedFrame.payload` 的 Protobuf 字段（`capture=False` 时 `payload_dict` 为空）。
+- `bench_on_frame(frame_type, payload, received_at)`：压测轻量接收路径（仅 `capture=False` 生效），跳过 `ReceivedFrame`/dataclass、`_cond` 锁与帧留存，只解 payload 后回调；默认 `on_frame` 行为不变。
+- `testsdk.recvpool.ReceiverPool(ws_url, conversation_id, items, on_events=...)`：把仅接收的 WS 连接按成员拆到多个 worker 进程（Linux fork；`auto_worker_count` 每进程约 50 连接、接收成员 ≥20 至少 2 个进程），worker 用 `bench_on_frame` 收帧并批量上报 `(EVENT_PUSH_MESSAGE, ...)` / `(EVENT_TIMELINE_CURSOR, ...)` / `(EVENT_SERVER_ACK, ...)`；`fanout_bench.py` / `mixed_bench.py` 用 `--recv-workers` 覆盖自动值（0=自动）。
 
 ### 断言 `Checks`（用例句柄直接代理）
 

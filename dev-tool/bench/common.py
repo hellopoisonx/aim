@@ -61,12 +61,14 @@ def make_ws(
     account: Account,
     *,
     on_frame: Any = None,
+    bench_on_frame: Any = None,
     timeout: float = 15.0,
 ) -> WsClient:
     return WsClient(
         url=ws_url,
         token=account,
         on_frame=on_frame,
+        bench_on_frame=bench_on_frame,
         timeout=timeout,
         capture=False,
         retain_frames=False,
