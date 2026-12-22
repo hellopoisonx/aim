@@ -14,6 +14,7 @@ const (
 	prefixWsReplay          = "ws"
 	prefixFocus             = "aim:focus"
 	prefixConversationFocus = "aim:conv_focus"
+	prefixSearch            = "search"
 )
 
 const (
@@ -25,6 +26,7 @@ const (
 	NameBotToken            = "bot_token"
 	NamePresence            = "presence"
 	NameWsReplay            = "ws_replay"
+	NameSearchResults       = "search_results"
 )
 
 // ConversationKey is the Redis/L1 key of a conversation row.
@@ -91,4 +93,10 @@ func ConversationFocusKey(conversationID int64) string {
 // FocusMemberKey identifies one focused device inside a conversation's focus set.
 func FocusMemberKey(userID int64, deviceID string) string {
 	return fmt.Sprintf("%d:%s", userID, deviceID)
+}
+
+// SearchResultsKey is the Redis/L1 key of one cached search result page. The
+// fingerprint must already be hashed so raw query text never enters a key.
+func SearchResultsKey(userID int64, fingerprint string) string {
+	return fmt.Sprintf("%s:results:%d:%s", prefixSearch, userID, fingerprint)
 }

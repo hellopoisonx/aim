@@ -21,6 +21,16 @@ LogicRpc:
     Hosts:
       - etcd:2379
     Key: logic.rpc
+# 搜索结果引用缓存：L1 本机内存 + L2 Redis；只缓存引用，键为查询指纹。
+CacheRedis:
+  Addr: redis:6379
+  Password: ""
+  DB: 0
+Cache:
+  L1Capacity: 2000
+  L1TTLSeconds: 5
+  L2TTLSeconds: 30
+  InvalidateStream: aim:cache:invalidate
 # 普通消息触发（FIFO 有序消费，独立消费组与 offset）
 MessageTransferConsumerConf:
   Name: search-message-transfer-consumer

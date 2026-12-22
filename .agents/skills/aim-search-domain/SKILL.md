@@ -60,6 +60,13 @@ description: AIM 的独立搜索域（app/search）。涉及搜索索引、searc
 - scope 公共复数：`users/friends/conversations/messages/friend_applications`；limit 默认 20、上限 100。
 - gateway 在 `app/gateway/api/internal/logic/search` 调用 `SearchRpc`，只做 JWT 注入/参数解析/错误清洗。
 
+## 结果缓存
+
+- `SearchService` 通过 `WithSearchCache` 注入 `app/shared/cache` 的两级 `TypedCache[SearchResults]`，只缓存 `UnifiedSearch` 的引用-only 结果页，不缓存原文、清洗文本或投影。
+- 缓存键为 `search:results:{caller}:{sha256}`：指纹覆盖调用者、清洗后的 token 查询、排序后的 scope 集合、会话 ID、游标和 limit；原始查询文本不进入 Redis key 或日志。
+- `search.yaml` 配置 `CacheRedis` 与 `Cache`（L1 默认 5s/1000 容量、L2 默认 30s，`InvalidateStream` 复用共享失效流）；Redis 未配置时退化为直查 `search_documents`。
+- 索引写入不做逐键失效，结果依赖短 TTL 收敛；权限过滤仍在 SQL 层按调用者执行，缓存页严格按调用者隔离。
+
 ## 回填
 
 - `app/search/backfill/backfill.go` 独立命令（Compose profile `backfill`，镜像同时构建 `search-backfill`）；通过 `ListSearchProjections` 分批读取五类来源并复用 `IndexService.BackfillProjection`（`InsertIgnore`）。

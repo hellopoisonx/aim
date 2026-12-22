@@ -267,6 +267,8 @@ services:
         condition: service_completed_successfully
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
       rocketmq-proxy:
         condition: service_started
       rocketmq-init:

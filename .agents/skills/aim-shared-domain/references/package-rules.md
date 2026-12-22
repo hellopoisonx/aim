@@ -12,7 +12,7 @@
 | `attachmentstore` | `aim_attachment` 库的 GORM `orm` 模型与 `dao` 查询，两个进程共用 | attachment/data_parsing |
 | `botperm` | Bot OpenAPI 的 action 级权限判定 | gateway bot 接口、logic bot service |
 | `bottoken` | Bot token 生成、SHA-256 哈希与常数时间比较 | gateway、logic |
-| `cache` | 两级缓存 `CacheManager`/`TypedCache`、Redis Streams 失效广播、key 前缀构造 | core/gateway/logic |
+| `cache` | 两级缓存 `CacheManager`/`TypedCache`、Redis Streams 失效广播、key 前缀构造 | core/gateway/logic/search |
 | `conversation` | 会话类型常量、系统发送者、直聊 peer 校验 | core/gateway/logic |
 | `errorx` | `CodeError`、业务错误码、gRPC/HTTP 映射 | 全模块 |
 | `events` | RocketMQ 事件契约，每个契约的生产/消费方见下表 | 见下表 |

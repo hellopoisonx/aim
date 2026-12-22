@@ -124,6 +124,7 @@ func TestKeyBuildersSharePrefixAndArgumentNaming(t *testing.T) {
 	require.Equal(t, "bot:token:hash", BotTokenKey("hash"))
 	require.Equal(t, "presence:7", PresenceKey(7))
 	require.Equal(t, "ws:replay:7:desktop", WsReplayKey(7, "desktop"))
+	require.Equal(t, "search:results:7:abc", SearchResultsKey(7, "abc"))
 
 	// Friendship keys are order independent.
 	require.Equal(t, FriendshipKey(3, 9), FriendshipKey(9, 3))

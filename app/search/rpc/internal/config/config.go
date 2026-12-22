@@ -3,6 +3,7 @@ package config
 //lint:file-ignore SA5008 go-zero conf uses json tag options for defaults.
 
 import (
+	sharedcache "github.com/hellopoisonx/aim/app/shared/cache"
 	"github.com/hellopoisonx/aim/app/shared/rocketmq"
 	"github.com/zeromicro/go-zero/zrpc"
 )
@@ -11,6 +12,9 @@ type Config struct {
 	zrpc.RpcServerConf
 	Postgres PostgresConf       `json:",optional"`
 	LogicRpc zrpc.RpcClientConf `json:",optional"`
+	// CacheRedis backs the shared two-level search result cache.
+	CacheRedis RedisConf          `json:",optional"`
+	Cache      sharedcache.Config `json:",optional"`
 
 	MessageTransferConsumerConf    rocketmq.ConsumerConf `json:",optional"`
 	SystemMessageConsumerConf      rocketmq.ConsumerConf `json:",optional"`
@@ -23,6 +27,26 @@ type Config struct {
 
 type PostgresConf struct {
 	DataSource string `json:",optional"`
+}
+
+type RedisConf struct {
+	Addr     string `json:",default=127.0.0.1:6379"`
+	Password string `json:",optional"`
+	DB       int    `json:",default=0"`
+}
+
+// CacheConf applies shared cache defaults. Search results use shorter TTLs
+// than the generic defaults because index rows change continuously and the
+// result cache relies on TTL expiry, not per-key invalidation.
+func (c Config) CacheConf() sharedcache.Config {
+	conf := c.Cache.WithDefaults()
+	if c.Cache.L1TTLSeconds <= 0 {
+		conf.L1TTLSeconds = 5
+	}
+	if c.Cache.L2TTLSeconds <= 0 {
+		conf.L2TTLSeconds = 30
+	}
+	return conf
 }
 
 // BackfillConf bounds the one-off historical backfill process.
