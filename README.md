@@ -8,7 +8,7 @@
 
 ### 通信能力
 
-- **实时消息**：WebSocket + Protobuf 帧协议，支持私聊与群聊
+- **实时消息**：WebSocket + Protobuf 帧协议，支持私聊与群聊；协商 `aim.batch` 子协议后写路径自动并帧（`FRAME_TYPE_FRAME_BATCH`）
 - **已读回执 & 输入状态**：消息级已读追踪、typing indicator 实时推送
 - **多端同步**：基于 DeviceId 的多设备登录，消息一致投递
 - **断线重连**：WS 帧等待队列 + 重放机制
@@ -50,7 +50,7 @@
 
 - **好友管理**：申请/接受/拒绝 + 自定义标签体系
 - **群组管理**：创建、加人/踢人、群主转让、管理员授予/撤销、退群、解散
-- **聚合搜索**：独立 `search` 域异步消费事件索引用户、好友、好友申请、会话、消息，`/api/search` 仅返回出处引用
+- **聚合搜索**：独立 `search` 域异步消费事件索引用户、好友、好友申请、会话、消息，两级缓存加速，`/api/search` 仅返回出处引用
 - **在线状态**：Presence 状态广播
 
 ### 附件系统
@@ -161,6 +161,7 @@ graph TB
 | -------------- | ------------------------------------------- |
 | **语言**       | Go 1.26                                     |
 | **微服务框架** | go-zero v1.10.1                             |
+| **Web 客户端** | React 19 + Tailwind v4 + shadcn/ui + Bun    |
 | **WebSocket**  | coder/websocket + Protobuf 帧协议           |
 | **RPC**        | Protobuf / gRPC                             |
 | **消息队列**   | RocketMQ 5（FIFO topic 按 `conversation_id` 保序、事务消息、gRPC Proxy） |
@@ -266,9 +267,11 @@ aim/
 │   ├── logic/rpc/         # 业务逻辑服务
 │   ├── attachment/rpc/    # 附件服务
 │   ├── data_parsing/      # 数据解析服务
+│   ├── search/rpc/        # 独立搜索域（异步索引 + 两级缓存）
 │   └── shared/            # 进程内共享包
 ├── bot_sdk/               # AIM Bot Go SDK
-├── dev-tool/              # 开发与压测工具 CLI
+├── dev-tool/              # 开发、压测工具与 Playwright 前端 E2E
+├── frontend/              # Web 客户端（React 19 + Tailwind v4）
 ├── deploy/                # 部署编排与环境配置
 ├── docs/                  # 客户端开发与协议规范文档
 ├── shared/proto/          # Protobuf 协议定义
@@ -297,6 +300,7 @@ API 契约定义在 [`app/gateway/api/gateway.api`](app/gateway/api/gateway.api)
 
 内置 `aim-dev-tool`（Python CLI），支持 REST/WS 调试、并发压测。详见 [aim-dev-tool Skill](skills/aim-dev-tool/SKILL.md)。
 
+前端多端 E2E 使用 Playwright 套件（`dev-tool/e2e/frontend_e2e.mjs`），覆盖双客户端收发、已读、游标与推送路径。
 后端接口测试脚本基于 `dev-tool/testsdk/` 测试 SDK 编写，运行产物固定写入
 `test-artifacts/<run_id>/`（`trace.jsonl`、`summary.md`、`report.html`），落盘前自动脱敏。
 详见 [测试 SDK 文档](skills/aim-dev-tool/references/testsdk.md)。
