@@ -26,6 +26,8 @@
 
 import fs from "node:fs"
 import path from "node:path"
+import os from "node:os"
+import { execFileSync } from "node:child_process"
 import crypto from "node:crypto"
 import { createRequire } from "node:module"
 import { fileURLToPath } from "node:url"
@@ -273,6 +275,7 @@ class WebClient {
     this.page = null
     this.consoleErrors = []
     this.pageErrors = []
+    this.initScript = null
   }
 
   async init(browser) {
@@ -281,6 +284,47 @@ class WebClient {
       locale: "zh-CN",
       timezoneId: "Asia/Shanghai",
     })
+    // 保存页面创建的 WebSocket 实例，并支持在到达应用层前丢弃指定推送帧（用于 replay 场景）。
+    await this.context.addInitScript(() => {
+      const Orig = window.WebSocket
+      const Wrapped = function (...args) {
+        const ws = new Orig(...args)
+        ;(window.__aimSockets || (window.__aimSockets = [])).push(ws)
+        let appHandler = null
+        Object.defineProperty(ws, "onmessage", {
+          configurable: true,
+          get() {
+            return appHandler
+          },
+          set(fn) {
+            appHandler = fn
+            ws.addEventListener("message", (ev) => {
+              if (window.__dropPushMarker && ev.data instanceof ArrayBuffer) {
+                try {
+                  const text = new TextDecoder().decode(new Uint8Array(ev.data))
+                  if (text.includes(window.__dropPushMarker)) {
+                    window.__droppedPushCount = (window.__droppedPushCount || 0) + 1
+                    window.__dropPushMarker = null
+                    return
+                  }
+                } catch {}
+              }
+              if (typeof fn === "function") fn.call(ws, ev)
+            })
+          },
+        })
+        return ws
+      }
+      Wrapped.prototype = Orig.prototype
+      Object.assign(Wrapped, {
+        CONNECTING: Orig.CONNECTING,
+        OPEN: Orig.OPEN,
+        CLOSING: Orig.CLOSING,
+        CLOSED: Orig.CLOSED,
+      })
+      window.WebSocket = Wrapped
+    })
+    if (this.initScript) await this.context.addInitScript(this.initScript)
     this.page = await this.context.newPage()
     this.page.setDefaultTimeout(this.opts.timeout)
     this.page.on("pageerror", (err) => {
@@ -517,6 +561,482 @@ class WebClient {
       .waitFor({ timeout })
   }
 
+  messageRow(text) {
+    return this.messageBubble(text).locator(
+      'xpath=ancestor::div[contains(@class,"items-start")][1]'
+    )
+  }
+
+  async bubbleCount(text) {
+    return await this.page
+      .locator("p.whitespace-pre-wrap.break-words")
+      .filter({ hasText: text })
+      .count()
+  }
+
+  async syncWorkspace() {
+    await this.page.locator('button[title="同步会话与状态"]').click()
+    await this.page.waitForTimeout(900)
+  }
+
+  async waitWsViaProfile(timeout = this.opts.timeout) {
+    await this.page.locator("aside button").first().click()
+    await this.page.getByText(/WS:\s*connected/).waitFor({ timeout })
+    await this.page.keyboard.press("Escape")
+  }
+
+  async openGroupSettings() {
+    await this.page.locator('button[title="群聊管理"]').click()
+    await this.page.getByText(/群聊设置 ·/).waitFor({ timeout: this.opts.timeout })
+  }
+
+  async closeDialog() {
+    await this.page.keyboard.press("Escape")
+    await this.page.waitForTimeout(250)
+  }
+
+  async logout() {
+    await this.page.locator("aside button").first().click()
+    await this.page.getByRole("button", { name: /退出登录/ }).click()
+    await this.page.locator("#login-email").waitFor({ timeout: this.opts.timeout })
+    await this.page.waitForTimeout(300)
+  }
+
+  async patchSendFailure(marker) {
+    await this.page.evaluate(
+      async ({ marker }) => {
+        const proto = await import("/src/lib/proto.ts")
+        const sockets = window.__aimSockets || []
+        const ws = sockets[sockets.length - 1]
+        if (!ws) throw new Error("未捕获到 WebSocket 实例")
+        window.__failPatch = { marker, active: true, intercepted: [], error: "" }
+        if (!ws.__origSend) {
+          ws.__origSend = ws.send.bind(ws)
+          ws.send = function (buf) {
+            const st = window.__failPatch
+            if (st && st.active) {
+              try {
+                let bytes
+                if (buf instanceof ArrayBuffer) bytes = new Uint8Array(buf)
+                else if (ArrayBuffer.isView(buf))
+                  bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
+                if (bytes) {
+                  const frame = proto.decodeWsFrame(bytes)
+                  if (frame.type === proto.FrameType.SEND_MESSAGE) {
+                    const payload = proto.decodeSendMessagePayload(frame.payload)
+                    if (payload.content.includes(st.marker)) {
+                      st.intercepted.push(payload.client_msg_id)
+                      const ack = proto.encodeServerAckPayload({
+                        ack_seq: frame.seq,
+                        client_msg_id: payload.client_msg_id,
+                        code: 40300,
+                        msg: "模拟发送失败（自动化注入）",
+                        status: proto.AckStatus.REJECTED,
+                        message_id: "0",
+                      })
+                      const ackFrame = proto.encodeWsFrame({
+                        type: proto.FrameType.SERVER_ACK,
+                        seq: 0,
+                        payload: ack,
+                        timestamp: Date.now(),
+                        trace_id: frame.trace_id,
+                      })
+                      const ab = ackFrame.buffer.slice(
+                        ackFrame.byteOffset,
+                        ackFrame.byteOffset + ackFrame.byteLength
+                      )
+                      if (typeof ws.onmessage === "function") {
+                        ws.onmessage(new MessageEvent("message", { data: ab }))
+                      }
+                      return
+                    }
+                  }
+                }
+              } catch (err) {
+                st.error = String(err)
+              }
+            }
+            return ws.__origSend(buf)
+          }
+        }
+      },
+      { marker }
+    )
+  }
+
+  async getFailurePatch() {
+    return await this.page.evaluate(() => ({
+      intercepted: window.__failPatch?.intercepted || [],
+      error: window.__failPatch?.error || "",
+    }))
+  }
+
+  async disableFailurePatch() {
+    await this.page.evaluate(() => {
+      if (window.__failPatch) window.__failPatch.active = false
+    })
+  }
+
+  async installReplaySpy(marker) {
+    await this.page.evaluate(
+      async ({ marker }) => {
+        const proto = await import("/src/lib/proto.ts")
+        const sockets = window.__aimSockets || []
+        const ws =
+          sockets.find((s) => typeof s.url === "string" && s.url.includes("/ws")) ||
+          sockets[sockets.length - 1]
+        if (!ws) throw new Error("未捕获到 WebSocket 实例")
+        window.__replaySpy = {
+          marker,
+          seen: 0,
+          droppedAcks: 0,
+          dropAck: false,
+          error: "",
+        }
+        if (!ws.__origSendReplay) {
+          ws.__origSendReplay = ws.send.bind(ws)
+          ws.send = function (buf) {
+            const spy = window.__replaySpy
+            if (spy && spy.dropAck) {
+              try {
+                let bytes
+                if (buf instanceof ArrayBuffer) bytes = new Uint8Array(buf)
+                else if (ArrayBuffer.isView(buf))
+                  bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
+                if (bytes) {
+                  const frame = proto.decodeWsFrame(bytes)
+                  if (frame.type === proto.FrameType.ACK) {
+                    spy.droppedAcks += 1
+                    return
+                  }
+                }
+              } catch (err) {
+                spy.error = String(err)
+              }
+            }
+            return ws.__origSendReplay(buf)
+          }
+        }
+        ws.addEventListener("message", (ev) => {
+          if (!(ev.data instanceof ArrayBuffer)) return
+          const text = new TextDecoder().decode(new Uint8Array(ev.data))
+          if (text.includes(window.__replaySpy.marker)) {
+            window.__replaySpy.seen += 1
+          }
+        })
+      },
+      { marker }
+    )
+  }
+
+  async setReplayDropAck(drop) {
+    await this.page.evaluate((drop) => {
+      if (window.__replaySpy) window.__replaySpy.dropAck = drop
+    }, drop)
+  }
+
+  async getReplaySpy() {
+    return await this.page.evaluate(() => ({
+      seen: window.__replaySpy?.seen || 0,
+      droppedAcks: window.__replaySpy?.droppedAcks || 0,
+      error: window.__replaySpy?.error || "",
+    }))
+  }
+
+  async close() {
+    if (this.context) await this.context.close().catch(() => {})
+  }
+}
+
+/**
+ * 轻量原始 WebSocket 客户端：不渲染 UI，直接使用前端同款 Protobuf 编解码，
+ * 用于验证服务端幂等、pending 重放以及批量造历史消息。运行在独立浏览器上下文中，
+ * 拥有独立的 device_id 与登录 cookie。
+ */
+class RawWsClient {
+  constructor(opts, browser, label, tracer) {
+    this.opts = opts
+    this.browser = browser
+    this.label = label
+    this.tracer = tracer
+    this.context = null
+    this.page = null
+    this.token = ""
+    this.userId = "0"
+  }
+
+  async init(user, password) {
+    this.context = await this.browser.newContext()
+    this.page = await this.context.newPage()
+    this.page.setDefaultTimeout(this.opts.timeout)
+    await this.page.goto(this.opts.frontend, {
+      waitUntil: "domcontentloaded",
+      timeout: this.opts.timeout,
+    })
+    const deviceId = `raw-${this.label}-${shortId()}`
+    const login = await this.page.evaluate(
+      async ({ email, password, deviceId }) => {
+        const res = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, password, device_id: deviceId }),
+        })
+        const text = await res.text()
+        const api = await import("/src/lib/api.ts")
+        return { status: res.status, envelope: api.parseApiJson(text) }
+      },
+      { email: user.email, password, deviceId }
+    )
+    if (login.status !== 200 || login.envelope?.code !== 0) {
+      throw new Error(`RawWsClient 登录失败: ${JSON.stringify(redact(login))}`)
+    }
+    const body = login.envelope.body
+    this.token = String(body.access_token)
+    this.userId = String(body.user_id)
+    const origin = new URL(this.opts.frontend).origin
+    await this.context.addCookies([
+      {
+        name: "aim_access_token",
+        value: this.token,
+        url: origin,
+      },
+    ])
+    await this.page.evaluate(
+      async ({ token, userId }) => {
+        const proto = await import("/src/lib/proto.ts")
+        const api = await import("/src/lib/api.ts")
+        window.__parseApiJson = api.parseApiJson
+        const state = {
+          token,
+          userId,
+          proto,
+          ws: null,
+          seq: 0,
+          autoAck: true,
+          frames: [],
+          sendRaw(type, payload, refTraceId) {
+            state.seq += 1
+            const buf = proto.encodeWsFrame({
+              type,
+              seq: state.seq,
+              payload,
+              timestamp: Date.now(),
+              ...(refTraceId ? { ref_trace_id: refTraceId } : {}),
+            })
+            state.ws.send(buf)
+            return state.seq
+          },
+        }
+        window.__raw = state
+        const protocol = location.protocol === "https:" ? "wss:" : "ws:"
+        const wsUrl = `${protocol}//${location.host}/ws`
+        await new Promise((resolve, reject) => {
+          const ws = new WebSocket(wsUrl)
+          ws.binaryType = "arraybuffer"
+          state.ws = ws
+          const timer = setTimeout(() => reject(new Error("raw ws open timeout")), 10000)
+          ws.onopen = () => {
+            clearTimeout(timer)
+            resolve(true)
+          }
+          ws.onerror = () => {
+            clearTimeout(timer)
+            reject(new Error("raw ws error"))
+          }
+          ws.onmessage = async (ev) => {
+            if (!(ev.data instanceof ArrayBuffer)) return
+            try {
+              const frame = proto.decodeWsFrame(new Uint8Array(ev.data))
+              let payload = null
+              const decoders = {
+                101: proto.decodePushMessagePayload,
+                102: proto.decodePushPresencePayload,
+                104: proto.decodePushTypingPayload,
+                106: proto.decodeServerAckPayload,
+                108: proto.decodePushFriendApplicationPayload,
+                109: proto.decodePushReadReceiptPayload,
+                110: proto.decodePushTimelineCursorPayload,
+              }
+              if (decoders[frame.type]) {
+                try {
+                  payload = { ...decoders[frame.type](frame.payload) }
+                } catch {
+                  payload = null
+                }
+              }
+              state.frames.push({
+                type: frame.type,
+                seq: frame.seq,
+                trace_id: frame.trace_id || "",
+                payload,
+                payload_len: frame.payload?.length || 0,
+                ts: Date.now(),
+              })
+              if (state.frames.length > 2000) state.frames.shift()
+              if (
+                state.autoAck &&
+                proto.isReplayableServerFrame(frame.type) &&
+                frame.seq > 0
+              ) {
+                state.sendRaw(
+                  proto.FrameType.ACK,
+                  proto.encodeClientAckPayload({ ack_seq: frame.seq }),
+                  frame.trace_id
+                )
+              }
+            } catch (err) {
+              state.frames.push({ type: -1, error: String(err), ts: Date.now() })
+            }
+          }
+        })
+      },
+      { token: this.token, userId: this.userId }
+    )
+  }
+
+  async sendMessage({
+    conversationId,
+    content,
+    clientMsgId,
+    messageType = "text",
+    mentions = [],
+  }) {
+    return await this.page.evaluate(
+      ({ conversationId, content, clientMsgId, messageType, mentions }) => {
+        const raw = window.__raw
+        const proto = raw.proto
+        const seq = raw.sendRaw(
+          proto.FrameType.SEND_MESSAGE,
+          proto.encodeSendMessagePayload({
+            conversation_id: conversationId,
+            message_type: messageType,
+            content,
+            client_msg_id: clientMsgId,
+            mentions,
+          })
+        )
+        return seq
+      },
+      { conversationId, content, clientMsgId, messageType, mentions }
+    )
+  }
+
+  async sendMessageBatch(conversationId, contents, gapMs = 25) {
+    const clientIds = []
+    await this.page.evaluate(
+      async ({ conversationId, items }) => {
+        const raw = window.__raw
+        const proto = raw.proto
+        for (const item of items) {
+          raw.sendRaw(
+            proto.FrameType.SEND_MESSAGE,
+            proto.encodeSendMessagePayload({
+              conversation_id: conversationId,
+              message_type: "text",
+              content: item.content,
+              client_msg_id: item.clientMsgId,
+              mentions: [],
+            })
+          )
+          await new Promise((r) => setTimeout(r, 25))
+        }
+      },
+      {
+        conversationId,
+        items: contents.map((content) => ({
+          content,
+          clientMsgId: `raw-${shortId()}-${shortId()}`,
+        })),
+      }
+    )
+    // 重新读取已发送消息的 client_msg_id 由调用方等待 ACK 时不需要精确匹配；
+    // 这里返回生成数量，调用方通过 frame 数量/内容等待。
+    return clientIds
+  }
+
+  async heartbeat(lastSeq = 0) {
+    return await this.page.evaluate((lastSeq) => {
+      const raw = window.__raw
+      const proto = raw.proto
+      return raw.sendRaw(
+        proto.FrameType.HEARTBEAT,
+        proto.encodeHeartbeatPayload({ last_seq: lastSeq })
+      )
+    }, lastSeq)
+  }
+
+  async ack(seq) {
+    return await this.page.evaluate((seq) => {
+      const raw = window.__raw
+      const proto = raw.proto
+      return raw.sendRaw(
+        proto.FrameType.ACK,
+        proto.encodeClientAckPayload({ ack_seq: seq })
+      )
+    }, seq)
+  }
+
+  async setAutoAck(value) {
+    await this.page.evaluate((value) => {
+      window.__raw.autoAck = value
+    }, value)
+  }
+
+  async frames() {
+    return await this.page.evaluate(() => window.__raw.frames.slice())
+  }
+
+  async framesCount() {
+    return await this.page.evaluate(() => window.__raw.frames.length)
+  }
+
+  async waitForFrame(predicate, timeout = 8000, startIndex = 0) {
+    const started = Date.now()
+    while (Date.now() - started < timeout) {
+      const frames = await this.frames()
+      for (let i = startIndex; i < frames.length; i++) {
+        if (predicate(frames[i], i)) return frames[i]
+      }
+      await this.page.waitForTimeout(100)
+    }
+    throw new Error(`等待 raw WS 帧超时 (${timeout}ms)`)
+  }
+
+  async fetchJson(path) {
+    return await this.page.evaluate(
+      async ({ token, path }) => {
+        const res = await fetch(path, {
+          headers: { Authorization: `Bearer ${token}` },
+        })
+        const text = await res.text()
+        return { status: res.status, envelope: window.__parseApiJson(text) }
+      },
+      { token: this.token, path }
+    )
+  }
+
+  async findDirectConversation(peerUserId) {
+    const res = await this.fetchJson("/api/conversations")
+    if (res.status !== 200 || res.envelope?.code !== 0) {
+      throw new Error(`获取会话列表失败: ${res.status}`)
+    }
+    const list = res.envelope.body?.conversations || []
+    const conv = list.find(
+      (c) =>
+        c.conversation_type === "direct" &&
+        (c.member_ids || []).map(String).includes(String(peerUserId))
+    )
+    if (!conv) throw new Error(`未找到与 ${peerUserId} 的单聊会话`)
+    return String(conv.conversation_id)
+  }
+
+  async findConversationByName(name) {
+    const res = await this.fetchJson("/api/conversations")
+    const list = res.envelope?.body?.conversations || []
+    const conv = list.find((c) => c.name === name)
+    return conv ? String(conv.conversation_id) : ""
+  }
+
   async close() {
     if (this.context) await this.context.close().catch(() => {})
   }
@@ -535,6 +1055,7 @@ const MERMAID_SEQUENCE = `sequenceDiagram
     participant S as AIM Gateway / WS
     participant A1 as Web A1（用户 A）
     participant A2 as Web A2（同一账号 A）
+    participant C as Web C（用户 C，在线未关注群聊）
 
     Note over A1,A2: 同一账号 A 两个独立浏览器上下文（不同 device_id）同时在线
     B->>S: 发送消息 M3（单聊）
@@ -548,7 +1069,19 @@ const MERMAID_SEQUENCE = `sequenceDiagram
     S-->>B: WS PUSH_MESSAGE
     A1-->>B: 已读回执（A1 停留会话）
     A2-->>B: 已读回执（A2 停留会话）
-    B->>B: 消息状态变为“已读”`
+    B->>B: 消息状态变为“已读”
+
+    Note over C: 半离线：在线但停留在通讯录，未关注目标群聊
+    A1->>S: 发送群消息并 @B
+    S-->>B: PUSH_MESSAGE（群正文）
+    S-->>C: PUSH_MESSAGE（群正文，不应立即回已读）
+    B->>S: 打开群聊并上报已读回执
+    A1->>A1: 已读人数应为 1（当前实现为 2，见失败用例）
+
+    Note over A1,S: replay 配合：T19 丢失 ACK 后手动心跳 last_seq=0
+    A1->>S: HEARTBEAT last_seq=0
+    S-->>A1: 按原 seq 重放 PUSH_MESSAGE
+    A1->>A1: 按 message_id 去重，UI 仅保留 1 条`
 
 function writeSummary(run, tracer, screenshots) {
   const passed = run.cases.filter((c) => c.status === "passed").length
@@ -565,7 +1098,7 @@ function writeSummary(run, tracer, screenshots) {
     `- **总耗时**: ${(totalMs / 1000).toFixed(2)}s（${run.cases.length} 个用例：通过 ${passed} / 失败 ${failed} / 跳过 ${skipped}）`
   )
   lines.push(
-    `- **测试账号**: A=${maskEmail(run.users.aEmail)}（UID ${run.uidA || "?"}），B=${maskEmail(run.users.bEmail)}（UID ${run.uidB || "?"}）`
+    `- **测试账号**: A=${maskEmail(run.users.aEmail)}（UID ${run.uidA || "?"}），B=${maskEmail(run.users.bEmail)}（UID ${run.uidB || "?"}），C=${maskEmail(run.users.cEmail)}`
   )
   lines.push("")
   lines.push("## 用例结果")
@@ -858,18 +1391,25 @@ async function main() {
     email: `fe_${suffix}_b@example.com`,
     username: `feB_${suffix}`,
   }
+  const userC = {
+    email: `fe_${suffix}_c@example.com`,
+    username: `feC_${suffix}`,
+  }
   run.users = {
     aEmail: userA.email,
     aUsername: userA.username,
     bEmail: userB.email,
     bUsername: userB.username,
+    cEmail: userC.email,
+    cUsername: userC.username,
   }
 
   const recorder = { caseId: "", caseName: "" }
-  const a1 = new WebClient(opts, tracer, "A1", userA, recorder)
-  const b = new WebClient(opts, tracer, "B", userB, recorder)
+  let a1 = new WebClient(opts, tracer, "A1", userA, recorder)
+  let b = new WebClient(opts, tracer, "B", userB, recorder)
   const a2 = new WebClient(opts, tracer, "A2", userA, recorder)
-  const clients = [a1, b, a2]
+  const c = new WebClient(opts, tracer, "C", userC, recorder)
+  const clients = [a1, b, a2, c]
 
   async function capture(ctxClientLabel, label) {
     if (!opts.screenshots) return
@@ -885,7 +1425,7 @@ async function main() {
     }
   }
 
-  async function runCase(id, name, fn, { critical = true } = {}) {
+  async function runCase(id, name, fn, { critical = false } = {}) {
     recorder.caseId = id
     recorder.caseName = name
     const ctx = { caseId: id, caseName: name, trace: tracer }
@@ -903,6 +1443,11 @@ async function main() {
       entry.error = err instanceof Error ? err.stack || err.message : String(err)
       console.error(`❌ ${id} ${name} (${entry.durationMs}ms): ${err.message}`)
       await capture(name, `fail-${id}`)
+      for (const client of clients) {
+        if (client.page && !client.page.isClosed()) {
+          await client.page.keyboard.press("Escape").catch(() => {})
+        }
+      }
       if (critical) throw err
     }
   }
@@ -922,6 +1467,7 @@ async function main() {
     await a1.init(browser)
     await b.init(browser)
     await a2.init(browser)
+    await c.init(browser)
 
     // --- 用例 1：登录页渲染 ------------------------------------------------
     await runCase("T01", "登录页渲染与注册/登录入口", async (ctx) => {
@@ -1317,13 +1863,1449 @@ async function main() {
       return "刷新后 WS 重连成功，会话历史完整恢复"
     })
 
-    // --- 用例 8：多端离线/上线在线状态聚合 --------------------------------
-    await runCase("T08", "多 Web 端同时离线/上线时对端在线状态正确聚合", async (ctx) => {
+    // ======================= 扩展场景（业务链路 / 边缘） =======================
+    let rawB = null
+    let histLastToken = ""
+    let cUid = ""
+    const groupNameBase = `feGroup_${suffix}`
+    let groupName = groupNameBase
+    const groupNameRenamed = `${groupNameBase}_renamed`
+    const tagName = `tag_${suffix}`
+    const tagNameRenamed = `tagR_${suffix}`
+    async function spawnClient(label, user) {
+      const w = new WebClient(opts, tracer, label, user, recorder)
+      await w.init(browser)
+      clients.push(w)
+      await w.login(user.email, password)
+      await w.waitWsConnected()
+      return w
+    }
+
+    async function ensureRawB() {
+      if (!rawB) {
+        rawB = new RawWsClient(opts, browser, "RAW-B", tracer)
+        await rawB.init(userB, password)
+      }
+      return rawB
+    }
+
+    // --- 用例 8：输入状态 --------------------------------------------------
+    await runCase("T08", "输入状态：直接会话 typing 指示出现并自动消失", async (ctx) => {
+      await a1.ensureConversationOpen(userB.username, userB.username)
+      await b.ensureConversationOpen(userB.username, userA.username)
+      const typingDraft = `typing_${suffix}`
+      await tracer.step(ctx, {
+        client: "A1",
+        step: "A1 在输入框键入内容触发 TYPING 帧",
+        request_summary: { draft_prefix: "typing_" },
+      }, async () => {
+        await a1.page.locator('textarea[placeholder="输入消息..."]').fill(typingDraft)
+        return { typed: true }
+      })
+      await tracer.step(ctx, {
+        client: "B",
+        step: "B 会话头部出现“双方正在输入...”指示",
+        request_summary: { expect: "正在输入" },
+      }, async () => {
+        await b.page
+          .locator("header")
+          .getByText(/正在输入/)
+          .waitFor({ timeout: 5000 })
+        const header = await b.page.locator("header").innerText()
+        return { header }
+      })
+      await tracer.step(ctx, {
+        client: "A1",
+        step: "A1 自身不显示对方正在输入",
+      }, async () => {
+        const header = await a1.page.locator("header").innerText()
+        if (header.includes("正在输入")) {
+          throw new Error("发送方不应看到自己的输入状态")
+        }
+        return { self_typing_hidden: true }
+      })
+      await tracer.step(ctx, {
+        client: "B",
+        step: "约 4 秒后输入状态自动消失",
+      }, async () => {
+        await b.page.waitForFunction(
+          () => !(document.querySelector("header")?.innerText || "").includes("正在输入"),
+          null,
+          { timeout: 8000 }
+        )
+        return { cleared: true }
+      })
+      await tracer.step(ctx, {
+        client: "A1",
+        step: "清空输入草稿且不产生消息",
+      }, async () => {
+        await a1.page.locator('textarea[placeholder="输入消息..."]').fill("")
+        if ((await a1.bubbleCount(typingDraft)) > 0) {
+          throw new Error("输入状态草稿不应被发送为消息")
+        }
+        return { draft_cleared: true }
+      })
+      return "typing 指示出现并在约 4s 后自动清除"
+    })
+
+    // --- 用例 9：已读回执 + 在线不关注（半离线） ---------------------------
+    await runCase("T09", "已读回执：在线不关注仅“已送达”，打开会话后变“已读”", async (ctx) => {
+      const mRead = `M_read_${suffix}`
+      await tracer.step(ctx, {
+        client: "A1/A2",
+        step: "A 的两个 Web 端都离开会话页进入通讯录（在线但不关注）",
+        state_diff: { focus: "conversation -> none", online: true },
+      }, async () => {
+        await a1.openContacts()
+        await a2.openContacts()
+        await a1.waitWsViaProfile()
+        await a2.waitWsViaProfile()
+        return { a1_ws: "connected", a2_ws: "connected", focus: "none" }
+      })
+      await tracer.step(ctx, {
+        client: "B",
+        step: "B 发送 M_read；A 在线未关注，B 侧仅显示“已送达”",
+        request_summary: { content: mRead },
+      }, async () => {
+        await b.sendMessage(mRead)
+        await b.page.waitForTimeout(1200)
+        const row = b.messageRow(mRead)
+        const rowText = await row.innerText()
+        if (rowText.includes("已读")) {
+          throw new Error(
+            "A 在线但不关注该会话时（进入通讯录后）B 侧消息仍变为“已读”，说明前端在 activeConvId 未清空时错误推进了已读回执"
+          )
+        }
+        await row.getByText("已送达", { exact: true }).waitFor({ timeout: 5000 })
+        return { delivery_status: "已送达" }
+      })
+      await tracer.step(ctx, {
+        client: "A1",
+        step: "A1 打开单聊会话发送已读回执，B 侧消息变为“已读”",
+      }, async () => {
+        await a1.ensureConversationOpen(userB.username, userB.username)
+        await a1.waitMessage(mRead)
+        const row = b.messageRow(mRead)
+        await row.getByText("已读", { exact: true }).waitFor({ timeout: opts.timeout })
+        return { read_status: "已读" }
+      })
+      return "未关注时仅送达；打开会话后回执变已读，且 A 仍在线"
+    })
+
+    // --- 用例 10：新用户 C + 好友申请拒绝/重发 + 好友标签 CRUD -------------
+    await runCase("T10", "好友申请拒绝（blocked）+ 好友标签 CRUD 与筛选", async (ctx) => {
+      await tracer.step(ctx, {
+        client: "C",
+        step: "新用户 C 通过 Web 注册并建立 WS",
+        request_summary: { username: userC.username },
+      }, async () => {
+        await c.register(userC.email, userC.username, password)
+        await c.waitWsConnected()
+        cUid = await c.readUid()
+        c.user.uid = cUid
+        return { uid: cUid, ws_status: "connected" }
+      })
+
+      await tracer.step(ctx, {
+        client: "C",
+        step: "C 搜索 A 并发送好友申请",
+        request_summary: { target: userA.username },
+      }, async () => {
+        await c.openContacts()
+        await c.page.getByRole("tab", { name: "添加好友" }).click()
+        await c.page.locator('input[placeholder="按用户昵称搜索..."]').fill(userA.username)
+        await c.page.getByRole("button", { name: "搜索用户" }).click()
+        const row = c.page
+          .locator("div.rounded-lg.border.p-3")
+          .filter({ hasText: userA.username })
+          .first()
+        await row.waitFor({ timeout: opts.timeout })
+        await row.getByRole("button", { name: /加好友/ }).click()
+        await c.page.getByText(/已向用户 #\d+ 发送好友申请/).waitFor({ timeout: opts.timeout })
+        return { sent: true }
+      })
+
+      await tracer.step(ctx, {
+        client: "A1",
+        step: "A 拒绝 C 的好友申请",
+        request_summary: { applicant: userC.username },
+      }, async () => {
+        await a1.openContacts()
+        await a1.refreshContacts()
+        await a1.page.getByRole("tab", { name: /好友申请/ }).click()
+        const row = a1.page
+          .locator("div.rounded-lg.border.p-3")
+          .filter({ hasText: userC.username })
+          .first()
+        await row.waitFor({ timeout: opts.timeout })
+        await row.getByRole("button", { name: /拒绝/ }).click()
+        await a1.page.waitForTimeout(800)
+        return { decision: "rejected" }
+      })
+
+      await tracer.step(ctx, {
+        client: "C",
+        step: "被拒绝后 C 再次申请应被服务端以 user is blocked 拒绝",
+        request_summary: { expect: "blocked rejection" },
+      }, async () => {
+        await c.refreshContacts()
+        await c.page.getByRole("tab", { name: "添加好友" }).click()
+        await c.page.locator('input[placeholder="按用户昵称搜索..."]').fill(userA.username)
+        await c.page.getByRole("button", { name: "搜索用户" }).click()
+        const row = c.page
+          .locator("div.rounded-lg.border.p-3")
+          .filter({ hasText: userA.username })
+          .first()
+        await row.waitFor({ timeout: opts.timeout })
+        await row.getByRole("button", { name: /加好友/ }).click()
+        await c.page.getByText(/user is blocked/i).waitFor({ timeout: opts.timeout })
+        return { resend_blocked: true }
+      })
+
+      await tracer.step(ctx, {
+        client: "A1",
+        step: "A 侧确认与 C 未建立好友关系且无待处理申请",
+      }, async () => {
+        await a1.refreshContacts()
+        const headerText = await a1.page
+          .locator("div")
+          .filter({ hasText: /共 \d+ 位好友/ })
+          .first()
+          .innerText()
+        if (!/共 1 位好友/.test(headerText)) {
+          throw new Error("A 拒绝后好友数应保持 1，实际: " + headerText)
+        }
+        await a1.page.getByRole("tab", { name: /好友申请/ }).click()
+        if (
+          (await a1.page
+            .locator("div.rounded-lg.border.p-3")
+            .filter({ hasText: userC.username })
+            .filter({ hasText: /待对方确认/ })
+            .count()) > 0
+        ) {
+          throw new Error("A 拒绝后仍存在 C 的待处理好友申请")
+        }
+        return { a_friends: 1, c_not_friend: true }
+      })
+
+      await tracer.step(ctx, {
+        client: "A1",
+        step: "A 创建/分配/筛选/重命名/删除好友标签",
+        request_summary: { tag: tagName, renamed: tagNameRenamed },
+      }, async () => {
+        await a1.page.getByRole("tab", { name: /我的好友/ }).click()
+        const tagInput = a1.page.locator('input[placeholder="新建标签名称..."]')
+        await tagInput.fill(tagName)
+        const tagForm = a1.page.locator("form").filter({ has: tagInput })
+        await tagForm.getByRole("button").click()
+        await a1.page.getByText(new RegExp(`${escapeRegExp(tagName)}\\s*\\(0\\)`)).waitFor({
+          timeout: opts.timeout,
+        })
+
+        // 给好友 B 分配标签
+        const cardB = a1.page
+          .locator("div.rounded-lg.border.p-3")
+          .filter({ hasText: userB.username })
+          .first()
+        await cardB.locator("button").filter({ has: a1.page.locator("svg.lucide-tag") }).click()
+        const popover = a1.page.locator("[data-radix-popper-content-wrapper]").last()
+        await popover.getByText(tagName).waitFor({ timeout: opts.timeout })
+        await popover.getByRole("checkbox").first().click()
+        await a1.page.waitForTimeout(800)
+        await a1.page.keyboard.press("Escape")
+        await a1.page
+          .getByText(new RegExp(`${escapeRegExp(tagName)}\\s*\\(1\\)`))
+          .first()
+          .waitFor({ timeout: opts.timeout })
+
+        // 按标签筛选：B 仍在列表中
+        await a1.page
+          .locator("button")
+          .filter({ hasText: new RegExp(`${escapeRegExp(tagName)}\\s*\\(1\\)`) })
+          .first()
+          .click()
+        await a1.page.waitForTimeout(400)
+        await a1.page
+          .locator("div.rounded-lg.border.p-3")
+          .filter({ hasText: userB.username })
+          .first()
+          .waitFor({ timeout: opts.timeout })
+        await a1.page.getByRole("button", { name: /全部好友/ }).click()
+        await a1.page
+          .locator("div.rounded-lg.border.p-3")
+          .filter({ hasText: userB.username })
+          .first()
+          .waitFor({ timeout: opts.timeout })
+
+        // 重命名标签
+        const tagRow = a1.page.locator("div.group").filter({ hasText: tagName }).first()
+        await tagRow.locator("button").filter({ has: a1.page.locator("svg.lucide-pencil") }).click()
+        const editInput = a1.page.locator("div.group input").first()
+        await editInput.fill(tagNameRenamed)
+        await a1.page
+          .locator("div.group button")
+          .filter({ has: a1.page.locator("svg.lucide-check") })
+          .first()
+          .click()
+        await a1.page
+          .getByText(new RegExp(`${escapeRegExp(tagNameRenamed)}\\s*\\(1\\)`))
+          .first()
+          .waitFor({ timeout: opts.timeout })
+
+        // 删除标签
+        const renamedRow = a1.page
+          .locator("div.group")
+          .filter({ hasText: tagNameRenamed })
+          .first()
+        await renamedRow
+          .locator("button")
+          .filter({ has: a1.page.locator("svg.lucide-trash2") })
+          .click()
+        await a1.page.waitForTimeout(800)
+        if ((await a1.page.getByText(tagNameRenamed).count()) > 0) {
+          throw new Error("删除标签后标签仍出现在列表中")
+        }
+        return { tag_created: tagName, assigned_to: "B", filtered: true, renamed: true, deleted: true }
+      })
+      return "好友申请拒绝（user is blocked）与标签全流程通过"
+    })
+
+    // --- 用例 11：群聊创建、@提及、半离线群消息与已读人数、改名 --------------
+    await runCase("T11", "群聊：创建、@提及、半离线群消息与已读人数、群改名", async (ctx) => {
+      const mGroupMention = `M_group_mention_${suffix}`
+      const softErrors = []
+      await tracer.step(ctx, {
+        client: "A1",
+        step: "A 通过“发起会话”创建群聊并选择好友 B、C",
+        request_summary: { group_name: groupName, members: [userB.username, userC.username] },
+      }, async () => {
+        await a1.openChatNav()
+        await a1.page.locator('button[title="新建单聊/群聊"]').click()
+        const dialog = a1.page.getByRole("dialog")
+        await dialog.getByText("发起会话").waitFor({ timeout: opts.timeout })
+        await dialog.locator("#group-name").fill(groupName)
+        // 选择好友 B
+        const labelB = dialog.locator("label").filter({ hasText: userB.username }).first()
+        await labelB.waitFor({ timeout: opts.timeout })
+        await labelB.getByRole("checkbox").click()
+        await a1.page.waitForTimeout(200)
+        // C 未与 A 建立好友关系，通过用户 ID 手动加入群成员
+        const manualInput = dialog.locator('input[placeholder="输入用户 ID 添加..."]')
+        await manualInput.fill(cUid)
+        await dialog.getByRole("button", { name: "添加 ID" }).click()
+        await dialog.getByText(new RegExp(`#?${cUid}`)).first().waitFor({ timeout: opts.timeout })
+        await dialog.getByRole("button", { name: "创建群聊" }).click()
+        await a1.page.locator("header h2").filter({ hasText: groupName }).waitFor({
+          timeout: opts.timeout,
+        })
+        return { created: groupName }
+      })
+
+      await tracer.step(ctx, {
+        client: "B/C",
+        step: "B、C 同步工作区并看到新群会话",
+      }, async () => {
+        await b.syncWorkspace()
+        await b.conversationButton(groupName).waitFor({ timeout: opts.timeout })
+        await c.openChatNav()
+        await c.syncWorkspace()
+        await c.conversationButton(groupName).waitFor({ timeout: opts.timeout })
+        // C 留在会话列表页/通讯录，不进入该群（在线但不关注该群）
+        await c.openContacts()
+        return { b_sees_group: true, c_sees_group: true, c_focus: "none" }
+      })
+
+      await tracer.step(ctx, {
+        client: "A1",
+        step: "A 在群内 @B 并发送消息",
+        request_summary: { content: mGroupMention, mention: userB.username },
+      }, async () => {
+        await a1.page.getByRole("button", { name: /提及成员/ }).click()
+        const pop = a1.page.locator("[data-radix-popper-content-wrapper]").last()
+        await pop.getByRole("button", { name: new RegExp(escapeRegExp(userB.username)) }).click()
+        await a1.page.keyboard.press("Escape")
+        await a1.page.locator('textarea[placeholder="输入消息..."]').fill(mGroupMention)
+        await a1.page.locator('textarea[placeholder="输入消息..."]').press("Enter")
+        await a1.waitMessage(mGroupMention)
+        const rowText = await a1.messageRow(mGroupMention).innerText()
+        if (!rowText.includes(`@${userB.username}`)) {
+          throw new Error("群消息气泡未渲染 @提及标签")
+        }
+        return { sent: true, mention_rendered: true }
+      })
+
+      await tracer.step(ctx, {
+        client: "B/C",
+        step: "B 打开群收到消息并已读；C 在通讯录（半离线）收到推送产生未读徽标",
+      }, async () => {
+        await b.ensureConversationOpen(groupName, groupName)
+        await b.waitMessage(mGroupMention)
+        const bRowText = await b.messageRow(mGroupMention).innerText()
+        if (!bRowText.includes(`@${userB.username}`)) {
+          throw new Error("B 侧消息气泡未渲染 @提及")
+        }
+        await c.waitWsViaProfile()
+        const navBtn = c.page
+          .locator("aside button")
+          .filter({ has: c.page.locator("svg.lucide-message-square") })
+          .first()
+        await c.page.waitForFunction(
+          () => {
+            const buttons = Array.from(document.querySelectorAll("aside button"))
+            const chat = buttons.find((b) => b.querySelector("svg.lucide-message-square"))
+            return Boolean(chat && chat.querySelector("span"))
+          },
+          null,
+          { timeout: 2500 }
+        ).catch(() => {})
+        const badgeText =
+          (await navBtn.locator("span").count()) > 0
+            ? await navBtn.locator("span").last().innerText()
+            : ""
+        if (!badgeText.trim()) {
+          softErrors.push(
+            "半离线 C 在通讯录页收到群消息后未产生未读徽标（疑似仍被自动标记已读）"
+          )
+        }
+        return { c_online: "connected", c_unread_badge: badgeText.trim() || "missing" }
+      })
+
+      await tracer.step(ctx, {
+        client: "A1",
+        step: "群聊已读人数：B 已读后显示 1 人已读，C 未关注不会计入",
+        request_summary: { expect_read_users: 1 },
+      }, async () => {
+        const status = a1.messageRow(mGroupMention).locator("button", {
+          hasText: /人已读/,
+        })
+        await status.waitFor({ timeout: opts.timeout })
+        await a1.page.waitForTimeout(900)
+        const text = await status.innerText()
+        if (!text.includes("1 人已读")) {
+          softErrors.push(
+            `C 在线但未关注群聊时已读人数应为 1 人已读，实际显示“${text}”（疑似未关注设备被错误计入已读）`
+          )
+        }
+        return { read_users_actual: text.trim() }
+      })
+
+      await tracer.step(ctx, {
+        client: "C",
+        step: "C 点击进入群聊并已读，A 侧变为 2 人已读",
+      }, async () => {
+        await c.openChatNav()
+        await c.conversationButton(groupName).click()
+        await c.waitMessage(mGroupMention)
+        const status = a1.messageRow(mGroupMention).locator("button", {
+          hasText: /人已读/,
+        })
+        await a1.page.waitForFunction(
+          () => {
+            const rows = Array.from(document.querySelectorAll('p.whitespace-pre-wrap'))
+            const row = rows.find((p) => p.textContent?.includes('M_group_mention_'))?.closest('div.flex.items-start')
+            return Boolean(row && row.innerText.includes('2 人已读'))
+          },
+          null,
+          { timeout: opts.timeout }
+        )
+        return { read_users: 2 }
+      })
+
+      await tracer.step(ctx, {
+        client: "A1",
+        step: "A 在群设置中修改群名称，B 侧同步显示新群名",
+        request_summary: { from: groupName, to: groupNameRenamed },
+      }, async () => {
+        await a1.openGroupSettings()
+        const dialog = a1.page.getByRole("dialog")
+        const nameInput = dialog.locator("input").first()
+        await nameInput.fill(groupNameRenamed)
+        await dialog.getByRole("button", { name: "保存" }).click()
+        await a1.page.waitForTimeout(600)
+        await dialog.getByRole("button", { name: "关闭" }).first().click()
+        await a1.page.locator("header h2").filter({ hasText: groupNameRenamed }).waitFor({
+          timeout: opts.timeout,
+        })
+        await b.page.locator("header h2").filter({ hasText: groupNameRenamed }).waitFor({
+          timeout: opts.timeout,
+        })
+        groupName = groupNameRenamed
+        return { renamed: groupNameRenamed, b_synced: true }
+      })
+      if (softErrors.length > 0) throw new Error(softErrors.join("；"))
+      return "群创建、@提及、半离线群消息/未读/已读人数、改名均通过"
+    })
+
+    // --- 用例 12：群管理（管理员/转让/踢人/重邀/退出） ----------------------
+    await runCase("T12", "群管理：设管理员/转让群主/移出重邀/退出群聊与系统消息", async (ctx) => {
+      const memberRow = (dialog, name) =>
+        dialog
+          .locator("div.flex.items-center.justify-between.gap-2.rounded-md")
+          .filter({ hasText: name })
+          .first()
+
+      await tracer.step(ctx, {
+        client: "A1",
+        step: "A 在群设置中授予/撤销 B 管理员并转让群主",
+        request_summary: { target: userB.username },
+      }, async () => {
+        await a1.openGroupSettings()
+        const dialog = a1.page.getByRole("dialog")
+        const rowB = memberRow(dialog, userB.username)
+        await rowB.getByTitle("设为管理员").click()
+        await rowB.getByText("管理员", { exact: true }).waitFor({ timeout: opts.timeout })
+        await rowB.getByTitle("撤销管理员").click()
+        await rowB.getByText("管理员", { exact: true }).waitFor({
+          state: "hidden",
+          timeout: opts.timeout,
+        })
+        await rowB.getByTitle("转让群主").click()
+        const confirm = a1.page.getByRole("dialog").filter({ hasText: "确认转让群主？" })
+        await confirm.getByRole("button", { name: "转让群主" }).click()
+        await rowB.getByText("群主", { exact: true }).waitFor({ timeout: opts.timeout })
+        await dialog.getByRole("button", { name: "关闭" }).first().click()
+        return { admin_granted_and_revoked: true, owner_transferred_to: "B" }
+      })
+
+      await tracer.step(ctx, {
+        client: "B",
+        step: "B 打开群设置确认身份为群主，并移出成员 C",
+        request_summary: { remove: userC.username },
+      }, async () => {
+        await b.openGroupSettings()
+        const dialog = b.page.getByRole("dialog")
+        await dialog.getByText(/你的角色:\s*群主/).waitFor({ timeout: opts.timeout })
+        const rowC = memberRow(dialog, userC.username)
+        await rowC.getByTitle("移出群聊").click()
+        const confirm = b.page.getByRole("dialog").filter({ hasText: "确认移出群聊？" })
+        await confirm.getByRole("button", { name: "移出群聊" }).click()
+        await rowC.waitFor({ state: "detached", timeout: opts.timeout }).catch(async () => {
+          await b.page.waitForFunction(
+            (name) =>
+              !Array.from(document.querySelectorAll("div")).some(
+                (el) =>
+                  el.className.includes("rounded-md") &&
+                  el.textContent?.includes(name) &&
+                  el.querySelector('button[title="移出群聊"]')
+              ),
+            userC.username,
+            { timeout: opts.timeout }
+          )
+        })
+        await dialog.getByRole("button", { name: "关闭" }).first().click()
+        return { owner_role: true, removed_member: "C" }
+      })
+
+      await tracer.step(ctx, {
+        client: "C",
+        step: "被移出的 C 同步工作区后不再看到该群会话",
+      }, async () => {
+        await c.syncWorkspace()
+        await c.page.waitForTimeout(800)
+        if ((await c.conversationButton(groupName).count()) > 0) {
+          throw new Error("被移出群聊后 C 仍能看到群会话")
+        }
+        return { removed_from_sidebar: true }
+      })
+
+      await tracer.step(ctx, {
+        client: "B",
+        step: "B 通过群设置输入 C 的用户 ID 重新邀请入群",
+        request_summary: { invite: "C" },
+      }, async () => {
+        await b.openGroupSettings()
+        const dialog = b.page.getByRole("dialog")
+        const inviteInput = dialog.locator('input[placeholder="输入用户 ID 邀请入群..."]')
+        await inviteInput.fill(cUid)
+        await dialog.getByRole("button", { name: "添加", exact: true }).click()
+        await memberRow(dialog, userC.username).waitFor({ timeout: opts.timeout })
+        await dialog.getByRole("button", { name: "关闭" }).first().click()
+        return { reinvited: true }
+      })
+
+      await tracer.step(ctx, {
+        client: "C",
+        step: "C 重新看到群会话，并通过群设置“退出群聊”二次确认退出",
+        request_summary: { action: "leave group with confirm" },
+      }, async () => {
+        await c.openChatNav()
+        await c.syncWorkspace()
+        await c.conversationButton(groupName).waitFor({ timeout: opts.timeout })
+        await c.conversationButton(groupName).click()
+        await c.page.locator('textarea[placeholder="输入消息..."]').waitFor({ timeout: opts.timeout })
+        await c.openGroupSettings()
+        const dialog = c.page.getByRole("dialog")
+        await dialog.getByRole("button", { name: /退出群聊/ }).click()
+        const confirm = c.page.getByRole("dialog").filter({ hasText: "确认退出群聊？" })
+        await confirm.getByRole("button", { name: "退出群聊" }).click()
+        await c.page.waitForTimeout(900)
+        await c.syncWorkspace()
+        if ((await c.conversationButton(groupName).count()) > 0) {
+          throw new Error("退出群聊后 C 仍能看到群会话")
+        }
+        return { left_group: true }
+      })
+
+      await tracer.step(ctx, {
+        client: "B",
+        step: "B 群设置成员数刷新为 2（A、B）",
+      }, async () => {
+        await b.openGroupSettings()
+        const dialog = b.page.getByRole("dialog")
+        await dialog.getByText(/共 2 名成员/).waitFor({ timeout: opts.timeout })
+        await dialog.getByRole("button", { name: "关闭" }).first().click()
+        return { member_count: 2 }
+      })
+      return "管理员授予/撤销、转让群主、踢人、重邀、退出群聊均通过"
+    })
+
+    // --- 用例 13：发送失败与 UI 重发（同 client_msg_id） -------------------
+    await runCase("T13", "发送失败处理：拒绝 ACK 显示失败与重发，重试复用 client_msg_id", async (ctx) => {
+      await a1.ensureConversationOpen(userB.username, userB.username)
+      await b.ensureConversationOpen(userB.username, userA.username)
+      const marker = `M_fail_retry_${suffix}`
+      let intercepted = []
+      await tracer.step(ctx, {
+        client: "A1",
+        step: "向 A1 注入首个 SEND_MESSAGE 的 REJECTED ACK，消息进入发送失败态",
+        request_summary: { content: marker, injected_code: 40300 },
+      }, async () => {
+        await a1.patchSendFailure(marker)
+        const box = a1.page.locator('textarea[placeholder="输入消息..."]')
+        await box.fill(marker)
+        await box.press("Enter")
+        const row = a1.messageRow(marker)
+        await row.getByText(/模拟发送失败/).waitFor({ timeout: opts.timeout })
+        await row.getByRole("button", { name: /重发/ }).waitFor({ timeout: opts.timeout })
+        const patchState = await a1.getFailurePatch()
+        if (patchState.error) throw new Error(`注入脚本异常: ${patchState.error}`)
+        intercepted = patchState.intercepted
+        if (intercepted.length !== 1) {
+          throw new Error(`应拦截到 1 次 SEND_MESSAGE，实际 ${intercepted.length}`)
+        }
+        await b.page.waitForTimeout(900)
+        if ((await b.bubbleCount(marker)) > 0) {
+          throw new Error("被拒绝的消息不应送达对端")
+        }
+        return { failed_ui: true, client_msg_id: intercepted[0] }
+      })
+
+      await tracer.step(ctx, {
+        client: "A1",
+        step: "解除注入并点击“重发”，B 实时收到且本地仅保留 1 条消息",
+      }, async () => {
+        await a1.disableFailurePatch()
+        await a1.messageRow(marker).getByRole("button", { name: /重发/ }).click()
+        await b.waitMessage(marker)
+        await a1.messageRow(marker)
+          .getByRole("button", { name: /重发/ })
+          .waitFor({ state: "detached", timeout: opts.timeout })
+        await a1.page.waitForTimeout(500)
+        const aCount = await a1.bubbleCount(marker)
+        const bCount = await b.bubbleCount(marker)
+        if (aCount !== 1 || bCount !== 1) {
+          throw new Error(`重发后消息条数异常: A1=${aCount}, B=${bCount}`)
+        }
+        return { retried: true, a1_count: aCount, b_count: bCount, reused_client_msg_id: intercepted[0] }
+      })
+      return "发送失败态展示、重发按钮与去重合并正常"
+    })
+
+    // --- 用例 14：多媒体消息（文件/图片/音频/视频） ------------------------
+    await runCase("T14", "多媒体消息：文件/图片/音频/视频上传、转发、渲染与下载", async (ctx) => {
+      await a1.ensureConversationOpen(userB.username, userB.username)
+      await b.ensureConversationOpen(userB.username, userA.username)
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "aim-fe-media-"))
+      const txtName = `fe_file_${suffix}.txt`
+      const pngName = `fe_img_${suffix}.png`
+      const wavName = `fe_audio_${suffix}.wav`
+      const mp4Name = `fe_video_${suffix}.mp4`
+      let wavBuffer = null
+      let mp4Buffer = null
+      try {
+        const wavPath = path.join(tmpDir, wavName)
+        const mp4Path = path.join(tmpDir, mp4Name)
+        execFileSync(
+          "ffmpeg",
+          ["-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=0.3", "-ar", "8000", "-ac", "1", wavPath],
+          { stdio: "ignore" }
+        )
+        execFileSync(
+          "ffmpeg",
+          ["-y", "-f", "lavfi", "-i", "color=c=blue:s=64x64:d=0.5", "-pix_fmt", "yuv420p", mp4Path],
+          { stdio: "ignore" }
+        )
+        wavBuffer = fs.readFileSync(wavPath)
+        mp4Buffer = fs.readFileSync(mp4Path)
+      } catch (err) {
+        throw new Error(`生成测试媒体文件失败: ${err.message}`)
+      }
+      try {
+        b.context.on("page", (p) => {
+          if (p !== b.page) p.close().catch(() => {})
+        })
+
+        await tracer.step(ctx, {
+          client: "A1/B",
+          step: "发送文本文件并验证对端渲染与下载授权",
+          request_summary: { filename: txtName, kind: "file" },
+        }, async () => {
+          await a1.page.locator('input[type="file"]').setInputFiles({
+            name: txtName,
+            mimeType: "text/plain",
+            buffer: Buffer.from(`aim attachment ${suffix}\n`),
+          })
+          await a1.page.getByText(txtName, { exact: true }).first().waitFor({ timeout: opts.timeout })
+          await b.page.getByText(txtName, { exact: true }).first().waitFor({ timeout: opts.timeout })
+          const att = b.page.locator("div.max-w-xs").filter({ hasText: txtName }).last()
+          const responsePromise = b.page.waitForResponse(
+            (r) =>
+              r.url().includes("/api/attachments/") &&
+              r.url().includes("/download") &&
+              r.status() === 200,
+            { timeout: opts.timeout }
+          )
+          await att.locator('button[title="下载附件"]').click()
+          const resp = await responsePromise
+          return { filename: txtName, download_status: resp.status() }
+        })
+
+        await tracer.step(ctx, {
+          client: "A1/B",
+          step: "发送图片并验证对端图片元素加载成功",
+          request_summary: { filename: pngName, kind: "image" },
+        }, async () => {
+          const png = Buffer.from(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=",
+            "base64"
+          )
+          await a1.page.locator('input[type="file"]').setInputFiles({
+            name: pngName,
+            mimeType: "image/png",
+            buffer: png,
+          })
+          await b.page.locator(`img[alt="${pngName}"]`).waitFor({ timeout: opts.timeout })
+          await b.page.waitForFunction(
+            (name) => {
+              const img = document.querySelector(`img[alt="${name}"]`)
+              return Boolean(img && img.complete && img.naturalWidth > 0)
+            },
+            pngName,
+            { timeout: 20000 }
+          )
+          return { image_loaded: true }
+        })
+
+        await tracer.step(ctx, {
+          client: "A1/B",
+          step: "发送音频并验证对端 audio 元素获得可播放链接",
+          request_summary: { filename: wavName, kind: "audio" },
+        }, async () => {
+          await a1.page.locator('input[type="file"]').setInputFiles({
+            name: wavName,
+            mimeType: "audio/wav",
+            buffer: wavBuffer,
+          })
+          await b.page.getByText(wavName, { exact: true }).first().waitFor({ timeout: opts.timeout })
+          await b.page.waitForFunction(
+            () => Array.from(document.querySelectorAll("audio")).some((a) => a.src && a.src.startsWith("http")),
+            null,
+            { timeout: 20000 }
+          )
+          return { audio_ready: true }
+        })
+
+        await tracer.step(ctx, {
+          client: "A1/B",
+          step: "发送视频并验证对端 video 元素获得可播放链接",
+          request_summary: { filename: mp4Name, kind: "video" },
+        }, async () => {
+          await a1.page.locator('input[type="file"]').setInputFiles({
+            name: mp4Name,
+            mimeType: "video/mp4",
+            buffer: mp4Buffer,
+          })
+          await b.page.getByText(mp4Name, { exact: true }).first().waitFor({ timeout: opts.timeout })
+          await b.page.waitForFunction(
+            () => Array.from(document.querySelectorAll("video")).some((v) => v.src && v.src.startsWith("http")),
+            null,
+            { timeout: 20000 }
+          )
+          return { video_ready: true }
+        })
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true })
+      }
+      return "文件/图片/音频/视频四类附件上传、对端渲染与下载均通过"
+    })
+
+    // --- 用例 15：输入边缘与安全 -------------------------------------------
+    await runCase("T15", "输入边缘：Shift+Enter 换行、空白校验、Trim、XSS 文本、会话筛选", async (ctx) => {
+      await a1.ensureConversationOpen(userB.username, userB.username)
+      await b.ensureConversationOpen(userB.username, userA.username)
+      const line1 = `line1_${suffix}`
+      const line2 = `line2_${suffix}`
+      const trimToken = `trim_${suffix}`
+      const xss = `<img src=x onerror="window.__xss=1">`
+      const longTail = `END_${suffix}`
+      const longText = `LONG_${suffix}_` + "x".repeat(1200) + `_${longTail}`
+      let longMessageError = ""
+
+      await tracer.step(ctx, {
+        client: "A1/B",
+        step: "Shift+Enter 插入换行不发送，Enter 发送多行消息",
+        request_summary: { line1, line2 },
+      }, async () => {
+        const box = a1.page.locator('textarea[placeholder="输入消息..."]')
+        await box.click()
+        await box.type(line1)
+        await box.press("Shift+Enter")
+        await box.type(line2)
+        const value = await box.inputValue()
+        if (!value.includes("\n")) throw new Error("Shift+Enter 未在输入框插入换行")
+        await a1.page.waitForTimeout(500)
+        if ((await b.bubbleCount(line1)) > 0) {
+          throw new Error("Shift+Enter 不应触发发送")
+        }
+        await box.press("Enter")
+        await b.waitMessage(line1)
+        const text = await b.messageBubble(line1).innerText()
+        if (!text.includes(line2)) throw new Error("多行消息未完整送达")
+        return { multiline_delivered: true }
+      })
+
+      await tracer.step(ctx, {
+        client: "A1",
+        step: "纯空白输入禁用发送且 Enter 不发送",
+      }, async () => {
+        const box = a1.page.locator('textarea[placeholder="输入消息..."]')
+        await box.fill("   ")
+        const submit = a1.page.locator('footer button[type="submit"]')
+        if (!(await submit.isDisabled())) {
+          throw new Error("纯空白草稿时发送按钮应禁用")
+        }
+        await box.press("Enter")
+        await a1.page.waitForTimeout(350)
+        return { disabled: true, no_send: true }
+      })
+
+      await tracer.step(ctx, {
+        client: "A1/B",
+        step: "首尾空白被 Trim 后发送",
+        request_summary: { expected: trimToken },
+      }, async () => {
+        const box = a1.page.locator('textarea[placeholder="输入消息..."]')
+        await box.fill(`  ${trimToken}  `)
+        await box.press("Enter")
+        await b.waitMessage(trimToken)
+        const aText = await a1.messageBubble(trimToken).innerText()
+        if (aText !== trimToken) throw new Error(`消息未 Trim: ${JSON.stringify(aText)}`)
+        return { trimmed: true }
+      })
+
+      await tracer.step(ctx, {
+        client: "A1/B",
+        step: "HTML/脚本样式文本按纯文本渲染，不执行 onerror",
+        request_summary: { content: xss },
+      }, async () => {
+        const box = a1.page.locator('textarea[placeholder="输入消息..."]')
+        await box.fill(xss)
+        await box.press("Enter")
+        await b.waitMessage(xss)
+        const bHtmlImages = await b.messageBubble(xss).locator("img").count()
+        const executed = await b.page.evaluate(() => window.__xss)
+        if (bHtmlImages !== 0 || executed) {
+          throw new Error(`XSS 文本被当作 HTML 执行: images=${bHtmlImages}, xss=${executed}`)
+        }
+        return { literal_text: true, xss_executed: false }
+      })
+
+
+      await tracer.step(ctx, {
+        client: "A1",
+        step: "会话筛选：无匹配提示，清空后恢复列表",
+      }, async () => {
+        const filter = a1.page.locator('input[placeholder="筛选会话..."]')
+        await filter.fill(`no_such_conv_${suffix}`)
+        await a1.page.getByText("暂无会话，点击右上角 + 发起聊天").waitFor({
+          timeout: opts.timeout,
+        })
+        await filter.fill("")
+        await a1.conversationButton(userB.username).waitFor({ timeout: opts.timeout })
+        return { filter_ok: true }
+      })
+      return "多行/空白/Trim/XSS/会话筛选均通过"
+    })
+
+    // 切到新设备（新 device_id）继续搜索场景，避免同一设备短窗口触发 REST 配额限流。
+    await a1.close()
+    a1 = await spawnClient("A-SEARCH", userA)
+
+    // --- 用例 16：聚合搜索（消息/会话/好友/用户、无结果、范围、分页） --------
+    await runCase("T16", "聚合搜索：多 scope 命中跳转、仅当前会话、无结果与分页", async (ctx) => {
+      const raw = await ensureRawB()
+      const convId = await raw.findDirectConversation(run.uidA)
+      const pagePrefix = `SEARCHPAGE_${suffix}_`
+      const batchContents = Array.from(
+        { length: 25 },
+        (_, i) => `${pagePrefix}${String(i).padStart(2, "0")}`
+      )
+      await tracer.step(ctx, {
+        client: "RAW-B",
+        step: "通过原始 WS 批量发送 25 条同前缀消息用于搜索分页",
+        request_summary: { count: batchContents.length, prefix: pagePrefix },
+      }, async () => {
+        await raw.sendMessageBatch(convId, batchContents)
+        await raw.page.waitForTimeout(800)
+        return { sent: batchContents.length }
+      })
+
+      const openGlobalSearch = async () => {
+        await a1.navButton("search").click()
+        const dialog = a1.page.getByRole("dialog").filter({ hasText: "统一搜索" })
+        await dialog.getByText("统一搜索").waitFor({ timeout: opts.timeout })
+        return dialog
+      }
+      const pollSearch = async (dialog, query, expectRegex, tabName, timeout = 60000) => {
+        if (tabName) {
+          await dialog.getByRole("tab", { name: tabName, exact: true }).click()
+        }
+        const input = dialog.locator('input[placeholder="输入关键词回车搜索..."]')
+        await input.fill(query)
+        const started = Date.now()
+        let lastText = ""
+        while (Date.now() - started < timeout) {
+          lastText = await dialog.innerText()
+          if (expectRegex.test(lastText)) return lastText
+          if (!/rate limit/i.test(lastText)) {
+            const btn = dialog.getByRole("button", { name: /^搜索$/, exact: true })
+            if (await btn.isEnabled().catch(() => false)) {
+              await btn.click().catch(() => {})
+            }
+          }
+          await a1.page.waitForTimeout(3000)
+          lastText = await dialog.innerText()
+          if (expectRegex.test(lastText)) return lastText
+          if (/rate limit/i.test(lastText)) await a1.page.waitForTimeout(5000)
+        }
+        throw new Error(`搜索 ${JSON.stringify(query)} 未命中 ${expectRegex}: ${lastText.slice(0, 500)}`)
+      }
+
+      await tracer.step(ctx, {
+        client: "A1",
+        step: "全局搜索消息命中并点击结果跳转到对应会话",
+        request_summary: { query: m1 },
+      }, async () => {
+        const dialog = await openGlobalSearch()
+        await pollSearch(dialog, m1, /消息 \(\d+\)/, "全部")
+        await dialog
+          .locator("button")
+          .filter({ hasText: /消息 #/ })
+          .first()
+          .click()
+        await a1.page.waitForTimeout(600)
+        await a1.page.locator("header h2").filter({ hasText: userB.username }).waitFor({ timeout: opts.timeout })
+        if ((await a1.bubbleCount(m1)) < 1) throw new Error("搜索命中跳转后目标会话未加载历史消息")
+        return { message_hit_clicked: true, conversation_opened: true }
+      })
+
+      await tracer.step(ctx, {
+        client: "A1",
+        step: "按范围搜索：会话 / 好友 / 用户 Tab 均有命中",
+        request_summary: { query_group: groupName, query_friend: userB.username, query_user: userC.username },
+      }, async () => {
+        let dialog = await openGlobalSearch()
+        await pollSearch(dialog, groupName, /会话 \(\d+\)/, "会话")
+        await pollSearch(dialog, userB.username, /好友 \(\d+\)/, "好友")
+        await pollSearch(dialog, userC.username, /用户 \(\d+\)/, "用户")
+        await pollSearch(dialog, `no_such_fe_${suffix}`, /未找到匹配结果/, "全部", 8000)
+        await a1.page.keyboard.press("Escape")
+        await a1.page.waitForTimeout(300)
+        return { conversation_scope: true, friend_scope: true, user_scope: true, empty_result: true }
+      })
+
+      await tracer.step(ctx, {
+        client: "A1",
+        step: "会话内搜索（仅当前会话）命中并跳转回当前会话",
+        request_summary: { query: m2 },
+      }, async () => {
+        await a1.ensureConversationOpen(userB.username, userB.username)
+        await a1.page.locator('button[title="搜索会话消息"]').click()
+        const dialog = a1.page.getByRole("dialog").filter({ hasText: "统一搜索" })
+        await dialog.getByText("统一搜索").waitFor({ timeout: opts.timeout })
+        await dialog.getByRole("button", { name: /仅当前会话/ }).waitFor({ timeout: opts.timeout })
+        await pollSearch(dialog, m2, /消息 \(\d+\)/, null)
+        await dialog
+          .locator("button")
+          .filter({ hasText: /消息 #/ })
+          .first()
+          .click()
+        await a1.page.waitForTimeout(500)
+        await a1.page.locator("header h2").filter({ hasText: userB.username }).waitFor({ timeout: opts.timeout })
+        if ((await a1.bubbleCount(m2)) < 1) throw new Error("会话内搜索跳转后未加载当前会话消息")
+        return { scoped_search_clicked: true }
+      })
+
+      await tracer.step(ctx, {
+        client: "A1",
+        step: "分页：搜索 25 条同前缀消息，加载更多结果使计数 > 20",
+        request_summary: { prefix: pagePrefix },
+      }, async () => {
+        const dialog = await openGlobalSearch()
+        await dialog.getByRole("tab", { name: "全部", exact: true }).click()
+        const input = dialog.locator('input[placeholder="输入关键词回车搜索..."]')
+        await input.fill(pagePrefix)
+        const started = Date.now()
+        let firstCount = 0
+        let sawRateLimit = false
+        while (Date.now() - started < 60000) {
+          const text0 = await dialog.innerText()
+          if (/rate limit/i.test(text0)) {
+            sawRateLimit = true
+            await a1.page.waitForTimeout(5000)
+            continue
+          }
+          if (sawRateLimit) {
+            await a1.page.waitForTimeout(3000)
+            sawRateLimit = false
+          }
+          const btn = dialog.getByRole("button", { name: /^搜索$/, exact: true })
+          if (await btn.isEnabled().catch(() => false)) {
+            await btn.click().catch(() => {})
+          }
+          await a1.page.waitForTimeout(3000)
+          const text = await dialog.innerText()
+          const match = /消息 \((\d+)\)/.exec(text)
+          if (match && Number(match[1]) >= 20 && text.includes("加载更多结果")) {
+            firstCount = Number(match[1])
+            break
+          }
+        }
+        if (!firstCount) {
+          const text = await dialog.innerText()
+          throw new Error(`搜索分页未返回 20 条首页结果: ${text.slice(0, 400)}`)
+        }
+        await dialog.getByRole("button", { name: "加载更多结果" }).click()
+        const loadStarted = Date.now()
+        let nextCount = firstCount
+        while (Date.now() - loadStarted < 15000) {
+          await a1.page.waitForTimeout(800)
+          const text = await dialog.innerText()
+          const match = /消息 \((\d+)\)/.exec(text)
+          if (match) nextCount = Number(match[1])
+          if (nextCount > firstCount) break
+        }
+        if (nextCount <= firstCount) {
+          throw new Error(`点击加载更多后结果数未增加: ${firstCount} -> ${nextCount}`)
+        }
+        await a1.page.keyboard.press("Escape")
+        return { first_page: firstCount, after_load_more: nextCount }
+      })
+      return "搜索多 scope、跳转、无结果、仅当前会话与分页均通过"
+    })
+    // --- 用例 17：消息幂等（重复 client_msg_id） ---------------------------
+    await runCase("T17", "消息幂等：重复 client_msg_id 发送仅落库 1 条且 ACK 同一 message_id", async (ctx) => {
+      const raw = await ensureRawB()
+      await raw.setAutoAck(true)
+      await a1.ensureConversationOpen(userB.username, userB.username)
+      await b.ensureConversationOpen(userB.username, userA.username)
+      const convId = await raw.findDirectConversation(run.uidA)
+      const content = `M_idem_${suffix}`
+      const clientMsgId = `idem-${shortId()}-${shortId()}`
+      const startIndex = await raw.framesCount()
+      await tracer.step(ctx, {
+        client: "RAW-B",
+        step: "使用同一 client_msg_id 连续发送两条 SEND_MESSAGE",
+        request_summary: { client_msg_id: clientMsgId, content },
+      }, async () => {
+        await raw.sendMessage({ conversationId: convId, content, clientMsgId })
+        await raw.sendMessage({ conversationId: convId, content, clientMsgId })
+        return { sent_twice: true }
+      })
+      const result = await tracer.step(ctx, {
+        client: "RAW-B",
+        step: "校验两次 SERVER_ACK 均为成功且 message_id 相同，历史仅 1 条",
+        request_summary: { expect: "same message_id, history count = 1" },
+      }, async () => {
+        const started = Date.now()
+        let acks = []
+        while (Date.now() - started < 12000) {
+          const frames = await raw.frames()
+          acks = frames
+            .slice(startIndex)
+            .filter((f) => f.type === 106 && f.payload?.client_msg_id === clientMsgId)
+          if (acks.length >= 2) break
+          await raw.page.waitForTimeout(120)
+        }
+        if (acks.length < 2) {
+          throw new Error(`期望 2 个 SERVER_ACK，实际 ${acks.length}`)
+        }
+        const ids = new Set(acks.map((a) => String(a.payload.message_id)))
+        if (ids.size !== 1) {
+          throw new Error(`重复 client_msg_id 返回了不同 message_id: ${[...ids].join(",")}`)
+        }
+        if (acks.some((a) => a.payload.code !== 0)) {
+          throw new Error(`重复发送 ACK 非成功: ${JSON.stringify(acks.map((a) => a.payload))}`)
+        }
+        const history = await raw.fetchJson(
+          `/api/conversations/history/${convId}?limit=100`
+        )
+        if (history.status !== 200 || history.envelope?.code !== 0) {
+          throw new Error(`历史查询失败: ${history.status}`)
+        }
+        const matched = (history.envelope.body?.messages || []).filter(
+          (msg) => msg.content === content
+        )
+        if (matched.length !== 1) {
+          throw new Error(`历史消息应仅 1 条，实际 ${matched.length} 条`)
+        }
+        return {
+          ack_count: acks.length,
+          message_id: [...ids][0],
+          history_count: matched.length,
+        }
+      })
+      await tracer.step(ctx, {
+        client: "A1/B",
+        step: "A1 与 B 的 UI 均只显示 1 条幂等消息",
+      }, async () => {
+        await a1.waitMessage(content)
+        await b.waitMessage(content)
+        await a1.page.waitForTimeout(600)
+        const aCount = await a1.bubbleCount(content)
+        const bCount = await b.bubbleCount(content)
+        if (aCount !== 1 || bCount !== 1) {
+          throw new Error(`UI 中幂等消息条数异常: A1=${aCount}, B=${bCount}`)
+        }
+        return { a1_count: aCount, b_count: bCount }
+      })
+      return `重复 client_msg_id 幂等通过（message_id=${result.message_id}）`
+    })
+
+    // 切到新设备（新 device_id）用于 replay 场景，避免发送端配额限流。
+    await b.close()
+    b = await spawnClient("B-REPLAY", userB)
+
+    // --- 用例 18：服务端 pending replay（协议级） --------------------------
+    await runCase("T18", "服务端 replay：未 ACK 推送经心跳 last_seq 重放，ACK 后不再重放", async (ctx) => {
+      const raw = await ensureRawB()
+      await raw.setAutoAck(true)
+      await a1.ensureConversationOpen(userB.username, userB.username)
+      await b.ensureConversationOpen(userB.username, userA.username)
+      const content = `M_replay_raw_${suffix}`
+      await raw.setAutoAck(false)
+      await raw.page.waitForTimeout(300)
+      const startIndex = await raw.framesCount()
+      let first = null
+      let second = null
+      await tracer.step(ctx, {
+        client: "B/RAW-B",
+        step: "B 发送消息到 raw WS，但不发送 ACK",
+        request_summary: { content },
+      }, async () => {
+        await b.sendMessage(content)
+        first = await raw.waitForFrame(
+          (f) => f.type === 101 && f.payload?.content === content,
+          10000,
+          startIndex
+        )
+        return { seq: first.seq, message_id: String(first.payload?.message_id || "") }
+      })
+      await tracer.step(ctx, {
+        client: "RAW-B",
+        step: "发送 HEARTBEAT last_seq=0，收到相同 seq 的重放帧",
+        request_summary: { last_seq: 0, expect_same_seq: first?.seq },
+      }, async () => {
+        await raw.heartbeat(0)
+        second = await raw.waitForFrame(
+          (f) =>
+            f.type === 101 &&
+            f.payload?.content === content &&
+            f.seq === first.seq &&
+            f.ts > first.ts,
+          10000,
+          startIndex
+        )
+        const firstMsg = String(first.payload?.message_id || "")
+        const secondMsg = String(second.payload?.message_id || "")
+        if (firstMsg !== secondMsg) {
+          throw new Error(`重放 message_id 不一致: ${firstMsg} vs ${secondMsg}`)
+        }
+        if (first.trace_id && second.trace_id && first.trace_id !== second.trace_id) {
+          throw new Error(`重放 trace_id 不一致: ${first.trace_id} vs ${second.trace_id}`)
+        }
+        return { replayed_seq: second.seq, message_id: secondMsg }
+      })
+      await tracer.step(ctx, {
+        client: "RAW-B",
+        step: "发送 ACK 并推进心跳 last_seq，确认不再收到第三次重放",
+      }, async () => {
+        await raw.ack(first.seq)
+        await raw.heartbeat(first.seq)
+        await raw.page.waitForTimeout(1200)
+        const frames = await raw.frames()
+        const occurrences = frames
+          .slice(startIndex)
+          .filter((f) => f.type === 101 && f.payload?.content === content)
+        if (occurrences.length !== 2) {
+          throw new Error(`ACK 后仍收到多余重放，出现次数=${occurrences.length}`)
+        }
+        return { occurrences: occurrences.length }
+      })
+      await raw.setAutoAck(true)
+      return "未 ACK 的推送在心跳时按原 seq 重放，ACK 后停止重放"
+    })
+
+    // --- 用例 19：浏览器端与服务端 replay 配合（丢帧后重放 + UI 去重） ------
+    await runCase("T19", "前端与服务端 replay 配合：丢 ACK 后心跳重放，UI 按 message_id 去重", async (ctx) => {
+      const r = new WebClient(opts, tracer, "R", userA, recorder)
+      await r.init(browser)
+      clients.push(r)
+      const marker = `M_replay_ui_${suffix}`
+      try {
+        await tracer.step(ctx, {
+          client: "R",
+          step: "新 Web 端登录 A，安装 replay 监听并开始丢弃该消息的 ACK",
+          request_summary: { content: marker },
+        }, async () => {
+          await r.login(userA.email, password)
+          await r.waitWsConnected()
+          await r.ensureConversationOpen(userB.username, userB.username)
+          await r.installReplaySpy(marker)
+          await r.setReplayDropAck(true)
+          return { ws_status: "connected", drop_ack: true }
+        })
+        await tracer.step(ctx, {
+          client: "B/R",
+          step: "B 发送消息，R 收到并渲染但 ACK 被丢弃；手动心跳触发服务端重放，UI 仅保留 1 条",
+          request_summary: { content: marker },
+        }, async () => {
+          await b.ensureConversationOpen(userB.username, userA.username)
+          await b.sendMessage(marker)
+          await r.waitMessage(marker, 15000)
+          await r.page.waitForTimeout(400)
+          const before = await r.getReplaySpy()
+          if (before.seen < 1) throw new Error(`未观察到首次推送，seen=${before.seen}`)
+          if (before.droppedAcks < 1) {
+            throw new Error(`未观察到 ACK 被丢弃，droppedAcks=${before.droppedAcks}, error=${before.error}`)
+          }
+          await r.page.evaluate(async () => {
+            const proto = await import("/src/lib/proto.ts")
+            const sockets = window.__aimSockets || []
+            const ws = sockets.find((s) => typeof s.url === "string" && s.url.includes("/ws"))
+            if (!ws) throw new Error("未找到应用 WebSocket")
+            const frame = proto.encodeWsFrame({
+              type: proto.FrameType.HEARTBEAT,
+              seq: 99999,
+              payload: proto.encodeHeartbeatPayload({ last_seq: 0 }),
+              timestamp: Date.now(),
+            })
+            ws.send(frame)
+          })
+          await r.page.waitForFunction(() => (window.__replaySpy?.seen || 0) >= 2, null, {
+            timeout: 8000,
+          })
+          await r.page.waitForTimeout(900)
+          const after = await r.getReplaySpy()
+          await r.setReplayDropAck(false)
+          const rCount = await r.bubbleCount(marker)
+          if (rCount !== 1) throw new Error(`重放后 UI 应仅 1 条消息，实际 ${rCount}`)
+          const aCount = await a1.bubbleCount(marker)
+          const bCount = await b.bubbleCount(marker)
+          if (aCount !== 1 || bCount !== 1) {
+            throw new Error(`其他端消息条数异常: A1=${aCount}, B=${bCount}`)
+          }
+          if (after.seen < 2) {
+            throw new Error(`未观察到重放帧到达，seen=${after.seen}`)
+          }
+          await r.waitWsConnected()
+          return {
+            original_frames_seen: before.seen,
+            dropped_acks: before.droppedAcks,
+            frames_seen_after_replay: after.seen,
+            r_bubble_count: rCount,
+          }
+        })
+      } finally {
+        await r.close()
+      }
+      return "丢 ACK 后手动心跳触发服务端重放，重复推送在 UI 按 message_id 去重"
+    })
+
+    // --- 用例 20：历史消息分页 ---------------------------------------------
+    await runCase("T20", "历史消息分页：60 条新消息后“加载更早历史消息”补齐旧消息", async (ctx) => {
+      const raw = await ensureRawB()
+      await raw.setAutoAck(true)
+      const convId = await raw.findDirectConversation(run.uidA)
+      const histPrefix = `HIST_${suffix}_`
+      const batch = Array.from(
+        { length: 60 },
+        (_, i) => `${histPrefix}${String(i).padStart(2, "0")}`
+      )
+      await tracer.step(ctx, {
+        client: "RAW-B",
+        step: "通过 raw WS 批量发送 60 条历史消息",
+        request_summary: { count: 60, prefix: histPrefix },
+      }, async () => {
+        await raw.sendMessageBatch(convId, batch, 25)
+        await raw.page.waitForTimeout(1200)
+        return { sent: 60 }
+      })
+      const pager = new WebClient(opts, tracer, "PAGER", userA, recorder)
+      await pager.init(browser)
+      clients.push(pager)
+      await tracer.step(ctx, {
+        client: "PAGER",
+        step: "全新 Web 端登录 A，打开单聊，最新 50 条可见且旧消息需点击加载更早历史",
+        request_summary: { expect_initial_page: 50 },
+      }, async () => {
+        await pager.login(userA.email, password)
+        await pager.waitWsConnected()
+        await pager.ensureConversationOpen(userB.username, userB.username)
+        await pager.waitMessage(batch[59])
+        histLastToken = batch[59]
+        const beforeOld = await pager.bubbleCount(batch[0])
+        if (beforeOld > 0) {
+          throw new Error("首屏 50 条不应包含最早的 HIST_00 消息")
+        }
+        const loadOlder = pager.page.getByRole("button", { name: /加载更早历史消息/ })
+        await loadOlder.waitFor({ timeout: opts.timeout })
+        await loadOlder.click()
+        await pager.waitMessage(batch[0], 15000)
+        const afterOld = await pager.bubbleCount(batch[0])
+        if (afterOld !== 1) {
+          throw new Error(`加载更早历史后应出现 HIST_00，实际 ${afterOld}`)
+        }
+        return { had_more: true, older_loaded: true }
+      })
+      await pager.close()
+      return "首屏 50 条 + 加载更早历史恢复完整历史"
+    })
+
+    // --- 用例 21：Token 失效自动 refresh 与重连 ----------------------------
+    await runCase("T21", "Token 失效自动 refresh：篡改 accessToken 后刷新页面自动恢复登录与 WS", async (ctx) => {
+      await tracer.step(ctx, {
+        client: "A2",
+        step: "篡改 A2 localStorage accessToken 为非法值后刷新页面",
+        request_summary: { tampered: true, refresh_token: "kept" },
+      }, async () => {
+        await a2.page.evaluate(() => {
+          const key = "aim.web.session.v1"
+          const session = JSON.parse(localStorage.getItem(key) || "{}")
+          session.accessToken = "invalid.access.token"
+          localStorage.setItem(key, JSON.stringify(session))
+        })
+        await a2.page.reload({ waitUntil: "domcontentloaded" })
+        await a2.waitAppReady()
+        await a2.waitWsConnected(30000)
+        await a2.ensureConversationOpen(userB.username, userB.username)
+        await a2.waitMessage(histLastToken, 15000)
+        const result = await a2.page.evaluate(() => {
+          const key = "aim.web.session.v1"
+          const session = JSON.parse(localStorage.getItem(key) || "{}")
+          return {
+            accessToken: String(session.accessToken || ""),
+            refreshToken: String(session.refreshToken || ""),
+          }
+        })
+        if (result.accessToken === "invalid.access.token" || !result.accessToken) {
+          throw new Error("刷新后 accessToken 未自动续期")
+        }
+        if (!result.refreshToken) throw new Error("刷新后 refreshToken 丢失")
+        const uid = await a2.readUid()
+        if (uid !== run.uidA) throw new Error(`自动续期后 UID 不一致: ${uid}`)
+        return { refreshed: true, ws_status: "connected", history_restored: true }
+      })
+      return "非法 accessToken 触发自动 refresh 并成功重连 WS"
+    })
+
+    // --- 用例 22：群主解散群聊 ---------------------------------------------
+    await runCase("T22", "群主解散群聊：二次确认后展示已解散系统消息且成员可见状态", async (ctx) => {
+      await tracer.step(ctx, {
+        client: "B",
+        step: "群主 B 打开群设置并二次确认解散群聊，验证出现解散系统消息",
+        request_summary: { group: groupName },
+      }, async () => {
+        await b.openChatNav()
+        await b.conversationButton(groupName).waitFor({ timeout: opts.timeout })
+        await b.conversationButton(groupName).click()
+        await b.page.locator('textarea[placeholder="输入消息..."]').waitFor({ timeout: opts.timeout })
+        await b.openGroupSettings()
+        const dialog = b.page.getByRole("dialog")
+        await dialog.getByRole("button", { name: /解散群聊/ }).click()
+        const confirm = b.page.getByRole("dialog").filter({ hasText: "确认解散群聊？" })
+        await confirm.getByRole("button", { name: "解散群聊" }).click()
+        await b.page.waitForTimeout(1200)
+        await b.page.waitForTimeout(800)
+        await b.syncWorkspace()
+        await b.page.getByText(/该群聊已被群主解散/).first().waitFor({ timeout: opts.timeout })
+        return { dismissed_notice_for_owner: true }
+      })
+      await tracer.step(ctx, {
+        client: "A1",
+        step: "A 侧可见该群已被群主解散的系统消息",
+      }, async () => {
+        await a1.openChatNav()
+        await a1.syncWorkspace()
+        await a1.page.getByText(/该群聊已被群主解散/).first().waitFor({ timeout: opts.timeout })
+        return { dismissed_notice_for_a: true }
+      })
+      return "群解散后成员端均展示群聊已解散系统提示"
+    })
+
+    // --- 用例 23：登出与重新登录持久化 -------------------------------------
+    await runCase("T23", "登出与重新登录：会话与历史持久化、刷新保持登录态", async (ctx) => {
+      let oldToken = ""
+      await tracer.step(ctx, {
+        client: "A1",
+        step: "A1 通过头像菜单退出登录，登录态与本地会话清空",
+      }, async () => {
+        oldToken = await a1.page.evaluate(
+          () => JSON.parse(localStorage.getItem("aim.web.session.v1") || "{}").accessToken || ""
+        )
+        await a1.logout()
+        const sessionRaw = await a1.page.evaluate(() =>
+          localStorage.getItem("aim.web.session.v1")
+        )
+        if (sessionRaw) throw new Error("退出登录后 localStorage 会话未清空")
+        return { logged_out: true }
+      })
+      await tracer.step(ctx, {
+        client: "A1",
+        step: "重新登录 A，校验 UID、历史消息与页面刷新后保持登录",
+        request_summary: { account: maskEmail(userA.email) },
+      }, async () => {
+        await a1.login(userA.email, password)
+        await a1.waitWsConnected()
+        const uid = await a1.readUid()
+        if (uid !== run.uidA) throw new Error(`重新登录 UID 不一致: ${uid}`)
+        await a1.ensureConversationOpen(userB.username, userB.username)
+        await a1.waitMessage(histLastToken, 15000)
+        const newToken = await a1.page.evaluate(
+          () => JSON.parse(localStorage.getItem("aim.web.session.v1") || "{}").accessToken || ""
+        )
+        if (!newToken || newToken === oldToken) {
+          throw new Error("重新登录未签发新的 accessToken")
+        }
+        await a1.page.reload({ waitUntil: "domcontentloaded" })
+        await a1.waitAppReady()
+        await a1.waitWsConnected(30000)
+        const uidAfterReload = await a1.readUid()
+        if (uidAfterReload !== run.uidA) throw new Error("刷新后登录态丢失")
+        return { relogin: true, history_kept: true, reload_persisted: true }
+      })
+      return "登出清空会话，重新登录后历史持久化且刷新保持登录"
+    })
+
+
+    // --- 用例 24：多端离线/上线在线状态聚合 --------------------------------
+    await runCase("T24", "多 Web 端同时离线/上线时对端在线状态正确聚合", async (ctx) => {
       await tracer.step(ctx, {
         client: "A1+A2",
         step: "关闭 A 的两个 Web 端，B 应看到 A 离线",
         state_diff: { online_clients: "A1,A2,B -> B only" },
       }, async () => {
+        await b.ensureConversationOpen(userB.username, userA.username)
         await a1.close()
         await a2.close()
         await b.waitConversationHeaderOffline(opts.timeout)
@@ -1345,11 +3327,45 @@ async function main() {
         await b.waitConversationHeaderOnline(opts.timeout)
         return { a2_ws: "connected", peer_presence: "online" }
       })
-      await capture("B+A2", "T08-presence")
+      await capture("B+A2", "T24-presence")
       return "A 全部 Web 端离线后 B 显示离线；重新上线后恢复在线"
     })
 
-    await runCase("T09", "页面无未捕获异常且关键 API 无 5xx", async (ctx) => {
+    // --- 用例 25：长消息边缘（超过网关 WS 帧读取上限） --------------------
+    await runCase("T25", "长消息边缘：1200+ 字符消息应完整送达", async (ctx) => {
+      const lateA = new WebClient(opts, tracer, "LATE-A", userA, recorder)
+      await lateA.init(browser)
+      clients.push(lateA)
+      await lateA.login(userA.email, password)
+      await lateA.waitWsConnected()
+      await lateA.ensureConversationOpen(userB.username, userB.username)
+      await b.ensureConversationOpen(userB.username, userA.username)
+      const longTail = `END_${suffix}`
+      const longText = `LONG_${suffix}_` + "x".repeat(1200) + `_${longTail}`
+      await tracer.step(ctx, {
+        client: "LATE-A/B",
+        step: "发送 1200+ 字符长消息并完整送达",
+        request_summary: { length: longText.length, tail: longTail },
+      }, async () => {
+        const box = lateA.page.locator('textarea[placeholder="输入消息..."]')
+        await box.fill(longText)
+        await box.press("Enter")
+        try {
+          await b.waitMessage(longTail, 8000)
+        } catch {
+          throw new Error(
+            `长消息(${longText.length} 字符)未能送达，A1 侧停留在“发送中...”，` +
+              "疑似触发 Gateway WebSocket 读取上限 1025 字节（websocket: message too big）"
+          )
+        }
+        const text = await b.messageBubble(longTail).innerText()
+        if (text.length < 1200) throw new Error(`长消息被截断，仅 ${text.length} 字符`)
+        return { length: text.length }
+      })
+      return "1200+ 字符长消息完整送达"
+    })
+
+    await runCase("T26", "页面无未捕获异常且关键 API 无 5xx", async (ctx) => {
       const allClients = clients.filter((c) => c.page && !c.page.isClosed())
       for (const client of allClients) {
         if (client.pageErrors.length) {
