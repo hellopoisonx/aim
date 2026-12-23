@@ -801,6 +801,7 @@ python dev-tool/fixtures/generate_fixtures.py --count 5000   # 自定义数量
 ## 最近变更
 
 ## 最近变更
+- 2026-12-23: 修复 `frontend_e2e.mjs` 在 `--headed` 慢速执行下的两处假失败：`RawWsClient` 增加 Node 侧 20s 自动心跳（携带已 ACK 的最大 `last_seq`，`autoAck=false` 时暂停）避免 60s 无心跳被 gateway reaper 摘除；T12 群设置关闭改为先等待确认弹窗 `detached`，再操作群设置弹窗并等待其关闭，避免 Radix 双弹窗切换竞态。
 - 2026-12-22: 新增聚合搜索压测与基准：`dev-tool/bench/search_bench.py`（自动造数/等索引、分 scope 阶段、热/混合/空查询、游标分页、引用-only 契约校验、每用户配额预限速、三件产物与 JSON 导出）与 `dev-tool/tests/test_search_bench.py`（8 个 unittest）；Go 微基准 `app/search/rpc/service/search_bench_test.go`、`unified_search_logic` 与真实 SQL 路径 `dao/search_bench_test.go`（`AIM_TEST_SEARCH_POSTGRES_DSN`）。
 
 - 2026-12-22: 第八轮压测复跑（详见「第八轮」小节）：修复压测接收端单进程 GIL 瓶颈——`WsClient` 新增 `bench_on_frame` 轻量路径，新增 `testsdk/recvpool.py` 多进程 `ReceiverPool`，`fanout_bench`/`mixed_bench` 新增 `--recv-workers`（0=自动）并输出 `recv_workers`/`measurement_note`。重载 200×16 端到端从 ~20k 提升到 43,660~45,820 投递/s（写扩散）、约 20k 帧/s（游标），与 Tempo 服务端 push 帧速（44.6~46.9k、20.4k）相差约 2%；游标 200×16 可见 p95 15.1s→4.1s。新增 6 个 unittest（85 个通过）。

@@ -816,6 +816,7 @@ class RawWsClient {
     this.page = null
     this.token = ""
     this.userId = "0"
+    this.heartbeatTimer = null
   }
 
   async init(user, password) {
@@ -867,6 +868,7 @@ class RawWsClient {
           seq: 0,
           autoAck: true,
           frames: [],
+          lastAckedSeq: 0,
           sendRaw(type, payload, refTraceId) {
             state.seq += 1
             const buf = proto.encodeWsFrame({
@@ -936,6 +938,7 @@ class RawWsClient {
                   proto.encodeClientAckPayload({ ack_seq: frame.seq }),
                   frame.trace_id
                 )
+                state.lastAckedSeq = Math.max(state.lastAckedSeq || 0, frame.seq)
               }
             } catch (err) {
               state.frames.push({ type: -1, error: String(err), ts: Date.now() })
@@ -945,6 +948,22 @@ class RawWsClient {
       },
       { token: this.token, userId: this.userId }
     )
+    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer)
+    this.heartbeatTimer = setInterval(() => {
+      if (!this.page || this.page.isClosed()) return
+      void this.page
+        .evaluate(() => {
+          const raw = window.__raw
+          if (!raw?.ws || raw.ws.readyState !== WebSocket.OPEN) return
+          if (raw.autoAck === false) return
+          raw.sendRaw(
+            raw.proto.FrameType.HEARTBEAT,
+            raw.proto.encodeHeartbeatPayload({ last_seq: raw.lastAckedSeq || 0 })
+          )
+        })
+        .catch(() => {})
+    }, 20000)
+    this.heartbeatTimer.unref?.()
   }
 
   async sendMessage({
@@ -1022,6 +1041,7 @@ class RawWsClient {
     return await this.page.evaluate((seq) => {
       const raw = window.__raw
       const proto = raw.proto
+      raw.lastAckedSeq = Math.max(raw.lastAckedSeq || 0, seq)
       return raw.sendRaw(
         proto.FrameType.ACK,
         proto.encodeClientAckPayload({ ack_seq: seq })
@@ -1091,6 +1111,10 @@ class RawWsClient {
   }
 
   async close() {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer)
+      this.heartbeatTimer = null
+    }
     if (this.context) await this.context.close().catch(() => {})
   }
 }
@@ -2494,7 +2518,10 @@ async function main() {
         const confirm = a1.page.getByRole("dialog").filter({ hasText: "确认转让群主？" })
         await confirm.getByRole("button", { name: "转让群主" }).click()
         await rowB.getByText("群主", { exact: true }).waitFor({ timeout: opts.timeout })
-        await dialog.getByRole("button", { name: "关闭" }).first().click()
+        await confirm.waitFor({ state: "detached", timeout: opts.timeout })
+        const groupDialog = a1.page.getByRole("dialog").filter({ hasText: "群聊设置 ·" })
+        await groupDialog.getByRole("button", { name: "关闭", exact: true }).first().click()
+        await groupDialog.waitFor({ state: "detached", timeout: opts.timeout })
         return { admin_granted_and_revoked: true, owner_transferred_to: "B" }
       })
 
@@ -2510,6 +2537,7 @@ async function main() {
         await rowC.getByTitle("移出群聊").click()
         const confirm = b.page.getByRole("dialog").filter({ hasText: "确认移出群聊？" })
         await confirm.getByRole("button", { name: "移出群聊" }).click()
+        await confirm.waitFor({ state: "detached", timeout: opts.timeout })
         await rowC.waitFor({ state: "detached", timeout: opts.timeout }).catch(async () => {
           await b.page.waitForFunction(
             (name) =>
@@ -2523,7 +2551,9 @@ async function main() {
             { timeout: opts.timeout }
           )
         })
-        await dialog.getByRole("button", { name: "关闭" }).first().click()
+        const groupDialog = b.page.getByRole("dialog").filter({ hasText: "群聊设置 ·" })
+        await groupDialog.getByRole("button", { name: "关闭", exact: true }).first().click()
+        await groupDialog.waitFor({ state: "detached", timeout: opts.timeout })
         return { owner_role: true, removed_member: "C" }
       })
 
@@ -2550,7 +2580,9 @@ async function main() {
         await inviteInput.fill(cUid)
         await dialog.getByRole("button", { name: "添加", exact: true }).click()
         await memberRow(dialog, userC.username).waitFor({ timeout: opts.timeout })
-        await dialog.getByRole("button", { name: "关闭" }).first().click()
+        const groupDialog = b.page.getByRole("dialog").filter({ hasText: "群聊设置 ·" })
+        await groupDialog.getByRole("button", { name: "关闭", exact: true }).first().click()
+        await groupDialog.waitFor({ state: "detached", timeout: opts.timeout })
         return { reinvited: true }
       })
 
