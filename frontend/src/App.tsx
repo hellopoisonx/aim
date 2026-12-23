@@ -46,6 +46,7 @@ import type {
   PushPresencePayload,
   PushReadReceiptPayload,
   PushTypingPayload,
+  PushTimelineCursorPayload,
 } from "@/lib/proto"
 import type {
   AttachmentContentV1,
@@ -178,6 +179,9 @@ export function App() {
 
   const activeConvIdRef = useRef<EntityId | null>(null)
   activeConvIdRef.current = activeConvId
+  const timelineCursorsRef = useRef<Record<EntityId, number>>({})
+  const timelinePullsRef = useRef<Set<EntityId>>(new Set())
+  const timelinePullAgainRef = useRef<Set<EntityId>>(new Set())
 
   useEffect(() => {
     return subscribeSession((next) => {
@@ -268,6 +272,74 @@ export function App() {
       setPresenceMap(nextPresence)
     }
   }, [])
+  const advanceTimelineCursor = useCallback(
+    (conversationId: EntityId, cursor: number) => {
+      if (!Number.isFinite(cursor) || cursor <= 0) return
+      const prev = timelineCursorsRef.current[conversationId] ?? 0
+      if (cursor <= prev) return
+      timelineCursorsRef.current = {
+        ...timelineCursorsRef.current,
+        [conversationId]: cursor,
+      }
+    },
+    []
+  )
+
+  const pullTimeline = useCallback(
+    async (conversationId: EntityId) => {
+      if (timelinePullsRef.current.has(conversationId)) {
+        timelinePullAgainRef.current.add(conversationId)
+        return
+      }
+      timelinePullsRef.current.add(conversationId)
+      try {
+        let cursor = timelineCursorsRef.current[conversationId] ?? 0
+        for (let page = 0; page < 50; page += 1) {
+          const res = await aimApi.getConversationTimeline({
+            conversationId,
+            afterCursor: cursor,
+            limit: 50,
+          })
+          const before = cursor
+          const incoming = (res.messages ?? []).map(toChatMessage)
+          if (incoming.length > 0) {
+            setMessagesByConv((prev) => {
+              const existing = prev[conversationId] ?? []
+              const existingById = new Map(
+                existing.filter((m) => hasId(m.id)).map((m) => [m.id, m])
+              )
+              // 时间线接口的 read_details 为空，合并时保留历史接口已有的已读明细。
+              const mergedIncoming = incoming.map((msg) => {
+                const prevMsg = existingById.get(msg.id)
+                return prevMsg?.read_details?.length
+                  ? { ...msg, read_details: prevMsg.read_details }
+                  : msg
+              })
+              return {
+                ...prev,
+                [conversationId]: mergeMessages(existing, mergedIncoming),
+              }
+            })
+          }
+          const nextCursor = Number(res.next_cursor ?? cursor)
+          if (nextCursor > cursor) {
+            cursor = nextCursor
+            advanceTimelineCursor(conversationId, nextCursor)
+          }
+          if (!res.has_more || nextCursor <= before) break
+        }
+      } catch {
+        // 拉取失败时保留本地游标，后续游标帧或重连补拉会重试。
+      } finally {
+        timelinePullsRef.current.delete(conversationId)
+        if (timelinePullAgainRef.current.has(conversationId)) {
+          timelinePullAgainRef.current.delete(conversationId)
+          void pullTimeline(conversationId)
+        }
+      }
+    },
+    [advanceTimelineCursor]
+  )
   const fetchConversationSnapshot = useCallback(
     async (conversationId: EntityId) => {
       const res = await aimApi.getConversationHistory({
@@ -293,9 +365,14 @@ export function App() {
           [conversationId]: res.read_states,
         }))
       }
+      const maxSeq = incoming.reduce(
+        (acc, msg) => Math.max(acc, Number(msg.seq ?? 0)),
+        0
+      )
+      advanceTimelineCursor(conversationId, maxSeq)
       return incoming
     },
-    []
+    [advanceTimelineCursor]
   )
 
   const syncFullWorkspace = useCallback(async () => {
@@ -315,11 +392,17 @@ export function App() {
       await Promise.allSettled(
         convList
           .slice(0, 12)
-          .map((c) => fetchConversationSnapshot(c.conversation_id))
+          .map(async (c) => {
+            await fetchConversationSnapshot(c.conversation_id)
+            const local = timelineCursorsRef.current[c.conversation_id] ?? 0
+            if (Number(c.timeline_cursor ?? 0) > local) {
+              await pullTimeline(c.conversation_id)
+            }
+          })
       )
       await refreshContactsData()
     } catch { }
-  }, [fetchConversationSnapshot, refreshContactsData])
+  }, [fetchConversationSnapshot, pullTimeline, refreshContactsData])
 
   useEffect(() => {
     if (!session) return
@@ -341,6 +424,33 @@ export function App() {
     }, delayMs)
     return () => clearTimeout(timer)
   }, [session?.accessToken, session?.expiresAt])
+
+  useEffect(() => {
+    if (
+      !session ||
+      wsStatus !== "connected" ||
+      activeNav !== "chat" ||
+      !activeConvId
+    ) {
+      return
+    }
+    const reportFocus = () => {
+      if (document.visibilityState === "hidden") {
+        aimWsClient.sendFocusConversation(null)
+        return
+      }
+      aimWsClient.sendFocusConversation(activeConvId)
+    }
+    reportFocus()
+    // Focus TTL 默认 120s，停留会话期间按 TTL/3 续报，心跳不续约。
+    const timer = setInterval(reportFocus, 40000)
+    document.addEventListener("visibilitychange", reportFocus)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener("visibilitychange", reportFocus)
+      aimWsClient.sendFocusConversation(null)
+    }
+  }, [session?.userId, wsStatus, activeNav, activeConvId])
 
   useEffect(() => {
     function handlePushMessage(payload: PushMessagePayload) {
@@ -378,6 +488,7 @@ export function App() {
       const myId = getSession()?.userId ?? "0"
       const incomingMsg: ChatMessage = {
         id: payload.message_id,
+        seq: 0,
         conversation_id: payload.conversation_id,
         sender_id: payload.sender_id,
         sender_info: payload.sender_info ?? { name: "", email: "" },
@@ -453,6 +564,12 @@ export function App() {
       }
     }
 
+    function handlePushTimelineCursor(payload: PushTimelineCursorPayload) {
+      const local = timelineCursorsRef.current[payload.conversation_id] ?? 0
+      if (Number(payload.timeline_cursor ?? 0) <= local) return
+      void pullTimeline(payload.conversation_id)
+    }
+
     function handlePushPresence(payload: PushPresencePayload) {
       setPresenceMap((prev) => ({
         ...prev,
@@ -517,6 +634,7 @@ export function App() {
       onPushPresence: handlePushPresence,
       onPushTyping: handlePushTyping,
       onPushReadReceipt: handlePushReadReceipt,
+      onPushTimelineCursor: handlePushTimelineCursor,
       onPushFriendApplication: (payload) => {
         void refreshContactsData()
         const peerId =
@@ -544,16 +662,28 @@ export function App() {
     pushNotification,
     refreshContactsData,
     syncFullWorkspace,
+    pullTimeline,
   ])
 
   useEffect(() => {
     if (!activeConvId || !session) return
     const list = messagesByConv[activeConvId]
     if (!list) {
-      setLoadingHistoryConvId(activeConvId)
-      fetchConversationSnapshot(activeConvId)
-        .catch(() => { })
-        .finally(() => setLoadingHistoryConvId(null))
+      const convId = activeConvId
+      setLoadingHistoryConvId(convId)
+      void (async () => {
+        try {
+          await fetchConversationSnapshot(convId)
+          const conv = conversations.find((c) => c.conversation_id === convId)
+          const local = timelineCursorsRef.current[convId] ?? 0
+          if (Number(conv?.timeline_cursor ?? 0) > local) {
+            await pullTimeline(convId)
+          }
+        } catch {
+        } finally {
+          setLoadingHistoryConvId(null)
+        }
+      })()
       return
     }
     const maxMsgId = list.reduce(
@@ -582,8 +712,10 @@ export function App() {
     }
   }, [
     activeConvId,
+    conversations,
     fetchConversationSnapshot,
     messagesByConv,
+    pullTimeline,
     readStatesByConv,
     session,
   ])
@@ -675,6 +807,7 @@ export function App() {
 
     const optimistic: ChatMessage = {
       id: "0",
+      seq: 0,
       conversation_id: targetConvId,
       sender_id: session.userId,
       sender_info: {

@@ -474,6 +474,27 @@ export const aimApi = {
     return request(`/api/conversations/history/${params.conversationId}?${qs}`)
   },
 
+  async getConversationTimeline(params: {
+    conversationId: EntityId
+    afterCursor?: number
+    limit?: number
+  }): Promise<{
+    messages: MessageItem[]
+    next_cursor: number
+    latest_cursor: number
+    has_more: boolean
+  }> {
+    const query = new URLSearchParams()
+    if (params.afterCursor) {
+      query.set("after_cursor", String(params.afterCursor))
+    }
+    query.set("limit", String(params.limit ?? 50))
+    const qs = query.toString()
+    return request(
+      `/api/conversations/timeline/${params.conversationId}?${qs}`
+    )
+  },
+
   async getConversationMembers(conversationId: EntityId): Promise<MemberDetailItem[]> {
     const res = await request<{ members: MemberDetailItem[] }>(
       `/api/conversations/${conversationId}/members`

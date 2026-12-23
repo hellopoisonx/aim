@@ -3,12 +3,15 @@ import {
   AckStatus,
   FrameType,
   decodePushMessagePayload,
+  decodePushTimelineCursorPayload,
   decodeSendMessagePayload,
   decodeServerAckPayload,
   FRAME_BATCH_SUBPROTOCOL,
   decodeFrameBatch,
   decodeWsFrame,
   encodePushMessagePayload,
+  encodePushTimelineCursorPayload,
+  encodeFocusConversationPayload,
   encodeSendMessagePayload,
   encodeServerAckPayload,
   encodeWsFrame,
@@ -109,11 +112,38 @@ describe("ws protobuf wire codec", () => {
     })
   })
 
+  it("round-trips PushTimelineCursorPayload and encodes FocusConversationPayload", () => {
+    const cursorBytes = encodePushTimelineCursorPayload({
+      conversation_id: "245762623319052288",
+      timeline_cursor: 43,
+      message_id: "245763041197559808",
+      sender_id: "245762623319052289",
+      message_type: "text",
+      sent_at: 1717056099000,
+      origin_trace_id: "4bf92f3577b34da6a3ce929d0e0e4736",
+    })
+    expect(decodePushTimelineCursorPayload(cursorBytes)).toEqual({
+      conversation_id: "245762623319052288",
+      timeline_cursor: 43,
+      message_id: "245763041197559808",
+      sender_id: "245762623319052289",
+      message_type: "text",
+      sent_at: 1717056099000,
+      origin_trace_id: "4bf92f3577b34da6a3ce929d0e0e4736",
+    })
+
+    // FocusConversationPayload{conversation_id = 42} → field 1 varint 42.
+    expect(
+      Array.from(encodeFocusConversationPayload({ conversation_id: "42" }))
+    ).toEqual([0x08, 42])
+  })
+
   it("classifies replayable pending server frames per docs/ws.md", () => {
     expect(isReplayableServerFrame(FrameType.PUSH_MESSAGE)).toBe(true)
     expect(isReplayableServerFrame(FrameType.PUSH_NOTIFICATION)).toBe(true)
     expect(isReplayableServerFrame(FrameType.PUSH_FRIEND_APPLICATION)).toBe(true)
     expect(isReplayableServerFrame(FrameType.PUSH_READ_RECEIPT)).toBe(true)
+    expect(isReplayableServerFrame(FrameType.PUSH_TIMELINE_CURSOR)).toBe(true)
     expect(isReplayableServerFrame(FrameType.PUSH_TYPING)).toBe(false)
     expect(isReplayableServerFrame(FrameType.PUSH_PRESENCE)).toBe(false)
     expect(isReplayableServerFrame(FrameType.SERVER_ACK)).toBe(false)

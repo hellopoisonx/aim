@@ -11,6 +11,7 @@ import {
   type PushPresencePayload,
   type PushReadReceiptPayload,
   type PushTypingPayload,
+  type PushTimelineCursorPayload,
   type SendMessagePayload,
   type ServerAckPayload,
   decodePushFriendApplicationPayload,
@@ -19,6 +20,7 @@ import {
   decodePushPresencePayload,
   decodePushReadReceiptPayload,
   decodePushTypingPayload,
+  decodePushTimelineCursorPayload,
   decodeReconnectPayload,
   decodeServerAckPayload,
   decodeTokenExpiredPayload,
@@ -27,6 +29,7 @@ import {
   decodeFrameBatch,
   type WsFrame,
   encodeClientAckPayload,
+  encodeFocusConversationPayload,
   encodeHeartbeatPayload,
   encodeReadReceiptPayload,
   encodeSendMessagePayload,
@@ -48,6 +51,7 @@ export interface WsEventHandlers {
   onPushPresence?: (payload: PushPresencePayload) => void
   onPushTyping?: (payload: PushTypingPayload) => void
   onPushReadReceipt?: (payload: PushReadReceiptPayload) => void
+  onPushTimelineCursor?: (payload: PushTimelineCursorPayload) => void
   onPushFriendApplication?: (payload: PushFriendApplicationPayload) => void
   onPushNotification?: (payload: PushNotificationPayload) => void
   onServerAck?: (payload: ServerAckPayload) => void
@@ -250,6 +254,17 @@ export class AimWsClient {
     }, 6000)
   }
 
+  sendFocusConversation(conversationId: EntityId | null) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return
+    this.sendFrame(
+      FrameType.FOCUS_CONVERSATION,
+      encodeFocusConversationPayload({
+        conversation_id:
+          conversationId && hasId(conversationId) ? conversationId : "0",
+      })
+    )
+  }
+
   private handleRawFrame(bytes: Uint8Array) {
     let frame
     try {
@@ -327,6 +342,19 @@ export class AimWsClient {
       case FrameType.PUSH_READ_RECEIPT: {
         const payload = decodePushReadReceiptPayload(frame.payload)
         this.handlers.onPushReadReceipt?.(payload)
+        break
+      }
+      case FrameType.PUSH_TIMELINE_CURSOR: {
+        const payload = decodePushTimelineCursorPayload(frame.payload)
+        const originTraceID = payload.origin_trace_id || frame.trace_id
+        if (originTraceID && hasId(payload.message_id)) {
+          if (this.messageTraces.size >= 1000) {
+            const oldest = this.messageTraces.keys().next().value
+            if (oldest !== undefined) this.messageTraces.delete(oldest)
+          }
+          this.messageTraces.set(String(payload.message_id), originTraceID)
+        }
+        this.handlers.onPushTimelineCursor?.(payload)
         break
       }
       case FrameType.PUSH_FRIEND_APPLICATION: {

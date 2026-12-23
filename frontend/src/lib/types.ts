@@ -63,6 +63,7 @@ export interface ReadStateItem {
 
 export interface MessageItem {
   id: EntityId
+  seq: number
   conversation_id: EntityId
   sender_id: EntityId
   sender_info: SenderInfo
@@ -91,6 +92,7 @@ export interface ConversationItem {
   name: string
   avatar: string
   creator_id: EntityId
+  timeline_cursor: number
 }
 
 export interface MemberDetailItem {

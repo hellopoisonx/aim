@@ -7,6 +7,7 @@ export const FrameType = {
   TYPING: 3,
   READ_RECEIPT: 4,
   ACK: 5,
+  FOCUS_CONVERSATION: 6,
   PUSH_MESSAGE: 101,
   PUSH_PRESENCE: 102,
   PUSH_NOTIFICATION: 103,
@@ -16,6 +17,7 @@ export const FrameType = {
   TOKEN_EXPIRED: 107,
   PUSH_FRIEND_APPLICATION: 108,
   PUSH_READ_RECEIPT: 109,
+  PUSH_TIMELINE_CURSOR: 110,
   FRAME_BATCH: 111,
 } as const
 
@@ -73,6 +75,11 @@ export interface ClientAckPayload {
   ack_seq: number
 }
 
+export interface FocusConversationPayload {
+  /** >0 表示正在查看该会话；"0" 表示已离开会话。 */
+  conversation_id: EntityId
+}
+
 export interface PushMessagePayload {
   message_id: EntityId
   conversation_id: EntityId
@@ -120,6 +127,19 @@ export interface PushReadReceiptPayload {
   user_id: EntityId
   last_read_message_id: EntityId
   updated_at: number
+}
+
+export interface PushTimelineCursorPayload {
+  conversation_id: EntityId
+  /** 服务端时间线位置（每会话 seq），不是已读游标 last_read_message_id。 */
+  timeline_cursor: number
+  /** 触发本次推送的消息 ID。 */
+  message_id: EntityId
+  sender_id: EntityId
+  message_type: string
+  sent_at: number
+  /** Trace that produced the message, stable across push replays. */
+  origin_trace_id?: string
 }
 
 export interface ReconnectPayload {
@@ -425,6 +445,14 @@ export function encodeClientAckPayload(msg: ClientAckPayload): Uint8Array<ArrayB
   return w.finish()
 }
 
+export function encodeFocusConversationPayload(
+  msg: FocusConversationPayload
+): Uint8Array<ArrayBuffer> {
+  const w = new ProtoWriter()
+  w.writeInt64Field(1, msg.conversation_id)
+  return w.finish()
+}
+
 export function encodeSenderInfo(info: SenderInfo): Uint8Array<ArrayBuffer> {
   const w = new ProtoWriter()
   w.writeStringField(1, info.name)
@@ -587,6 +615,48 @@ export function decodePushReadReceiptPayload(buf: Uint8Array): PushReadReceiptPa
   return out
 }
 
+export function encodePushTimelineCursorPayload(
+  msg: PushTimelineCursorPayload
+): Uint8Array<ArrayBuffer> {
+  const w = new ProtoWriter()
+  w.writeInt64Field(1, msg.conversation_id)
+  w.writeInt64Field(2, msg.timeline_cursor)
+  w.writeInt64Field(3, msg.message_id)
+  w.writeInt64Field(4, msg.sender_id)
+  w.writeStringField(5, msg.message_type)
+  w.writeInt64Field(6, msg.sent_at)
+  if (msg.origin_trace_id) {
+    w.writeStringField(7, msg.origin_trace_id)
+  }
+  return w.finish()
+}
+
+export function decodePushTimelineCursorPayload(
+  buf: Uint8Array
+): PushTimelineCursorPayload {
+  const r = new ProtoReader(buf)
+  const out: PushTimelineCursorPayload = {
+    conversation_id: "0",
+    timeline_cursor: 0,
+    message_id: "0",
+    sender_id: "0",
+    message_type: "",
+    sent_at: 0,
+  }
+  while (r.hasMore()) {
+    const { fieldNumber, wireType } = r.readTag()
+    if (fieldNumber === 1 && wireType === 0) out.conversation_id = r.readInt64String()
+    else if (fieldNumber === 2 && wireType === 0) out.timeline_cursor = r.readInt64()
+    else if (fieldNumber === 3 && wireType === 0) out.message_id = r.readInt64String()
+    else if (fieldNumber === 4 && wireType === 0) out.sender_id = r.readInt64String()
+    else if (fieldNumber === 5 && wireType === 2) out.message_type = r.readString()
+    else if (fieldNumber === 6 && wireType === 0) out.sent_at = r.readInt64()
+    else if (fieldNumber === 7 && wireType === 2) out.origin_trace_id = r.readString()
+    else r.skip(wireType)
+  }
+  return out
+}
+
 export function decodeReconnectPayload(buf: Uint8Array): ReconnectPayload {
   const r = new ProtoReader(buf)
   const out: ReconnectPayload = { reconnect_delay_ms: 0, gateway_node_id: "" }
@@ -650,6 +720,7 @@ export function isReplayableServerFrame(type: FrameTypeValue): boolean {
     type === FrameType.PUSH_MESSAGE ||
     type === FrameType.PUSH_NOTIFICATION ||
     type === FrameType.PUSH_FRIEND_APPLICATION ||
-    type === FrameType.PUSH_READ_RECEIPT
+    type === FrameType.PUSH_READ_RECEIPT ||
+    type === FrameType.PUSH_TIMELINE_CURSOR
   )
 }
