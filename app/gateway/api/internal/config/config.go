@@ -44,7 +44,7 @@ type Config struct {
 		WriteLimit      int64    `json:",default=32768"` // max bytes per frame //nolint:staticcheck // go-zero conf uses json tag options for defaults.
 		PongWait        int      `json:",default=30"`    // seconds to wait for pong //nolint:staticcheck // go-zero conf uses json tag options for defaults.
 		PingPeriod      int      `json:",default=15"`    // seconds between pings //nolint:staticcheck // go-zero conf uses json tag options for defaults.
-		MaxMsgSize      int64    `json:",default=1024"`  // max WS message size in bytes //nolint:staticcheck // go-zero conf uses json tag options for defaults.
+		MaxMsgSize      int64    `json:",default=32768"` // max WS message size in bytes //nolint:staticcheck // go-zero conf uses json tag options for defaults.
 		ServerAckDelay  int      `json:",default=5"`     // seconds to delay ack response //nolint:staticcheck // go-zero conf uses json tag options for defaults.
 		HeartbeatInterv int      `json:",default=30"`    // seconds between heartbeats //nolint:staticcheck // go-zero conf uses json tag options for defaults.
 		// FrameBatch bounds opportunistic coalescing of queued server frames into

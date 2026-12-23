@@ -179,6 +179,8 @@ export function App() {
 
   const activeConvIdRef = useRef<EntityId | null>(null)
   activeConvIdRef.current = activeConvId
+  const activeNavRef = useRef<"chat" | "contacts">("chat")
+  activeNavRef.current = activeNav
   const timelineCursorsRef = useRef<Record<EntityId, number>>({})
   const timelinePullsRef = useRef<Set<EntityId>>(new Set())
   const timelinePullAgainRef = useRef<Set<EntityId>>(new Set())
@@ -541,6 +543,7 @@ export function App() {
       }
 
       if (
+        activeNavRef.current === "chat" &&
         activeConvIdRef.current === payload.conversation_id &&
         hasId(payload.message_id) &&
         payload.sender_id !== myId
@@ -666,7 +669,7 @@ export function App() {
   ])
 
   useEffect(() => {
-    if (!activeConvId || !session) return
+    if (!activeConvId || !session || activeNav !== "chat") return
     const list = messagesByConv[activeConvId]
     if (!list) {
       const convId = activeConvId
@@ -712,6 +715,7 @@ export function App() {
     }
   }, [
     activeConvId,
+    activeNav,
     conversations,
     fetchConversationSnapshot,
     messagesByConv,

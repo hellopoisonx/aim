@@ -23,7 +23,7 @@
 
 - 连接身份来自 access token claims：`user_id` 与 `device_id`。同一 gateway 节点内同一个 `(user_id, device_id)` 只能存在一个活跃连接；重复注册会被拒绝并关闭新连接。
 - 当前配置默认值（见 `app/gateway/api/internal/config/config.go` 与 `app/gateway/api/etc/gateway-api.yaml`）：
-  - `WebSocket.MaxMsgSize`: `1024` bytes（服务端 `SetReadLimit` 使用该值）
+  - `WebSocket.MaxMsgSize`: `32768` bytes（服务端 `SetReadLimit` 使用该值）
   - 写帧超时：`5s`
   - 建议客户端心跳间隔：`20s~30s`；当前配置 `HeartbeatInterv=30`
   - Redis presence TTL：`45s`

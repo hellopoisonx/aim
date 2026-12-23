@@ -56,5 +56,6 @@ bun run test     # vitest
 - 契约细节见 `docs/ws.md` §4.11.1 与 `docs/client_implement_instruction.md` §3.3.1 / §6.4.8。
 ## 最近变更
 
+- 2026-12-23: 修复非会话页误发已读回执：`App.tsx` 新增 `activeNavRef`，`PUSH_MESSAGE` 自动已读与 `activeConvId` 自动已读 effect 仅在 `activeNav === "chat"` 时推进；进入通讯录后在线不关注设备不再发送 `READ_RECEIPT`，未读徽标与群已读人数保持正确。
 - 2026-12-22: 对齐后端最近接口：接入大群时间线游标推送与 `GET /api/conversations/timeline/:id` 补拉、`FOCUS_CONVERSATION` 关注续报（40s/离开清零）、`FRAME_TYPE_FRAME_BATCH` 并帧子协议、WS trace 字段与 `origin_trace_id`，以及统一搜索引用-only `hits[]` 与 `friend_applications` scope。
 - 2026-12-17: 群系统事件渲染与群管理交互修复。新增 `lib/system-message.ts`（正则解析 `target_ids`，避免雪花 ID 被 `JSON.parse` 舍入）并在消息气泡、会话列表预览中统一渲染；系统消息识别改用 `message_type === "system"`（WS 推送未透传 `is_system`）；@提及与已读人数改用群成员昵称/成员名单；群成员在成员变更系统消息与窗口聚焦时刷新；群设置/发起会话弹窗限制在视口内并保留底部操作栏；踢人、退出、解散、转让群主增加二次确认；搜索结果过滤自身并对已是好友的用户改为“发消息”。

@@ -34,7 +34,7 @@ WebSocket:
   WriteLimit: 32768
   PongWait: 30
   PingPeriod: 15
-  MaxMsgSize: 1024
+  MaxMsgSize: 32768
   ServerAckDelay: 5
   HeartbeatInterv: 30
 Redis:

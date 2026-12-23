@@ -34,7 +34,7 @@ func TestConfigLoadsGatewayYAML(t *testing.T) {
 	require.Equal(t, int64(32768), c.WebSocket.WriteLimit)
 	require.Equal(t, 30, c.WebSocket.PongWait)
 	require.Equal(t, 15, c.WebSocket.PingPeriod)
-	require.Equal(t, int64(1024), c.WebSocket.MaxMsgSize)
+	require.Equal(t, int64(32768), c.WebSocket.MaxMsgSize)
 	require.Equal(t, 5, c.WebSocket.ServerAckDelay)
 	require.Equal(t, 30, c.WebSocket.HeartbeatInterv)
 	require.Equal(t, "gateway.rpc", c.GatewayRpc.Name)
