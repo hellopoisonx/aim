@@ -4,6 +4,10 @@
 
 ---
 
+## 项目文档
+
+通过 skills 管理, 通过coding agent与代码同步更新, 见 [skills](./.agents/skills)
+
 ## 功能支持列表
 
 ### 通信能力
