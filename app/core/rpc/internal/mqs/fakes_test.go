@@ -73,6 +73,7 @@ type fakeConversationClient struct {
 	memberIDs        []int64
 	conversationType string
 	err              error
+	calls            int
 }
 
 func (f *fakeConversationClient) CreateConversation(context.Context, *logicpb.CreateConversationReq, ...grpc.CallOption) (*logicpb.CreateConversationResp, error) {
@@ -88,6 +89,7 @@ func (f *fakeConversationClient) GetConversationTimeline(context.Context, *logic
 }
 
 func (f *fakeConversationClient) GetConversationMembers(context.Context, *logicpb.GetConversationMembersReq, ...grpc.CallOption) (*logicpb.GetConversationMembersResp, error) {
+	f.calls++
 	if f.err != nil {
 		return nil, f.err
 	}

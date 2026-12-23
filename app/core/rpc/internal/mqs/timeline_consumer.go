@@ -76,6 +76,19 @@ func (c *TimelineConsumer) Consume(ctx context.Context, key string, value string
 		return nil
 	}
 
+	// Timeline events only exist for group conversations. Check the focus
+	// directory before resolving members: when the focus count stays below the
+	// threshold the message is write-fanned-out and this consumer has nothing
+	// to do, so the member RPC would be wasted.
+	if c.svcCtx.FocusDirectory != nil {
+		decision := push.DecideFanout(ctx, c.svcCtx, event.MessageID, event.ConversationID, string(sharedconversation.TypeGroup), 0)
+		if decision.FocusKnown && decision.WriteFanout {
+			logc.Infof(ctx, "conversation %d has %d active focus devices (threshold %d): delivery consumer already wrote fan-out, skipping cursor push",
+				event.ConversationID, decision.ActiveFocus, decision.Threshold)
+			return nil
+		}
+	}
+
 	memberIDs, conversationType, err := push.ConversationRecipients(ctx, c.svcCtx, event.ConversationID)
 	if err != nil {
 		span.RecordError(err)

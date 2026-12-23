@@ -264,13 +264,15 @@ func TestTimelineConsumer_FocusDecisionOverridesMemberCount(t *testing.T) {
 	require.NotEmpty(t, producer.messages, "a cursor decision pushes a cursor even when the group is below the member threshold")
 
 	writeProducer := &fakePushProducer{}
-	writeConsumer := newTimelineConsumer(writeProducer, &fakeConversationClient{
+	writeClient := &fakeConversationClient{
 		memberIDs:        []int64{100, 200, 300},
 		conversationType: "group",
-	}, 3)
+	}
+	writeConsumer := newTimelineConsumer(writeProducer, writeClient, 3)
 	writeConsumer.svcCtx.FocusDirectory = &fakeFocusDirectory{mode: cache.FocusFanoutWrite, activeFocus: 2}
 
 	event = events.TimelineEvent{ConversationID: 901, Seq: 6, MessageID: 704, SenderID: 100, MessageType: "text", SentAt: 1700000000001}
 	require.NoError(t, writeConsumer.Consume(context.Background(), "901", timelineEventValue(t, event)))
 	require.Empty(t, writeProducer.messages, "few focused devices skip the cursor even when the group is at the member threshold")
+	require.Zero(t, writeClient.calls, "write fan-out skips the member lookup entirely")
 }

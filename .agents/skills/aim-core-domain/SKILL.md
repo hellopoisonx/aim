@@ -17,6 +17,7 @@ description: aim 的核心域。对应 `core` 模块。
 - `references/transfer-pipeline.md`
 
 ## 最近变更
+- 2026-12-23: `TimelineConsumer` 先读 focus 判定再决定是否查成员。`TimelineEvent` 只来自群会话；当 focus 目录可用且判定为写扩散（活跃关注设备数低于阈值）时直接跳过，不再调用 `ConversationRecipients` 的成员 RPC；focus 不可用或判定为游标推送时仍按原逻辑查成员并推送游标。
 - 2026-12-23: 投递热路径接入短 TTL 两级缓存。`push.ConversationRecipients` 缓存 `conversation_id → member_ids + conversation_type`（默认 L1 5s / L2 30s），`push.SenderInfoForUser` 缓存 `user_id → sender_info`（默认 L1 60s / L2 300s），两者复用 `app/shared/cache` 的 `TypedCache.Take`（含 singleflight）与 Redis 失效广播流；新增配置 `Cache`（`RecipientsL1TTLSeconds`/`RecipientsL2TTLSeconds`/`SenderInfoL1TTLSeconds`/`SenderInfoL2TTLSeconds`/`L1Capacity`/`InvalidateStream`）。logic 在会话成员变更（`postCommit`）与用户资料更新时通过 `CacheManager.Invalidate` 广播失效 core 的对应 key，Redis 未配置时自动回退直连 RPC。
 ## 最近变更
 - 2026-12-21: presence 扫描批量化。`cache.PresenceDirectory` 新增 `GetUserGatewayNodesBatch(ctx, userIDs) map[int64][]string`，`CachedPresenceStore` 用一次 Redis Pipeline 解析整批 `aim:user_gateway:{uid}`（L1 命中直接返回、只对 miss 发网络请求，无连接映射为空切片）。`push.PartitionMembers` 改为单次批量调用，不再对每个成员串行 `IsUserOnline` + `GetUserGatewayNodes`（原先每条消息 O(成员数) 次往返，320 条 × 200 成员在 `DeliveryConsumer`/`TimelineConsumer` 串行消费中造成 gateway 推送尾部积压约 2s）。错误语义不变：批量查询失败仍返回错误让 broker 重投；`IsUserOnline` 保留给 presence/typing/已读回执等单用户路径。
