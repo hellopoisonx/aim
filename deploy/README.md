@@ -118,7 +118,7 @@ Seaweed:
 
 - `aim-rtc`（`rtc.rpc`）只通过内部 gRPC `8086` 暴露给 gateway；控制面业务状态在独立 PostgreSQL `aim_rtc`，迁移由 `rtc-migrate` 按 `app/rtc/rpc/model/migrations/NNN_*.sql` 幂等执行。
 - `livekit` 复用 Redis 做分布式协调，使用 `deploy/config/<env>/livekit.yaml`；`room.auto_create` 必须保持 `false`，由 `aim-rtc` 显式建房，避免旧 Token 重建已结束房间。
-- 本地开发 `dev.yaml` 映射 `127.0.0.1:7880` 信令、`7881/tcp` ICE/TCP、`7882/udp` 单 UDP mux；`livekit.yaml` 的 `node_ip: 127.0.0.1` 供宿主机客户端连接。
+- 本地开发 `dev.yaml` 映射 `127.0.0.1:7880` 信令、`7881/tcp` ICE/TCP、`7882/udp` 单 UDP mux；`livekit.yaml` 不固定 `node_ip`（由 LiveKit 自动使用容器网卡 IP），避免浏览器过滤 `127.0.0.1` 回环 ICE candidate 导致媒体连接超时。
 - 生产 `deploy/config/prod.example/rtc.yaml` 的 `LiveKit.InternalURL` 指向 `http://livekit:7880`，`PublicWSURL` 指向 `wss://<livekit-domain>`；`livekit.yaml` 开启 `use_external_ip: true`。`prod.yaml` 预留 `127.0.0.1:7880` 供宿主反代、`7881/tcp` 与 `50000-60000/udp` 供 WebRTC 媒体；这些端口不是 AIM REST 入口，需在防火墙/安全组放行。
 - 生产反向代理需为 LiveKit 信令域名透传 WebSocket Upgrade 与查询参数（`/rtc`、`/twirp/*` 等），使用可信 CA 证书；不要把 LiveKit Twirp API 直接暴露给公网客户端，`rtc.rpc` 与 `aim_rtc` 不发布宿主机端口。
 - LiveKit Webhook 使用 `deploy/config/<env>/livekit.yaml` 中的 `webhook.api_key` 签名并投递到内部 `http://aim-gateway:8888/api/rtc/webhooks/livekit`；网关只保留原始请求体、限制 1 MiB，并由 `rtc.rpc` 校验 JWT 与 SHA256 摘要。生产不要把该回调路径作为普通用户接口开放。

@@ -13,9 +13,8 @@ rtc:
   tcp_port: 7881
   udp_port: 7882
   use_external_ip: false
-  # Local clients (host/browser/dev-tool) reach the published host ports.
-  node_ip: 127.0.0.1
-  enable_loopback_candidate: true
+  # 不固定 node_ip：由 LiveKit 自动选择容器网卡 IP（如 172.21.0.4）。
+  # 浏览器会过滤 127.0.0.1 回环 ICE candidate，固定 127.0.0.1 会导致媒体连接超时。
 room:
   auto_create: false
   empty_timeout: 300

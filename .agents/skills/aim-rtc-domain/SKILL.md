@@ -42,7 +42,7 @@ description: AIM 的 LiveKit 音视频控制面。涉及 app/rtc/rpc、aim_rtc�
 ## 部署与配置
 
 - Compose：`rtc-migrate`（`aim_rtc` 幂等迁移）、`aim-rtc`（`rtc.rpc`，无宿主端口，8086/9198 internal expose）、`livekit`（镜像 `livekit/livekit-server:v1.14.1`，healthcheck `nc -z 127.0.0.1 7880`）。
-- 本地 `deploy/config/local/livekit.yaml`：`room.auto_create: false`、Redis、keys、`rtc.udp_port: 7882` + `tcp_port: 7881` + `node_ip: 127.0.0.1`、webhook 指向 `http://aim-gateway:8888/api/rtc/webhooks/livekit`。`dev.yaml` 只把 127.0.0.1:7880/7881/7882 映射到宿主。
+- 本地 `deploy/config/local/livekit.yaml`：`room.auto_create: false`、Redis、keys、`rtc.udp_port: 7882` + `tcp_port: 7881`（不固定 `node_ip`，自动使用容器网卡 IP，避免浏览器过滤回环 ICE candidate）、webhook 指向 `http://aim-gateway:8888/api/rtc/webhooks/livekit`。`dev.yaml` 只把 127.0.0.1:7880/7881/7882 映射到宿主。
 - 生产 `deploy/config/prod.example/{rtc,livekit}.yaml`：`PublicWSURL=wss://<livekit-domain>`、`use_external_ip=true`、`port_range 50000-60000`、`prod.yaml` 发布 127.0.0.1:7880 + 7881/tcp + 50000-60000/udp。TURN/TLS 默认关闭并预留 `turn.*`；启用时需独立 TURN 域名/证书并放行端口与 relay range。
 - `deploy/deploy.sh` 的 `REQUIRED_CONFIG_FILES`/`INIT_SERVICES` 含 `rtc.yaml`/`livekit.yaml`/`rtc-migrate`；`ask_livekit` 同步 env、`rtc.yaml` 与 `livekit.yaml` 的 API Key/Secret。修改配置文件名必须同步该脚本。
 - 已知边界：被移出群的用户立即无法获得新 Token；在线 participant 的即时踢除待群成员变更事件联动 `RemoveParticipant`，本期未实现。
