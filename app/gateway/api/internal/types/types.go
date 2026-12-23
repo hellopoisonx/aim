@@ -334,6 +334,10 @@ type EnableUserBotResponse struct {
 	Bot UserBotInfo `json:"bot"`
 }
 
+type EndCallRequest struct {
+	CallId int64 `path:"id" validate:"required"`
+}
+
 type FriendTagItem struct {
 	Id        int64  `json:"id"`
 	UserId    int64  `json:"user_id"`
@@ -394,6 +398,10 @@ type GetConversationTimelineResponse struct {
 	HasMore      bool          `json:"has_more"`
 }
 
+type GetCurrentCallRequest struct {
+	ConversationId int64 `path:"id" validate:"required"`
+}
+
 type GetFriendsPresenceResponse struct {
 	Presences []PresenceItem `json:"presences"`
 }
@@ -444,6 +452,15 @@ type InitAttachmentUploadResponse struct {
 	UploadMethod string            `json:"upload_method"`
 	Headers      map[string]string `json:"headers,optional"`
 	ExpiresAt    int64             `json:"expires_at"`
+}
+
+type JoinCallRequest struct {
+	CallId int64 `path:"id" validate:"required"`
+}
+
+type LeaveCallRequest struct {
+	CallId        int64 `path:"id" validate:"required"`
+	ParticipantId int64 `json:"participant_id" validate:"required"`
 }
 
 type LeaveGroupRequest struct {
@@ -634,6 +651,58 @@ type RotateUserBotTokenResponse struct {
 	PlaintextToken string           `json:"plaintext_token"`
 }
 
+type RtcCallItem struct {
+	CallId          int64                `json:"call_id"`
+	ConversationId  int64                `json:"conversation_id"`
+	RoomName        string               `json:"room_name"`
+	CreatedBy       int64                `json:"created_by"`
+	Status          string               `json:"status"`
+	CreatedAt       int64                `json:"created_at"`
+	StartedAt       int64                `json:"started_at"`
+	EndedAt         int64                `json:"ended_at"`
+	EndedReason     string               `json:"ended_reason"`
+	MaxParticipants int32                `json:"max_participants"`
+	Participants    []RtcParticipantItem `json:"participants"`
+}
+
+type RtcCallResponse struct {
+	Call RtcCallItem `json:"call"`
+}
+
+type RtcEndCallResponse struct {
+	CallId      int64  `json:"call_id"`
+	Status      string `json:"status"`
+	EndedAt     int64  `json:"ended_at"`
+	EndedReason string `json:"ended_reason"`
+}
+
+type RtcJoinCallResponse struct {
+	CallId        int64  `json:"call_id"`
+	ParticipantId int64  `json:"participant_id"`
+	LivekitUrl    string `json:"livekit_url"`
+	RoomName      string `json:"room_name"`
+	Token         string `json:"token"`
+	ExpiresAt     int64  `json:"expires_at"`
+}
+
+type RtcLeaveCallResponse struct {
+	CallId        int64 `json:"call_id"`
+	ParticipantId int64 `json:"participant_id"`
+	LeftAt        int64 `json:"left_at"`
+}
+
+type RtcParticipantItem struct {
+	ParticipantId int64  `json:"participant_id"`
+	UserId        int64  `json:"user_id"`
+	Status        string `json:"status"`
+	JoinedAt      int64  `json:"joined_at"`
+	LeftAt        int64  `json:"left_at,optional"`
+}
+
+type RtcWebhookResponse struct {
+	Received bool `json:"received"`
+}
+
 type SearchHitItem struct {
 	SourceType      string `json:"source_type"`
 	SourceId        string `json:"source_id"`
@@ -673,6 +742,10 @@ type SetFriendTagsRequest struct {
 
 type SetFriendTagsResponse struct {
 	Friendship FriendshipItem `json:"friendship"`
+}
+
+type StartCallRequest struct {
+	ConversationId int64 `path:"id" validate:"required"`
 }
 
 type TransferGroupOwnerRequest struct {

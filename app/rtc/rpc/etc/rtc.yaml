@@ -1,0 +1,39 @@
+Name: rtc.rpc
+ListenOn: 0.0.0.0:8086
+Prometheus:
+  Host: 0.0.0.0
+  Port: 9198
+  Path: /metrics
+Telemetry:
+  Name: rtc.rpc
+  Endpoint: tempo:4318
+  Sampler: 1.0
+  Batcher: otlphttp
+  OtlpHttpPath: /v1/traces
+Etcd:
+  Hosts:
+    - etcd:2379
+  Key: rtc.rpc
+Postgres:
+  DataSource: postgres://user:password@postgres:5432/aim_rtc?sslmode=disable
+LogicRpc:
+  Etcd:
+    Hosts:
+      - etcd:2379
+    Key: logic.rpc
+MachineID: 3
+LiveKit:
+  InternalURL: http://livekit:7880
+  PublicWSURL: ws://127.0.0.1:7880
+  APIKey: aim-dev-key
+  APISecret: aim-dev-livekit-secret-0123456789abcdef
+  TokenTTLSeconds: 300
+  EmptyTimeoutSeconds: 300
+  DepartureTimeoutSeconds: 20
+  MaxParticipants: 50
+  RequestTimeoutMs: 3000
+Reconcile:
+  Enabled: true
+  IntervalSeconds: 30
+  StartingTimeoutSeconds: 30
+  JoiningTimeoutSeconds: 120

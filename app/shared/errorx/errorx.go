@@ -66,6 +66,21 @@ const (
 	CodeFriendshipNotFound   = 40411
 )
 
+// RTC control-plane codes reserve the 4013x / 4033x / 4043x / 4093x blocks.
+// Non-members and non-initiators are forbidden; missing calls are 404; an
+// overlapping or non-active call is a conflict; upstream failures surface as
+// CodeInternal after errorx sanitization.
+const (
+	CodeRTCWebhookInvalid       = 40130
+	CodeRTCNotMember            = 40331
+	CodeRTCParticipantForbidden = 40332
+	CodeRTCOnlyInitiatorCanEnd  = 40333
+	CodeRTCCallNotFound         = 40430
+	CodeRTCParticipantNotFound  = 40431
+	CodeRTCCallAlreadyActive    = 40930
+	CodeRTCCallNotActive        = 40931
+)
+
 // RPC-level error code ranges (service-side).
 // Category = code / 100 maps to HTTP status:
 //

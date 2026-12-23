@@ -28,6 +28,12 @@ SearchRpc:
     Key: search.rpc
   # go-zero zrpc 默认 2000ms；大成员群操作（会话/成员批量写入 + 角色批量重建）需要余量。
   Timeout: 5000
+RtcRpc:
+  Etcd:
+    Hosts:
+      - etcd:2379
+    Key: rtc.rpc
+  Timeout: 5000
 Auth:
   AccessSecret: CHANGE_ME_RANDOM_48_BYTES
 WebSocket:

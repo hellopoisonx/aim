@@ -21,6 +21,7 @@ import (
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/friendshipservice"
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/messageservice"
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/userservice"
+	rtcservice "github.com/hellopoisonx/aim/app/rtc/rpc/client/rtcservice"
 	searchservice "github.com/hellopoisonx/aim/app/search/rpc/client/searchservice"
 	"github.com/hellopoisonx/aim/app/shared/events"
 	"github.com/hellopoisonx/aim/app/shared/quota"
@@ -172,6 +173,7 @@ type ServiceContext struct {
 	LogicFriendshipClient   friendshipservice.FriendshipService
 	LogicBotClient          botservice.BotService
 	SearchClient            searchservice.SearchService
+	RtcClient               rtcservice.RtcService
 	AttachmentClient        attachmentpb.AttachmentServiceClient
 	Auth                    rest.Middleware
 	BotAuth                 rest.Middleware
@@ -237,6 +239,9 @@ func NewServiceContext(c config.Config) *ServiceContext {
 
 	logc.Must(err)
 
+	rtcClient, err := zrpc.NewClient(c.RtcRpc)
+
+	logc.Must(err)
 	attachmentClient, err := zrpc.NewClient(c.AttachmentRpc)
 
 	logc.Must(err)
@@ -293,6 +298,7 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		LogicFriendshipClient:   friendshipservice.NewFriendshipService(logicClient),
 		LogicBotClient:          logicBotClient,
 		SearchClient:            searchservice.NewSearchService(searchClient),
+		RtcClient:               rtcservice.NewRtcService(rtcClient),
 		AttachmentClient:        attachmentpb.NewAttachmentServiceClient(attachmentClient.Conn()),
 		Auth:                    middleware.NewAuthMiddleware(c.Auth.AccessSecret).Handle,
 		BotAuth:                 middleware.NewBotAuthMiddleware(logicBotClient).Handle,

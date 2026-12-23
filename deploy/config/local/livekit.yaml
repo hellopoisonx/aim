@@ -1,0 +1,27 @@
+port: 7880
+bind_addresses:
+  - "0.0.0.0"
+logging:
+  level: info
+  json: false
+redis:
+  address: redis:6379
+  db: 0
+keys:
+  aim-dev-key: aim-dev-livekit-secret-0123456789abcdef
+rtc:
+  tcp_port: 7881
+  udp_port: 7882
+  use_external_ip: false
+  # Local clients (host/browser/dev-tool) reach the published host ports.
+  node_ip: 127.0.0.1
+  enable_loopback_candidate: true
+room:
+  auto_create: false
+  empty_timeout: 300
+  departure_timeout: 20
+  max_participants: 50
+webhook:
+  api_key: aim-dev-key
+  urls:
+    - http://aim-gateway:8888/api/rtc/webhooks/livekit

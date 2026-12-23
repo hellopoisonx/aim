@@ -14,3 +14,10 @@ services:
   seaweed-s3:
     ports:
       - "127.0.0.1:8333:8333"
+
+  # LiveKit 信令仅 loopback 给宿主反代；ICE/TCP 与 UDP 需对公网客户端开放。
+  livekit:
+    ports:
+      - "127.0.0.1:7880:7880"
+      - "7881:7881/tcp"
+      - "50000-60000:50000-60000/udp"

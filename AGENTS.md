@@ -37,6 +37,7 @@ aim/
 ├── app/gateway/api/     # 对外入口
 ├── app/logic/rpc/       # 业务上下文
 ├── app/attachment/rpc/  # 附件服务
+├── app/rtc/rpc/         # LiveKit 音视频控制面
 ├── app/data_parsing/    # 数据解析
 ├── app/shared/          # 共享库
 ├── bot_sdk/             # Bot Go SDK
@@ -66,6 +67,7 @@ aim/
 - aim-ws-token-management: WebSocket 连接 Token 生命周期管理
 - aim-attachment-domain: 附件上传/下载/存储域
 - aim-data-parsing-domain: 附件媒体数据解析域
+- aim-rtc-domain: LiveKit 音视频控制面（房间/participant/Token/Webhook）
 - aim-logging: 日志规范（统一用 `core/logc`，警告用 `logc.Alert`）
 
 ## 约定

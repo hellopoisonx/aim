@@ -1,0 +1,35 @@
+port: 7880
+bind_addresses:
+  - "0.0.0.0"
+logging:
+  level: info
+  json: true
+redis:
+  address: redis:6379
+  db: 0
+keys:
+  CHANGE_ME_LIVEKIT_API_KEY: CHANGE_ME_LIVEKIT_API_SECRET
+rtc:
+  tcp_port: 7881
+  port_range_start: 50000
+  port_range_end: 60000
+  # Discovery of the node public IP; publish the same ICE ports on the host.
+  use_external_ip: true
+room:
+  auto_create: false
+  empty_timeout: 300
+  departure_timeout: 20
+  max_participants: 50
+webhook:
+  api_key: CHANGE_ME_LIVEKIT_API_KEY
+  urls:
+    - http://aim-gateway:8888/api/rtc/webhooks/livekit
+# Production TURN is pre-reserved but disabled until certificates and a TURN
+# domain are provisioned. Set turn.enabled=true and mount cert/key files.
+turn:
+  enabled: false
+  # domain: CHANGE_ME_LIVEKIT_TURN_HOST
+  # tls_port: 5349
+  # udp_port: 3478
+  # cert_file: /etc/livekit/turn.crt
+  # key_file: /etc/livekit/turn.key

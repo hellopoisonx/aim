@@ -12,6 +12,7 @@ import (
 	conversations "github.com/hellopoisonx/aim/app/gateway/api/internal/handler/conversations"
 	friends "github.com/hellopoisonx/aim/app/gateway/api/internal/handler/friends"
 	presence "github.com/hellopoisonx/aim/app/gateway/api/internal/handler/presence"
+	rtc "github.com/hellopoisonx/aim/app/gateway/api/internal/handler/rtc"
 	search "github.com/hellopoisonx/aim/app/gateway/api/internal/handler/search"
 	userbots "github.com/hellopoisonx/aim/app/gateway/api/internal/handler/userbots"
 	users "github.com/hellopoisonx/aim/app/gateway/api/internal/handler/users"
@@ -308,6 +309,51 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 			}...,
 		),
 		rest.WithPrefix("/api/presence"),
+	)
+
+	server.AddRoutes(
+		rest.WithMiddlewares(
+			[]rest.Middleware{serverCtx.Auth, serverCtx.UserRateLimit},
+			[]rest.Route{
+				{
+					Method:  http.MethodDelete,
+					Path:    "/calls/:id",
+					Handler: rtc.EndCallHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPost,
+					Path:    "/calls/:id/join",
+					Handler: rtc.JoinCallHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPost,
+					Path:    "/calls/:id/leave",
+					Handler: rtc.LeaveCallHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPost,
+					Path:    "/conversations/:id/calls",
+					Handler: rtc.StartCallHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodGet,
+					Path:    "/conversations/:id/calls/current",
+					Handler: rtc.GetCurrentCallHandler(serverCtx),
+				},
+			}...,
+		),
+		rest.WithPrefix("/api/rtc"),
+	)
+
+	server.AddRoutes(
+		[]rest.Route{
+			{
+				Method:  http.MethodPost,
+				Path:    "/webhooks/livekit",
+				Handler: rtc.HandleRTCWebhookHandler(serverCtx),
+			},
+		},
+		rest.WithPrefix("/api/rtc"),
 	)
 
 	server.AddRoutes(

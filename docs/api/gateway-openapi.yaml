@@ -56,6 +56,8 @@ tags:
     description: "第三方 Bot HTTP 接入接口，使用 `Authorization: Bot <token>`"
   - name: User Bot Management
     description: 普通用户创建、管理个人 Bot 及其 Token 的 REST 接口，使用 Bearer JWT。
+  - name: RTC
+    description: 基于 LiveKit 的多人语音/视频控制面：房间生命周期、成员授权、短期加入 Token 与状态查询。
 paths:
   /api/auth/register:
     post:
@@ -1527,6 +1529,172 @@ paths:
                 $ref: '#/components/schemas/ListBotEventsResponseEnvelope'
         "401": { $ref: '#/components/responses/Unauthorized' }
         "500": { $ref: '#/components/responses/InternalError' }
+  /api/rtc/conversations/{id}/calls:
+    post:
+      tags: [RTC]
+      operationId: rtcStartCall
+      summary: 发起会话通话
+      description: |
+        需要 Bearer JWT。仅会话成员可发起；每个会话同时最多一个 `starting` 或 `active` 通话。
+        发起成功后由服务端在 LiveKit 显式创建房间；重复发起返回 409 `CodeRTCCallAlreadyActive`。
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64, minimum: 1 }
+          description: AIM 会话 ID。
+      responses:
+        "200":
+          description: 当前通话信息
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RtcCallResponseEnvelope' }
+        "400": { $ref: '#/components/responses/BadRequest' }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "403": { $ref: '#/components/responses/Forbidden' }
+        "409": { $ref: '#/components/responses/Conflict' }
+        "429": { $ref: '#/components/responses/RateLimited' }
+        "500": { $ref: '#/components/responses/InternalError' }
+  /api/rtc/conversations/{id}/calls/current:
+    get:
+      tags: [RTC]
+      operationId: rtcGetCurrentCall
+      summary: 查询会话当前通话与在线参与者
+      description: 需要 Bearer JWT 且调用者是会话成员。无进行中的通话返回 404 `CodeRTCCallNotFound`；发起者离开不会结束通话。
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64, minimum: 1 }
+          description: AIM 会话 ID。
+      responses:
+        "200":
+          description: 当前通话与参与者
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RtcCallResponseEnvelope' }
+        "400": { $ref: '#/components/responses/BadRequest' }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "403": { $ref: '#/components/responses/Forbidden' }
+        "404": { $ref: '#/components/responses/NotFound' }
+        "429": { $ref: '#/components/responses/RateLimited' }
+        "500": { $ref: '#/components/responses/InternalError' }
+  /api/rtc/calls/{id}/join:
+    post:
+      tags: [RTC]
+      operationId: rtcJoinCall
+      summary: 申请加入通话并获取 LiveKit 短期 Token
+      description: |
+        需要 Bearer JWT。服务端重新校验会话成员与 `active` 状态，并校准远端房间存在后签发最小权限的 RoomJoin Token。
+        每次调用创建新的 participant，不互踢同一用户其他设备。Token 默认 TTL 5 分钟，`expires_at` 为 Unix milliseconds。
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64, minimum: 1 }
+          description: 通话 ID。
+      responses:
+        "200":
+          description: LiveKit 加入授权
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RtcJoinCallResponseEnvelope' }
+        "400": { $ref: '#/components/responses/BadRequest' }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "403": { $ref: '#/components/responses/Forbidden' }
+        "404": { $ref: '#/components/responses/NotFound' }
+        "409": { $ref: '#/components/responses/Conflict' }
+        "429": { $ref: '#/components/responses/RateLimited' }
+        "500": { $ref: '#/components/responses/InternalError' }
+  /api/rtc/calls/{id}/leave:
+    post:
+      tags: [RTC]
+      operationId: rtcLeaveCall
+      summary: 离开通话
+      description: 需要 Bearer JWT。请求体指定 `participant_id`；只能离开自己创建的 participant，重复 leave 幂等。
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64, minimum: 1 }
+          description: 通话 ID。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [participant_id]
+              properties:
+                participant_id: { type: integer, format: int64, minimum: 1 }
+      responses:
+        "200":
+          description: 离开结果
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RtcLeaveCallResponseEnvelope' }
+        "400": { $ref: '#/components/responses/BadRequest' }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "403": { $ref: '#/components/responses/Forbidden' }
+        "404": { $ref: '#/components/responses/NotFound' }
+        "429": { $ref: '#/components/responses/RateLimited' }
+        "500": { $ref: '#/components/responses/InternalError' }
+  /api/rtc/calls/{id}:
+    delete:
+      tags: [RTC]
+      operationId: rtcEndCall
+      summary: 结束通话
+      description: 仅通话发起者可结束；删除 LiveKit 房间并让所有参与者离开。重复结束幂等；发起者离开不结束房间。
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64, minimum: 1 }
+          description: 通话 ID。
+      responses:
+        "200":
+          description: 结束结果
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RtcEndCallResponseEnvelope' }
+        "400": { $ref: '#/components/responses/BadRequest' }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "403": { $ref: '#/components/responses/Forbidden' }
+        "404": { $ref: '#/components/responses/NotFound' }
+        "429": { $ref: '#/components/responses/RateLimited' }
+        "500": { $ref: '#/components/responses/InternalError' }
+  /api/rtc/webhooks/livekit:
+    post:
+      tags: [RTC]
+      operationId: rtcLiveKitWebhook
+      summary: 接收 LiveKit 服务端 Webhook
+      description: |
+        不使用用户 JWT。请求体为 LiveKit 原始 Webhook JSON，Authorization 头携带 JWT；gateway 将原始请求体和 Authorization 交给 rtc.rpc 验签并同步房间状态。
+        无效签名、原文摘要不匹配或格式错误返回 401 `CodeRTCWebhookInvalid`；该路径应由 LiveKit 内部网络或生产反代访问，不对普通客户端开放。
+      requestBody:
+        required: true
+        content:
+          application/webhook+json:
+            schema: { type: object }
+      responses:
+        "200":
+          description: 事件已验签并处理（重复投递也返回成功）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RtcWebhookResponseEnvelope' }
+        "400": { $ref: '#/components/responses/BadRequest' }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "500": { $ref: '#/components/responses/InternalError' }
 components:
   securitySchemes:
     BearerAuth:
@@ -2928,3 +3096,99 @@ components:
           required: [body]
           properties:
             body: { $ref: '#/components/schemas/ListBotEventsResponse' }
+    RtcParticipantItem:
+      type: object
+      required: [participant_id, user_id, status, joined_at]
+      properties:
+        participant_id: { type: integer, format: int64 }
+        user_id: { type: integer, format: int64 }
+        status: { type: string, enum: [joining, joined, left] }
+        joined_at: { type: integer, format: int64, description: Unix milliseconds；0 表示尚未加入。 }
+        left_at: { type: integer, format: int64, description: Unix milliseconds；0 表示尚未离开。 }
+    RtcCallItem:
+      type: object
+      required: [call_id, conversation_id, room_name, created_by, status, created_at, started_at, ended_at, ended_reason, max_participants, participants]
+      properties:
+        call_id: { type: integer, format: int64 }
+        conversation_id: { type: integer, format: int64 }
+        room_name: { type: string }
+        created_by: { type: integer, format: int64 }
+        status: { type: string, enum: [starting, active, ended, failed] }
+        created_at: { type: integer, format: int64 }
+        started_at: { type: integer, format: int64 }
+        ended_at: { type: integer, format: int64 }
+        ended_reason: { type: string }
+        max_participants: { type: integer, format: int32 }
+        participants:
+          type: array
+          items: { $ref: '#/components/schemas/RtcParticipantItem' }
+    RtcCallResponse:
+      type: object
+      required: [call]
+      properties:
+        call: { $ref: '#/components/schemas/RtcCallItem' }
+    RtcCallResponseEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelopeBase'
+        - type: object
+          required: [body]
+          properties:
+            body: { $ref: '#/components/schemas/RtcCallResponse' }
+    RtcJoinCallResponse:
+      type: object
+      required: [call_id, participant_id, livekit_url, room_name, token, expires_at]
+      properties:
+        call_id: { type: integer, format: int64 }
+        participant_id: { type: integer, format: int64 }
+        livekit_url: { type: string, format: uri, description: 客户端连接 LiveKit 的公开信令 URL（生产使用 wss://）。 }
+        room_name: { type: string }
+        token: { type: string, description: 短期 LiveKit RoomJoin Token，仅用于该房间；不要落日志或测试报告。 }
+        expires_at: { type: integer, format: int64, description: Unix milliseconds。 }
+    RtcJoinCallResponseEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelopeBase'
+        - type: object
+          required: [body]
+          properties:
+            body: { $ref: '#/components/schemas/RtcJoinCallResponse' }
+    RtcLeaveCallResponse:
+      type: object
+      required: [call_id, participant_id, left_at]
+      properties:
+        call_id: { type: integer, format: int64 }
+        participant_id: { type: integer, format: int64 }
+        left_at: { type: integer, format: int64, description: Unix milliseconds。 }
+    RtcLeaveCallResponseEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelopeBase'
+        - type: object
+          required: [body]
+          properties:
+            body: { $ref: '#/components/schemas/RtcLeaveCallResponse' }
+    RtcEndCallResponse:
+      type: object
+      required: [call_id, status, ended_at, ended_reason]
+      properties:
+        call_id: { type: integer, format: int64 }
+        status: { type: string, enum: [ended] }
+        ended_at: { type: integer, format: int64, description: Unix milliseconds。 }
+        ended_reason: { type: string }
+    RtcEndCallResponseEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelopeBase'
+        - type: object
+          required: [body]
+          properties:
+            body: { $ref: '#/components/schemas/RtcEndCallResponse' }
+    RtcWebhookResponse:
+      type: object
+      required: [received]
+      properties:
+        received: { type: boolean }
+    RtcWebhookResponseEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelopeBase'
+        - type: object
+          required: [body]
+          properties:
+            body: { $ref: '#/components/schemas/RtcWebhookResponse' }

@@ -31,9 +31,9 @@ AIM_BACKUP_DIR="${AIM_BACKUP_DIR:-/var/backups/aim}"
 # 视为“需要 root 写权限”的子命令。
 NEED_ROOT_CMDS=(init up down restart backup rollback config)
 # 部署必须存在的服务配置。
-REQUIRED_CONFIG_FILES=(auth.yaml logic.yaml core.yaml gateway-api.yaml attachment.yaml data_parsing.yaml search.yaml seaweed-s3.json)
+REQUIRED_CONFIG_FILES=(auth.yaml logic.yaml core.yaml gateway-api.yaml attachment.yaml data_parsing.yaml search.yaml rtc.yaml livekit.yaml seaweed-s3.json)
 # 一键迁移服务（按顺序跑，依赖图来自 deploy/compose/base.yaml）。
-INIT_SERVICES=(auth-migrate logic-migrate attachment-migrate search-migrate rocketmq-init seaweed-bucket-init)
+INIT_SERVICES=(auth-migrate logic-migrate attachment-migrate search-migrate rtc-migrate rocketmq-init seaweed-bucket-init)
 
 # === 输出样式 ================================================================
 
@@ -581,6 +581,39 @@ ask_jwt() {
   yaml_set_field_in_dir AccessSecret "$secret"
   ok "JWT AccessSecret 已同步至 auth.yaml + gateway-api.yaml"
 }
+ask_livekit() {
+  section "LiveKit 控制面 (LiveKit + rtc.rpc)"
+  local host key cur_secret secret old_key old_secret
+  host=$(prompt_text "LiveKit 公网信令域名 (不含 wss://)" \
+    "$(env_get_value "$AIM_ENV_FILE" AIM_LIVEKIT_HOST || echo livekit.example.com)")
+  old_key=$(env_get_value "$AIM_ENV_FILE" LIVEKIT_API_KEY || true)
+  old_secret=$(env_get_value "$AIM_ENV_FILE" LIVEKIT_API_SECRET || true)
+  key=$(prompt_text "LiveKit API Key" \
+    "$(env_get_value "$AIM_ENV_FILE" LIVEKIT_API_KEY || echo aim_livekit)")
+  cur_secret="$old_secret"
+  secret=$(prompt_secret "LiveKit API Secret" "$cur_secret")
+  env_set_value "$AIM_ENV_FILE" AIM_LIVEKIT_HOST "$host"
+  env_set_value "$AIM_ENV_FILE" LIVEKIT_API_KEY "$key"
+  env_set_value "$AIM_ENV_FILE" LIVEKIT_API_SECRET "$secret"
+  # rtc.yaml / livekit.yaml 首次部署时由占位符替换同步两者密钥。
+  replace_placeholder_in_dir "CHANGE_ME_LIVEKIT_HOST" "$host"
+  replace_placeholder_in_dir "CHANGE_ME_LIVEKIT_API_KEY" "$key"
+  replace_placeholder_in_dir "CHANGE_ME_LIVEKIT_API_SECRET" "$secret"
+  yaml_set_field_in_dir APIKey "$key"
+  yaml_set_field_in_dir APISecret "$secret"
+  yaml_set_field_in_dir api_key "$key"
+  if [[ -f "$AIM_CONFIG_DIR/livekit.yaml" && -n "$old_key" && -n "$old_secret" ]]; then
+    if [[ "$old_key" != "$key" || "$old_secret" != "$secret" ]]; then
+      local old_key_re key_re secret_re
+      old_key_re=$(printf '%s' "$old_key" | sed 's/[][\\.^$*+?(){}|]/\\&/g')
+      key_re=$(printf '%s' "$key" | sed 's/[\\&|]/\\&/g')
+      secret_re=$(printf '%s' "$secret" | sed 's/[\\&|]/\\&/g')
+      sed -i -E "s|^  ${old_key_re}: .*|  ${key_re}: ${secret_re}|" "$AIM_CONFIG_DIR/livekit.yaml"
+    fi
+  fi
+  ok "LiveKit 域名与 API Key/Secret 已写入 env + rtc.yaml + livekit.yaml"
+}
+
 
 # --- 主流程 ----------------------------------------------------------------
 
@@ -630,6 +663,7 @@ cmd_config() {
   ask_files_domain
   ask_grafana
   ask_jwt
+  ask_livekit
 
   # 4) 收尾
   section "config: 完成"
@@ -760,13 +794,14 @@ AIM 生产部署自动化。
                           拷贝到 \$AIM_ENV_FILE 与 \$AIM_CONFIG_DIR。
                           不会覆盖已有内容；如需重建请设置 AIM_INIT_FORCE=1。
   config [--auto]         交互式填写 \$AIM_ENV_FILE 与 \$AIM_CONFIG_DIR 中所有 CHANGE_ME。
-                          8 个分组：PostgreSQL / 节点 / etcd 集群 / etcd 鉴权 / SeaweedFS /
-                          附件域名 / Grafana / JWT。密码类字段回车自动生成。
+                          9 个分组：PostgreSQL / 节点 / etcd 集群 / etcd 鉴权 / SeaweedFS /
+                          附件域名 / Grafana / JWT / LiveKit。密码类字段回车自动生成。
                           --auto: 跳过询问(密钥自动生成, 域名仍需填写)。
                           --no-backup: 不创建 before-config 快照。
                           会先备份 /etc/aim，再写入，最后跑 preflight。
   migrate [svc...]        跑 init 服务（默认全跑：auth-migrate logic-migrate
-                          rocketmq-init seaweed-bucket-init）。可指定单个服务。
+                          attachment-migrate search-migrate rtc-migrate rocketmq-init
+                          seaweed-bucket-init）。可指定单个服务。
   up [compose-args...]    流程：preflight -> 备份当前 /etc/aim -> migrate
                                 -> docker compose up -d --build [args...]
   down [compose-args...]  流程：备份当前 /etc/aim -> docker compose down [args...]

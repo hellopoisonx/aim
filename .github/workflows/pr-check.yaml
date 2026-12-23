@@ -175,6 +175,9 @@ jobs:
           - name: gormdb pool
             database: aim_test
             packages: ./app/shared/gormdb/...
+          - name: rtc DAO
+            database: aim_rtc
+            packages: ./app/rtc/rpc/model/dao/...
     services:
       postgres:
         # 与部署版本对齐 (deploy/compose/base.yaml), 免得 SQL 特性只在 CI 之外生效
@@ -202,6 +205,7 @@ jobs:
       - name: Run ${{ matrix.name }} suite
         env:
           AIM_TEST_POSTGRES_DSN: postgres://aim:aim@localhost:5432/${{ matrix.database }}?sslmode=disable
+          AIM_TEST_RTC_POSTGRES_DSN: postgres://aim:aim@localhost:5432/${{ matrix.database }}?sslmode=disable
         run: |
           go test -count=1 -p 1 -v ${{ matrix.packages }} 2>&1 | tee integration.log
           # DSN 写错时套件又会退回 skip, 日志里看不出任何变化, 所以显式断言

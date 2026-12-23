@@ -33,9 +33,11 @@ type Config struct {
 	rest.RestConf
 	// search RPC exposes reference-only UnifiedSearch.
 	SearchRpc zrpc.RpcClientConf
-	AuthRpc   zrpc.RpcClientConf
-	LogicRpc  zrpc.RpcClientConf
-	Auth      struct {
+	// rtc RPC owns LiveKit call lifecycle and membership authorization.
+	RtcRpc   zrpc.RpcClientConf
+	AuthRpc  zrpc.RpcClientConf
+	LogicRpc zrpc.RpcClientConf
+	Auth     struct {
 		AccessSecret string
 	}
 	WebSocket struct {

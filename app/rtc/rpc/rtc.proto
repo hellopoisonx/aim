@@ -1,0 +1,104 @@
+syntax = "proto3";
+
+package rtc;
+
+option go_package = "./pb";
+
+// RtcService owns LiveKit call lifecycle and membership authorization for AIM.
+service RtcService {
+  rpc StartCall(StartCallReq) returns (CallResp);
+  rpc GetCurrentCall(GetCurrentCallReq) returns (CallResp);
+  rpc JoinCall(JoinCallReq) returns (JoinCallResp);
+  rpc LeaveCall(LeaveCallReq) returns (LeaveCallResp);
+  rpc EndCall(EndCallReq) returns (EndCallResp);
+  rpc HandleWebhook(HandleWebhookReq) returns (HandleWebhookResp);
+}
+
+message RtcParticipant {
+  int64 id = 1;
+  int64 user_id = 2;
+  // joining until LiveKit confirms participant_joined, then joined, then left.
+  string status = 3;
+  int64 joined_at = 4; // unix milliseconds
+  int64 left_at = 5;   // unix milliseconds
+}
+
+message RtcCall {
+  int64 id = 1;
+  int64 conversation_id = 2;
+  string room_name = 3;
+  int64 created_by = 4;
+  // starting / active / ended / failed
+  string status = 5;
+  int64 created_at = 6; // unix milliseconds
+  int64 started_at = 7; // unix milliseconds
+  int64 ended_at = 8;   // unix milliseconds
+  string ended_reason = 9;
+  int32 max_participants = 10;
+  repeated RtcParticipant participants = 11;
+}
+
+message StartCallReq {
+  int64 conversation_id = 1;
+  int64 user_id = 2;
+}
+
+message CallResp {
+  RtcCall call = 1;
+}
+
+message GetCurrentCallReq {
+  int64 conversation_id = 1;
+  int64 user_id = 2;
+}
+
+message JoinCallReq {
+  int64 call_id = 1;
+  int64 user_id = 2;
+  string device_id = 3;
+}
+
+message JoinCallResp {
+  int64 call_id = 1;
+  int64 participant_id = 2;
+  string livekit_url = 3;
+  string room_name = 4;
+  string token = 5;
+  int64 expires_at = 6; // unix milliseconds
+}
+
+message LeaveCallReq {
+  int64 call_id = 1;
+  int64 user_id = 2;
+  int64 participant_id = 3;
+}
+
+message LeaveCallResp {
+  int64 call_id = 1;
+  int64 participant_id = 2;
+  int64 left_at = 3; // unix milliseconds
+}
+
+message EndCallReq {
+  int64 call_id = 1;
+  int64 user_id = 2;
+}
+
+message EndCallResp {
+  int64 call_id = 1;
+  string status = 2;
+  int64 ended_at = 3; // unix milliseconds
+  string ended_reason = 4;
+}
+
+message HandleWebhookReq {
+  // Raw request body and Authorization header are verified together by LiveKit's webhook library.
+  bytes raw_body = 1;
+  string authorization = 2;
+}
+
+message HandleWebhookResp {
+  string event_id = 1;
+  string event_type = 2;
+  bool duplicate = 3;
+}
