@@ -25,6 +25,8 @@ description: aim 的网关域。对应 `gateway` 模块。
 
 ## 最近变更
 
+- 2026-12-23: 好友在线快照 `GET /api/presence/friends` 的 `PresenceItem.updated_at` 改为快照生成时的服务端毫秒时间戳（原为 0），供前端与 `PUSH_PRESENCE` 按时间戳合并，忽略乱序旧事件。
+
 - 2026-12-23: 修复 Gateway WebSocket 读上限：`WebSocket.MaxMsgSize` 默认值及本地/生产示例、Bot SDK testdata 配置从 `1024` 提升为 `32768` 字节（与 `ReadLimit` 对齐），避免 1200+ 字符消息触发 `websocket: message too big` 而卡在发送中；同步配置测试与 `docs/ws.md`。
 - 2026-12-22: 写帧并帧与异步扇出。`ws.proto` 新增 `FRAME_TYPE_FRAME_BATCH (111)` + `FrameBatch{ repeated WsFrame frames = 1 }`：客户端在 `/ws` 握手声明子协议 `aim.batch` 且网关回选（`WebSocket.FrameBatch.{Enabled,MaxFrames=64,MaxBytes=24576}`）时，`writerLoop` 把 `writeCh` 里已就绪的帧机会性合并为单个 WebSocket 消息（非阻塞 drain，无人为延迟，单帧仍走原路径）；信封 `seq=0` 无 `trace_id`，内层帧各自分配 `seq`/`trace_id` 并逐条进 pending/ACK。写路径由「逐连接入队并等待写完成」改为「整批入队 → 各连接 writer 并行写 → `GatewayServer.Await` 统一等待」，新增 `EnqueueLocal`/`EnqueueLocalMembers`/`EnqueueLocalCursor` + `PendingWrites`（`PushConsumer` 一批事件全部入队后按 `PushFlushTimeoutMs`（默认 50ms）等待，超时仍在写的帧留给 writer）；`Manager.GetByUserIDs` 单次扫描取成员连接，`ReplayStore` 改 32 分片锁；`ws.write_frame` span 移到 writerLoop 写点并加 `ws.batch_size`/`ws.frame_seq`。进程内 200 成员扇出基准：22k 帧/s（旧）→ 200k（并行写）→ 276k（pipeline+并帧）。详见 `references/ws-internals.md` §并帧写帧份额。
 - 2026-12-21: `Manager.RecordFocus` 在原有 `aim:focus:{user_id}:{device_id}` 之外维护会话关注索引 `aim:conv_focus:{conversation_id}`（ZSET，member=`{user_id}:{device_id}`，score=过期毫秒，key TTL=`FocusTTL`）：上报新会话时 `ZADD` 新索引并 `ZREM` 旧会话索引，离开（`conversation_id=0`）/`Unregister`/切会话时清理旧条目；供 core 按活跃关注设备数决定群聊写扩散还是游标推送。失败仍只 `logc.Alert`。详见 `references/ws-internals.md` §RecordFocus、`references/detail.md` §关注会话。

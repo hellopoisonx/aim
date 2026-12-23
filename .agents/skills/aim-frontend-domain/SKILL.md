@@ -66,6 +66,8 @@ bun run test     # vitest
 
 ## 最近变更
 
+- 2026-12-23: 修复多端在线状态乱序抖动：`lib/presence.ts` 统一按 `updated_at` 合并 WS `PUSH_PRESENCE` 与 `GET /api/presence/friends` 快照，旧事件不再覆盖新状态；快照请求保留请求开始时间作为无时间戳条目的回退，避免在途快照覆盖期间到达的推送。
+
 - 2026-12-23: 接入前端音视频通话页面：新增 `CallDialog` 与 `livekit-client`，支持发起/加入、本地/远端媒体、静音/摄像头切换、离开与发起者结束（二次确认），解除弹窗/切换会话/卸载时自动离开并清理房间；补充 RTC API 封装与 `created_by` 精确解析。
 
 - 2026-12-23: 修复非会话页误发已读回执：`App.tsx` 新增 `activeNavRef`，`PUSH_MESSAGE` 自动已读与 `activeConvId` 自动已读 effect 仅在 `activeNav === "chat"` 时推进；进入通讯录后在线不关注设备不再发送 `READ_RECEIPT`，未读徽标与群已读人数保持正确。

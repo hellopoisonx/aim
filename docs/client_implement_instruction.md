@@ -365,7 +365,7 @@ GET /api/conversations/timeline/:conversation_id
 GET /api/presence/friends
 ```
 
-返回好友在线状态的初始快照，WS 连接/重连后先调此接口填充状态，后续由 WS 实时更新。
+返回好友在线状态的初始快照，WS 连接/重连后先调此接口填充状态，后续由 WS 实时更新。每项 `updated_at` 是快照生成时的服务端毫秒时间戳；客户端必须按 `updated_at` 丢弃比本地状态更旧的 `FRAME_TYPE_PUSH_PRESENCE`，防止异步乱序事件把已离线状态覆盖回在线。
 
 ### 3.5 好友标签管理
 
@@ -881,6 +881,7 @@ message SenderInfo {
 - 任一设备在线 → 该用户标记为 `online`
 - 设备 A 心跳正常、设备 B 断线 → 用户仍为 `online`
 - 所有设备都离线后才标记 `offline`
+- 客户端按 `updated_at` 合并 `FRAME_TYPE_PUSH_PRESENCE` 与好友快照，忽略比本地状态更旧的事件（presence 经 RocketMQ 异步扇出可能乱序到达）
 - `FRAME_TYPE_PUSH_PRESENCE` 仅在 online↔offline 切换时推送
 - 「关注某会话 / 仅在线」是比 online/offline 更细的一层，按 **`device_id`** 维度记录（见 §10.4）：同一用户桌面端和手机端可以各自关注不同会话
 
@@ -1036,7 +1037,7 @@ gateway 会记录 `LastAckedSeq`，并在当前连接生命周期内维护短 TT
 不进入 pending：
 
 - `FRAME_TYPE_PUSH_TYPING`：瞬时 UI 信号，按 4s 左右超时自动清除，不重放。
-- `FRAME_TYPE_PUSH_PRESENCE`：重连后直接拉 `GET /api/presence/friends` 快照覆盖本地状态。
+- `FRAME_TYPE_PUSH_PRESENCE`：重连后拉 `GET /api/presence/friends` 快照，并按 `updated_at` 与服务端推送合并（旧时间戳不覆盖新状态）。
 - `FRAME_TYPE_RECONNECT`、`FRAME_TYPE_TOKEN_EXPIRED`：连接控制帧，由连接状态机、close code、token refresh 处理，重放没有意义。
 - `FRAME_TYPE_SERVER_ACK`：只确认客户端上行帧，不进入服务端推送 pending；发送消息的本地 pending 由 `client_msg_id`、重试和 history 兜底。
 

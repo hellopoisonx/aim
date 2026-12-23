@@ -188,6 +188,7 @@ func TestGetFriendsPresenceMapsConnectionCountToStatus(t *testing.T) {
 	require.EqualValues(t, 10, resp.Presences[0].UserId)
 	require.Equal(t, "user-10", resp.Presences[0].Name)
 	require.Equal(t, "user-11", resp.Presences[1].Name)
+	require.NotZero(t, resp.Presences[0].UpdatedAt, "snapshot carries ordering timestamp")
 }
 
 func TestGetFriendsPresenceWithoutRedisReturnsEmptySlice(t *testing.T) {

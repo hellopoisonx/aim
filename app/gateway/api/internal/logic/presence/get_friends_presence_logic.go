@@ -6,6 +6,7 @@ package presence
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/authctx"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/svc"
@@ -73,6 +74,10 @@ func (l *GetFriendsPresenceLogic) GetFriendsPresence() (resp *types.GetFriendsPr
 		return &types.GetFriendsPresenceResponse{Presences: []types.PresenceItem{}}, nil
 	}
 
+	// Snapshot timestamp: pushes published after this instant remain newer and
+	// must win over this response on the client, even if they arrive later.
+	updatedAt := time.Now().UnixMilli()
+
 	presences := make([]types.PresenceItem, 0, len(friendIDs))
 	for i, fid := range friendIDs {
 		count, _ := cmds[i].Result()
@@ -81,8 +86,9 @@ func (l *GetFriendsPresenceLogic) GetFriendsPresence() (resp *types.GetFriendsPr
 			status = "online"
 		}
 		presences = append(presences, types.PresenceItem{
-			UserId: fid,
-			Status: status,
+			UserId:    fid,
+			Status:    status,
+			UpdatedAt: updatedAt,
 		})
 	}
 

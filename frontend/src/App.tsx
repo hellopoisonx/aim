@@ -63,6 +63,12 @@ import type {
   UserInfo,
 } from "@/lib/types"
 import {
+  EMPTY_PRESENCE_STATE,
+  applyPresencePush,
+  applyPresenceSnapshot,
+  type PresenceState,
+} from "@/lib/presence"
+import {
   cn,
   compareId,
   formatTimestamp,
@@ -165,6 +171,12 @@ export function App() {
   const [applications, setApplications] = useState<FriendshipItem[]>([])
   const [friendTags, setFriendTags] = useState<FriendTagItem[]>([])
   const [presenceMap, setPresenceMap] = useState<Record<EntityId, string>>({})
+  const presenceStateRef = useRef<PresenceState>(EMPTY_PRESENCE_STATE)
+  const commitPresenceState = useCallback((next: PresenceState) => {
+    if (next === presenceStateRef.current) return
+    presenceStateRef.current = next
+    setPresenceMap({ ...next.statuses })
+  }, [])
   const [typingByConv, setTypingByConv] = useState<Record<EntityId, EntityId[]>>({})
   const [notifications, setNotifications] = useState<SystemNotificationItem[]>(
     []
@@ -262,6 +274,7 @@ export function App() {
 
   const refreshContactsData = useCallback(async () => {
     if (!getSession()) return
+    const startedAt = Date.now()
     const [friendsRes, appsRes, tagsRes, presenceRes] =
       await Promise.allSettled([
         aimApi.listFriends(),
@@ -273,13 +286,15 @@ export function App() {
     if (appsRes.status === "fulfilled") setApplications(appsRes.value)
     if (tagsRes.status === "fulfilled") setFriendTags(tagsRes.value)
     if (presenceRes.status === "fulfilled") {
-      const nextPresence: Record<EntityId, string> = {}
-      for (const item of presenceRes.value) {
-        nextPresence[item.user_id] = item.status
-      }
-      setPresenceMap(nextPresence)
+      commitPresenceState(
+        applyPresenceSnapshot(
+          presenceStateRef.current,
+          presenceRes.value,
+          startedAt
+        )
+      )
     }
-  }, [])
+  }, [commitPresenceState])
   const advanceTimelineCursor = useCallback(
     (conversationId: EntityId, cursor: number) => {
       if (!Number.isFinite(cursor) || cursor <= 0) return
@@ -580,10 +595,7 @@ export function App() {
     }
 
     function handlePushPresence(payload: PushPresencePayload) {
-      setPresenceMap((prev) => ({
-        ...prev,
-        [payload.user_id]: payload.status,
-      }))
+      commitPresenceState(applyPresencePush(presenceStateRef.current, payload))
     }
 
     function handlePushTyping(payload: PushTypingPayload) {
@@ -672,6 +684,7 @@ export function App() {
     refreshContactsData,
     syncFullWorkspace,
     pullTimeline,
+    commitPresenceState,
   ])
 
   useEffect(() => {
