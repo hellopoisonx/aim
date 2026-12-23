@@ -9,6 +9,7 @@ import (
 	"github.com/hellopoisonx/aim/app/core/rpc/internal/cache"
 	"github.com/hellopoisonx/aim/app/core/rpc/internal/svc"
 	logicpb "github.com/hellopoisonx/aim/app/logic/rpc/pb"
+	sharedcache "github.com/hellopoisonx/aim/app/shared/cache"
 	sharedconversation "github.com/hellopoisonx/aim/app/shared/conversation"
 
 	"github.com/zeromicro/go-zero/core/logc"
@@ -23,14 +24,34 @@ func ConversationRecipients(ctx context.Context, svcCtx *svc.ServiceContext, con
 		return nil, "", nil
 	}
 
-	resp, err := svcCtx.LogicConversationClient.GetConversationMembers(ctx, &logicpb.GetConversationMembersReq{
-		ConversationId: conversationID,
-	})
-	if err != nil {
-		return nil, "", fmt.Errorf("GetConversationMembers conv %d: %w", conversationID, err)
+	fetch := func() (cache.ConversationRecipients, error) {
+		resp, err := svcCtx.LogicConversationClient.GetConversationMembers(ctx, &logicpb.GetConversationMembersReq{
+			ConversationId: conversationID,
+		})
+		if err != nil {
+			return cache.ConversationRecipients{}, fmt.Errorf("GetConversationMembers conv %d: %w", conversationID, err)
+		}
+
+		return cache.ConversationRecipients{
+			MemberIDs:        PositiveUniqueIDs(resp.GetMemberIds()),
+			ConversationType: resp.GetConversationType(),
+		}, nil
 	}
 
-	return PositiveUniqueIDs(resp.GetMemberIds()), resp.GetConversationType(), nil
+	if svcCtx.ConversationRecipientsCache == nil {
+		recipients, err := fetch()
+		if err != nil {
+			return nil, "", err
+		}
+		return recipients.MemberIDs, recipients.ConversationType, nil
+	}
+
+	recipients, err := svcCtx.ConversationRecipientsCache.Take(ctx, sharedcache.ConversationRecipientsKey(conversationID), fetch)
+	if err != nil {
+		return nil, "", err
+	}
+
+	return recipients.MemberIDs, recipients.ConversationType, nil
 }
 
 // ToMemberNodes calls p once per (member, gateway node), skipping fromUserID and

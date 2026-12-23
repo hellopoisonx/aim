@@ -15,18 +15,21 @@ const (
 	prefixFocus             = "aim:focus"
 	prefixConversationFocus = "aim:conv_focus"
 	prefixSearch            = "search"
+	prefixSender            = "sender"
 )
 
 const (
-	NameConversation        = "conv"
-	NameConversationMembers = "conv_members"
-	NameUser                = "user"
-	NameFriendship          = "friendship"
-	NameUserType            = "user_type"
-	NameBotToken            = "bot_token"
-	NamePresence            = "presence"
-	NameWsReplay            = "ws_replay"
-	NameSearchResults       = "search_results"
+	NameConversation           = "conv"
+	NameConversationMembers    = "conv_members"
+	NameUser                   = "user"
+	NameFriendship             = "friendship"
+	NameUserType               = "user_type"
+	NameBotToken               = "bot_token"
+	NamePresence               = "presence"
+	NameWsReplay               = "ws_replay"
+	NameSearchResults          = "search_results"
+	NameConversationRecipients = "conv_recipients"
+	NameSenderInfo             = "sender_info"
 )
 
 // ConversationKey is the Redis/L1 key of a conversation row.
@@ -37,6 +40,17 @@ func ConversationKey(conversationID int64) string {
 // ConversationMembersKey is the Redis/L1 key of a conversation's member list.
 func ConversationMembersKey(conversationID int64) string {
 	return fmt.Sprintf("%s:members:%d", prefixConversation, conversationID)
+}
+
+// ConversationRecipientsKey is the Redis/L1 key of core's cached
+// conversation recipients (member ids and conversation type).
+func ConversationRecipientsKey(conversationID int64) string {
+	return fmt.Sprintf("%s:recipients:%d", prefixConversation, conversationID)
+}
+
+// SenderInfoKey is the Redis/L1 key of core's cached sender block.
+func SenderInfoKey(userID int64) string {
+	return fmt.Sprintf("%s:%d", prefixSender, userID)
 }
 
 // UserKey is the Redis/L1 key of a user profile.

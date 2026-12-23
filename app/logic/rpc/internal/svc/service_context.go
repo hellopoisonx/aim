@@ -158,6 +158,7 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		service.WithUserTypeCache(svcCtx.UserTypeCache),
 		service.WithUserInfoSearchTxRunner(userInfoSearchTxRunner{svc: svcCtx}),
 		service.WithUserInfoIDGenerator(idGen),
+		service.WithSenderInfoCacheInvalidator(svcCtx.CacheManager),
 	)
 	svcCtx.BotService = service.NewBotService(store, store,
 		service.WithBotTokenCache(svcCtx.BotTokenCache),
@@ -185,6 +186,7 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	initTimelineCache(svcCtx, c)
 
 	convOpts = append(convOpts, service.WithConversationCaches(svcCtx.ConvCache, svcCtx.ConvMembersCache))
+	convOpts = append(convOpts, service.WithConversationCacheInvalidator(svcCtx.CacheManager))
 	convOpts = append(convOpts, service.WithTimelineCache(svcCtx.TimelineCache))
 	svcCtx.ConversationService = service.NewConversationService(
 		store, authz, idGen,

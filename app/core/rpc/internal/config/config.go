@@ -9,6 +9,9 @@ import (
 
 type Config struct {
 	zrpc.RpcServerConf
+	// Cache controls core's short-lived conversation recipient and sender info
+	// caches. Invalidation is broadcast through Cache.InvalidateStream.
+	Cache                   CacheConf             `json:",optional"`
 	PushProducerConf        rocketmq.ProducerConf `json:",optional"`
 	DeliveryConsumerConf    rocketmq.ConsumerConf `json:",optional"`
 	PresenceConsumerConf    rocketmq.ConsumerConf `json:",optional"`
@@ -61,4 +64,14 @@ type GatewayNodeTarget struct {
 
 type PresenceConf struct {
 	TTLSeconds int `json:",default=30"`
+}
+
+// CacheConf bounds core's two-level RPC result caches.
+type CacheConf struct {
+	InvalidateStream       string `json:",optional"`
+	L1Capacity             int    `json:",default=2000"`
+	RecipientsL1TTLSeconds int    `json:",default=5"`
+	RecipientsL2TTLSeconds int    `json:",default=30"`
+	SenderInfoL1TTLSeconds int    `json:",default=60"`
+	SenderInfoL2TTLSeconds int    `json:",default=300"`
 }

@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	attachmentpb "github.com/hellopoisonx/aim/app/attachment/rpc/pb"
 	"github.com/hellopoisonx/aim/app/core/rpc/internal/cache"
 	"github.com/hellopoisonx/aim/app/core/rpc/internal/config"
 	"github.com/hellopoisonx/aim/app/core/rpc/internal/rpc"
 	logicpb "github.com/hellopoisonx/aim/app/logic/rpc/pb"
+	sharedcache "github.com/hellopoisonx/aim/app/shared/cache"
 	"github.com/hellopoisonx/aim/app/shared/events"
 	"github.com/hellopoisonx/aim/app/shared/rocketmq"
 	sharedrpc "github.com/hellopoisonx/aim/app/shared/rpc"
@@ -37,6 +39,10 @@ type ServiceContext struct {
 	PresenceStore    cache.PresenceDirectory
 	FocusDirectory   cache.FocusDirectory
 	AttachmentClient attachmentpb.AttachmentServiceClient
+	// CacheManager owns core's L1 caches and the shared invalidation loop.
+	CacheManager                *sharedcache.CacheManager
+	ConversationRecipientsCache *sharedcache.TypedCache[cache.ConversationRecipients]
+	SenderInfoCache             *sharedcache.TypedCache[cache.SenderInfo]
 }
 
 // StartPushProducer connects the push producer. The RPC server starts
@@ -51,6 +57,10 @@ func (s *ServiceContext) StartPushProducer() {
 
 func (s *ServiceContext) Close() {
 	rocketmq.StopProducer(context.Background(), s.PushProducer, "rocketmq push producer")
+
+	if s.CacheManager != nil {
+		s.CacheManager.Close()
+	}
 
 	if s.RedisClient != nil {
 		if err := s.RedisClient.Close(); err != nil {
@@ -76,6 +86,13 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	} else {
 		logc.Infof(context.Background(), "Redis connected at %s", c.CacheRedis.Addr)
 	}
+
+	svcCtx := &ServiceContext{
+		Config:      c,
+		RedisClient: redisClient,
+	}
+
+	initCaches(svcCtx, c)
 
 	sf, err := snowflake.NewSnowflake(c.SnowflakeMachineID)
 	logc.Must(err)
@@ -151,18 +168,56 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		gatewayDirectory = rpc.NewGatewayDirectory(c.GatewayNodeRegistry, router)
 	}
 
-	return &ServiceContext{
-		Config:                  c,
-		RedisClient:             redisClient,
-		Snowflake:               sf,
-		PushProducer:            pushProducer,
-		LogicConversationClient: logicConversationClient,
-		LogicFriendshipClient:   logicFriendshipClient,
-		LogicUserClient:         logicUserClient,
-		GatewayClient:           gatewayClient,
-		GatewayDirectory:        gatewayDirectory,
-		PresenceStore:           presenceStore,
-		FocusDirectory:          focusDirectory,
-		AttachmentClient:        attachmentClient,
+	svcCtx.Snowflake = sf
+	svcCtx.PushProducer = pushProducer
+	svcCtx.LogicConversationClient = logicConversationClient
+	svcCtx.LogicFriendshipClient = logicFriendshipClient
+	svcCtx.LogicUserClient = logicUserClient
+	svcCtx.GatewayClient = gatewayClient
+	svcCtx.GatewayDirectory = gatewayDirectory
+	svcCtx.PresenceStore = presenceStore
+	svcCtx.FocusDirectory = focusDirectory
+	svcCtx.AttachmentClient = attachmentClient
+
+	return svcCtx
+}
+
+func initCaches(svcCtx *ServiceContext, c config.Config) {
+	if svcCtx == nil || svcCtx.RedisClient == nil {
+		return
 	}
+
+	conf := c.Cache
+	if conf.L1Capacity <= 0 {
+		conf.L1Capacity = 2000
+	}
+	if conf.RecipientsL1TTLSeconds <= 0 {
+		conf.RecipientsL1TTLSeconds = 5
+	}
+	if conf.RecipientsL2TTLSeconds <= 0 {
+		conf.RecipientsL2TTLSeconds = 30
+	}
+	if conf.SenderInfoL1TTLSeconds <= 0 {
+		conf.SenderInfoL1TTLSeconds = 60
+	}
+	if conf.SenderInfoL2TTLSeconds <= 0 {
+		conf.SenderInfoL2TTLSeconds = 300
+	}
+
+	manager := sharedcache.NewCacheManager(svcCtx.RedisClient, conf.InvalidateStream)
+	svcCtx.CacheManager = manager
+	svcCtx.ConversationRecipientsCache = sharedcache.MustTyped[cache.ConversationRecipients](
+		manager,
+		sharedcache.NameConversationRecipients,
+		time.Duration(conf.RecipientsL1TTLSeconds)*time.Second,
+		time.Duration(conf.RecipientsL2TTLSeconds)*time.Second,
+		conf.L1Capacity,
+	)
+	svcCtx.SenderInfoCache = sharedcache.MustTyped[cache.SenderInfo](
+		manager,
+		sharedcache.NameSenderInfo,
+		time.Duration(conf.SenderInfoL1TTLSeconds)*time.Second,
+		time.Duration(conf.SenderInfoL2TTLSeconds)*time.Second,
+		conf.L1Capacity,
+	)
 }

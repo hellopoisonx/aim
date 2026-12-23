@@ -82,6 +82,31 @@ func TestTypedCacheDelInvalidatesRemoteL1ViaStream(t *testing.T) {
 	}, 2*time.Second, 20*time.Millisecond)
 }
 
+func TestCacheManagerInvalidateClearsRedisAndRemoteL1(t *testing.T) {
+	mr, rds := newTestRedis(t)
+	defer mr.Close()
+
+	stream := fmt.Sprintf("test:cache:invalidate:%d", time.Now().UnixNano())
+	managerA := NewCacheManager(rds, stream)
+	defer managerA.Close()
+	managerB := NewCacheManager(rds, stream)
+	defer managerB.Close()
+
+	cacheB := MustTyped[string](managerB, "test_invalidate", time.Minute, time.Minute, 10)
+	ctx := context.Background()
+
+	require.NoError(t, cacheB.Set(ctx, "k", "value"))
+	_, ok := cacheB.l1.Get("k")
+	require.True(t, ok)
+
+	require.NoError(t, managerA.Invalidate(ctx, "test_invalidate", "k"))
+	require.Eventually(t, func() bool {
+		_, ok := cacheB.l1.Get("k")
+		return !ok
+	}, 2*time.Second, 20*time.Millisecond)
+	require.ErrorIs(t, rds.Get(ctx, "k").Err(), redis.Nil)
+}
+
 func TestInvalidationLoopAdvancesPastMalformedEntries(t *testing.T) {
 	mr, rds := newTestRedis(t)
 	defer mr.Close()
@@ -118,6 +143,8 @@ func TestConfigWithDefaults(t *testing.T) {
 func TestKeyBuildersSharePrefixAndArgumentNaming(t *testing.T) {
 	require.Equal(t, "conv:7", ConversationKey(7))
 	require.Equal(t, "conv:members:7", ConversationMembersKey(7))
+	require.Equal(t, "conv:recipients:7", ConversationRecipientsKey(7))
+	require.Equal(t, "sender:7", SenderInfoKey(7))
 	require.Equal(t, "user:7", UserKey(7))
 	require.Equal(t, "user:type:7", UserTypeKey(7))
 	require.Equal(t, "user:email:a@b.c", UserEmailKey(" A@B.C "))

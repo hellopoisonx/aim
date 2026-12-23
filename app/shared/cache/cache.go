@@ -257,6 +257,39 @@ func (c *TypedCache[T]) Del(ctx context.Context, keys ...string) error {
 	return errors.Join(errs...)
 }
 
+// Invalidate removes keys from Redis and broadcasts their deletion to every
+// process's L1 cache. It is used by services that invalidate a cache owned by
+// another service without instantiating that cache locally.
+func (m *CacheManager) Invalidate(ctx context.Context, cacheName string, keys ...string) error {
+	if m == nil || cacheName == "" || len(keys) == 0 {
+		return nil
+	}
+
+	filtered := make([]string, 0, len(keys))
+	for _, key := range keys {
+		if key != "" {
+			filtered = append(filtered, key)
+		}
+	}
+	if len(filtered) == 0 {
+		return nil
+	}
+
+	m.deleteLocal(cacheName, filtered)
+
+	var errs []error
+	if m.rds != nil {
+		if err := m.rds.Del(ctx, filtered...).Err(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if err := m.publishInvalidation(ctx, cacheName, filtered); err != nil {
+		errs = append(errs, err)
+	}
+
+	return errors.Join(errs...)
+}
+
 func (m *CacheManager) deleteLocal(cacheName string, keys []string) {
 	if m == nil || cacheName == "" || len(keys) == 0 {
 		return

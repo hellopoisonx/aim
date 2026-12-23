@@ -58,11 +58,12 @@ type UserInfoSearchTxRunner interface {
 
 // UserInfoService handles user profile operations.
 type UserInfoService struct {
-	store         UserInfoStore
-	userCache     *sharedcache.TypedCache[orm.UserInfo]
-	userTypeCache *sharedcache.TypedCache[string]
-	searchTx      UserInfoSearchTxRunner
-	idGen         IDGenerator
+	store                 UserInfoStore
+	userCache             *sharedcache.TypedCache[orm.UserInfo]
+	userTypeCache         *sharedcache.TypedCache[string]
+	searchTx              UserInfoSearchTxRunner
+	idGen                 IDGenerator
+	senderInfoInvalidator CacheInvalidator
 }
 
 type UserInfoServiceOption func(*UserInfoService)
@@ -76,6 +77,14 @@ func WithUserInfoCache(cache *sharedcache.TypedCache[orm.UserInfo]) UserInfoServ
 func WithUserTypeCache(cache *sharedcache.TypedCache[string]) UserInfoServiceOption {
 	return func(s *UserInfoService) {
 		s.userTypeCache = cache
+	}
+}
+
+// WithSenderInfoCacheInvalidator clears core's cached sender block when a
+// profile changes.
+func WithSenderInfoCacheInvalidator(invalidator CacheInvalidator) UserInfoServiceOption {
+	return func(s *UserInfoService) {
+		s.senderInfoInvalidator = invalidator
 	}
 }
 
@@ -240,6 +249,9 @@ func (s UserInfoService) getUserInfoByEmailCached(ctx context.Context, email str
 }
 
 func (s UserInfoService) delUserInfoCache(ctx context.Context, info orm.UserInfo) error {
+	if s.senderInfoInvalidator != nil {
+		_ = s.senderInfoInvalidator.Invalidate(ctx, sharedcache.NameSenderInfo, sharedcache.SenderInfoKey(info.ID))
+	}
 	if s.userCache != nil {
 		if err := s.userCache.Del(ctx, sharedcache.UserKey(info.ID), sharedcache.UserEmailKey(info.Email)); err != nil {
 			return err

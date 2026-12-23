@@ -149,16 +149,23 @@ type systemMessageContent struct {
 	TargetNames []int64 `json:"target_names"`
 }
 
+// CacheInvalidator broadcasts cache deletions to every service instance that
+// shares the same invalidation stream.
+type CacheInvalidator interface {
+	Invalidate(ctx context.Context, cacheName string, keys ...string) error
+}
+
 type ConversationService struct {
-	store         ConversationStore
-	txRunner      ConversationTxRunner
-	idGen         *snowflake.Snowflake
-	eventTopic    string
-	searchTopic   string
-	convCache     *sharedcache.TypedCache[orm.Conversation]
-	membersCache  *sharedcache.TypedCache[[]orm.ConversationMember]
-	timelineCache TimelineCache
-	authz         rbac.Authorizer
+	store            ConversationStore
+	txRunner         ConversationTxRunner
+	idGen            *snowflake.Snowflake
+	eventTopic       string
+	searchTopic      string
+	convCache        *sharedcache.TypedCache[orm.Conversation]
+	membersCache     *sharedcache.TypedCache[[]orm.ConversationMember]
+	timelineCache    TimelineCache
+	authz            rbac.Authorizer
+	cacheInvalidator CacheInvalidator
 }
 
 type ConversationServiceOption func(*ConversationService)
@@ -167,6 +174,14 @@ func WithConversationCaches(convCache *sharedcache.TypedCache[orm.Conversation],
 	return func(s *ConversationService) {
 		s.convCache = convCache
 		s.membersCache = membersCache
+	}
+}
+
+// WithConversationCacheInvalidator lets a conversation mutation clear caches
+// owned by other services, such as core's conversation recipient cache.
+func WithConversationCacheInvalidator(invalidator CacheInvalidator) ConversationServiceOption {
+	return func(s *ConversationService) {
+		s.cacheInvalidator = invalidator
 	}
 }
 
@@ -481,6 +496,9 @@ func (s *ConversationService) postCommit(ctx context.Context, conversationID int
 	}
 	if s.membersCache != nil {
 		_ = s.membersCache.Del(ctx, sharedcache.ConversationMembersKey(conversationID))
+	}
+	if s.cacheInvalidator != nil {
+		_ = s.cacheInvalidator.Invalidate(ctx, sharedcache.NameConversationRecipients, sharedcache.ConversationRecipientsKey(conversationID))
 	}
 
 	dom := rbac.Domain(conversationID)
