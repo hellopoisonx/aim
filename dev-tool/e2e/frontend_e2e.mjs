@@ -52,6 +52,59 @@ function loadPlaywright() {
   }
   return createRequire(import.meta.url)("playwright")
 }
+function loadWsPackage() {
+  const candidates = [
+    process.env.WS_MODULE,
+    "/usr/lib/node_modules/@deepseek-ai/dsh/",
+    "/usr/lib/node_modules/",
+    "/usr/local/lib/node_modules/",
+  ].filter(Boolean)
+  for (const base of candidates) {
+    try {
+      const req = createRequire(base)
+      const mod = req("ws")
+      return mod.WebSocket || mod
+    } catch {
+      /* try next */
+    }
+  }
+  throw new Error("未找到 ws 模块，无法建立 focus 舰队连接")
+}
+
+function varintBytes(value) {
+  let v = BigInt(value)
+  const out = []
+  while (v > 127n) {
+    out.push(Number((v & 127n) | 128n))
+    v >>= 7n
+  }
+  out.push(Number(v))
+  return Buffer.from(out)
+}
+
+function pbFieldVarint(fieldNumber, value) {
+  return Buffer.concat([varintBytes(fieldNumber * 8), varintBytes(value)])
+}
+
+function pbFieldBytes(fieldNumber, bytes) {
+  return Buffer.concat([
+    varintBytes(fieldNumber * 8 + 2),
+    varintBytes(bytes.length),
+    bytes,
+  ])
+}
+
+// 编码 FRAME_TYPE_FOCUS_CONVERSATION(6) + FocusConversationPayload{conversation_id}
+function encodeFocusConversationFrame(seq, conversationId, timestamp = Date.now()) {
+  const payload = pbFieldVarint(1, conversationId)
+  return Buffer.concat([
+    pbFieldVarint(1, 6),
+    pbFieldVarint(2, seq),
+    pbFieldBytes(3, payload),
+    pbFieldVarint(4, timestamp),
+  ])
+}
+
 
 function parseArgs() {
   const args = process.argv.slice(2)
@@ -1081,7 +1134,16 @@ const MERMAID_SEQUENCE = `sequenceDiagram
     Note over A1,S: replay 配合：T19 丢失 ACK 后手动心跳 last_seq=0
     A1->>S: HEARTBEAT last_seq=0
     S-->>A1: 按原 seq 重放 PUSH_MESSAGE
-    A1->>A1: 按 message_id 去重，UI 仅保留 1 条`
+    A1->>A1: 按 message_id 去重，UI 仅保留 1 条
+
+    Note over A1,S: 网关写扩散路径：活跃关注设备数 < 50
+    A1->>S: 发送小群消息
+    S-->>C: PUSH_MESSAGE（完整正文）
+    Note over A1,S: 网关游标推送路径：活跃关注设备数 >= 50（T26 用 55 个 focus device）
+    A1->>S: 发送群消息
+    S-->>C: PUSH_TIMELINE_CURSOR（仅游标，无正文）
+    C->>S: GET /api/conversations/timeline/:id?after_cursor=0
+    S-->>C: 时间线正文，合并并渲染`
 
 function writeSummary(run, tracer, screenshots) {
   const passed = run.cases.filter((c) => c.status === "passed").length
@@ -1866,6 +1928,9 @@ async function main() {
     // ======================= 扩展场景（业务链路 / 边缘） =======================
     let rawB = null
     let histLastToken = ""
+    const cursorGroupName = `feCursorGroup_${suffix}`
+    let cursorA = null
+    let cursorConvId = ""
     let cUid = ""
     const groupNameBase = `feGroup_${suffix}`
     let groupName = groupNameBase
@@ -1888,6 +1953,72 @@ async function main() {
       }
       return rawB
     }
+    // 打开 N 个独立 device 的 WS 连接并上报 FOCUS_CONVERSATION，用于触发大群游标推送阈值。
+    async function openFocusFleet(ownerUser, conversationId, count = 55) {
+      const WS = loadWsPackage()
+      const sockets = []
+      const errors = []
+      const origin = new URL(opts.frontend)
+      const wsUrl = `${origin.protocol === "https:" ? "wss:" : "ws:"}//${origin.host}/ws`
+      await Promise.all(
+        Array.from({ length: count }, async (_, i) => {
+          try {
+            const deviceId = `focus-${shortId()}-${i}`
+            const res = await fetch(`${opts.frontend}api/auth/login`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                email: ownerUser.email,
+                password,
+                device_id: deviceId,
+              }),
+            })
+            const envelope = JSON.parse(await res.text())
+            if (envelope.code !== 0 || !envelope.body?.access_token) {
+              throw new Error(`focus login failed code=${envelope.code} msg=${envelope.msg}`)
+            }
+            const ws = new WS(wsUrl, {
+              headers: {
+                Authorization: `Bearer ${envelope.body.access_token}`,
+                Origin: "http://127.0.0.1:8888",
+              },
+            })
+            await new Promise((resolve, reject) => {
+              const timer = setTimeout(() => reject(new Error("focus ws open timeout")), 8000)
+              ws.once("open", () => {
+                clearTimeout(timer)
+                resolve()
+              })
+              ws.once("error", (err) => {
+                clearTimeout(timer)
+                reject(err)
+              })
+            })
+            ws.send(encodeFocusConversationFrame(i + 1, conversationId))
+            sockets.push(ws)
+          } catch (err) {
+            errors.push(err instanceof Error ? err.message : String(err))
+          }
+        })
+      )
+      // 等待网关逐连接处理 FOCUS 帧并写入 Redis 关注索引。
+      await new Promise((resolve) => setTimeout(resolve, 1200))
+      return {
+        sockets,
+        connected: sockets.length,
+        errors,
+        close: async () => {
+          for (const ws of sockets) {
+            try {
+              ws.terminate()
+            } catch {
+              /* ignore */
+            }
+          }
+        },
+      }
+    }
+
 
     // --- 用例 8：输入状态 --------------------------------------------------
     await runCase("T08", "输入状态：直接会话 typing 指示出现并自动消失", async (ctx) => {
@@ -3331,8 +3462,178 @@ async function main() {
       return "A 全部 Web 端离线后 B 显示离线；重新上线后恢复在线"
     })
 
-    // --- 用例 25：长消息边缘（超过网关 WS 帧读取上限） --------------------
-    await runCase("T25", "长消息边缘：1200+ 字符消息应完整送达", async (ctx) => {
+    // --- 用例 25：网关写扩散路径（小群，半离线成员收完整正文） ---------------
+    await runCase("T25", "网关写扩散：小群半离线成员收到完整正文 PUSH_MESSAGE 而非游标", async (ctx) => {
+      const raw = await ensureRawB()
+      await raw.setAutoAck(true)
+      await tracer.step(ctx, {
+        client: "A-CURSOR",
+        step: "A 通过 UI 创建新群（B 勾选、C 手动用户 ID），B/C 同步后 C 留在通讯录半离线",
+        request_summary: { group: cursorGroupName },
+      }, async () => {
+        cursorA = await spawnClient("A-CURSOR", userA)
+        await cursorA.openChatNav()
+        await cursorA.page.locator('button[title="新建单聊/群聊"]').click()
+        const dialog = cursorA.page.getByRole("dialog")
+        await dialog.getByText("发起会话").waitFor({ timeout: opts.timeout })
+        await dialog.locator("#group-name").fill(cursorGroupName)
+        const labelB = dialog.locator("label").filter({ hasText: userB.username }).first()
+        await labelB.waitFor({ timeout: opts.timeout })
+        await labelB.getByRole("checkbox").click()
+        const manual = dialog.locator('input[placeholder="输入用户 ID 添加..."]')
+        await manual.fill(cUid)
+        await dialog.getByRole("button", { name: "添加 ID" }).click()
+        await dialog.getByText(new RegExp(`#?${cUid}`)).first().waitFor({ timeout: opts.timeout })
+        await dialog.getByRole("button", { name: "创建群聊" }).click()
+        await cursorA.page.locator("header h2").filter({ hasText: cursorGroupName }).waitFor({
+          timeout: opts.timeout,
+        })
+        await b.syncWorkspace()
+        await b.conversationButton(cursorGroupName).waitFor({ timeout: opts.timeout })
+        await c.openChatNav()
+        await c.syncWorkspace()
+        await c.conversationButton(cursorGroupName).waitFor({ timeout: opts.timeout })
+        await c.openContacts()
+        cursorConvId = await raw.findConversationByName(cursorGroupName)
+        if (!cursorConvId) throw new Error("未找到新建测试群会话 ID")
+        return { created: cursorGroupName, conv_id: cursorConvId, c_focus: "none" }
+      })
+
+      const content = `M_write_fanout_${suffix}`
+      await tracer.step(ctx, {
+        client: "A-CURSOR/RAW-B/C",
+        step: "A 发送群消息；半离线 C 与 raw WS 均收到完整正文 PUSH_MESSAGE，且无游标帧",
+        request_summary: { content, focus_threshold: 50 },
+      }, async () => {
+        await c.waitWsViaProfile()
+        const start = await raw.framesCount()
+        await cursorA.page.locator('textarea[placeholder="输入消息..."]').fill(content)
+        await cursorA.page.locator('textarea[placeholder="输入消息..."]').press("Enter")
+        await cursorA.waitMessage(content)
+        const bodyFrame = await raw.waitForFrame(
+          (f) =>
+            f.type === 101 &&
+            f.payload?.content === content &&
+            String(f.payload?.conversation_id) === cursorConvId,
+          12000,
+          start
+        )
+        await raw.page.waitForTimeout(900)
+        const frames = (await raw.frames()).slice(start)
+        const cursorFrames = frames.filter(
+          (f) => f.type === 110 && String(f.payload?.conversation_id) === cursorConvId
+        )
+        if (cursorFrames.length > 0) {
+          throw new Error(`小群(活跃关注<50)不应收到 PUSH_TIMELINE_CURSOR，实际 ${cursorFrames.length} 帧`)
+        }
+        await c.openChatNav()
+        await c.page
+          .locator("div.w-72 button")
+          .filter({ hasText: cursorGroupName })
+          .filter({ hasText: content })
+          .first()
+          .waitFor({ timeout: opts.timeout })
+        return {
+          push_type: 101,
+          body_length: String(bodyFrame.payload?.content || "").length,
+          cursor_frames: cursorFrames.length,
+          c_semi_offline_rendered: true,
+        }
+      })
+      return "写扩散路径：完整正文 PUSH_MESSAGE 送达半离线成员，未触发游标推送"
+    })
+
+    // --- 用例 26：网关游标推送路径（活跃关注设备 >= 50，半离线拉取正文） ------
+    await runCase("T26", "网关游标推送：活跃关注≥50 时半离线成员收 PUSH_TIMELINE_CURSOR 并拉取正文", async (ctx) => {
+      const raw = await ensureRawB()
+      await raw.setAutoAck(true)
+      const content = `M_cursor_push_${suffix}`
+      let fleet = null
+      try {
+        await tracer.step(ctx, {
+          client: "FOCUS-FLEET",
+          step: "以 A 账号建立 55 个独立 device 的 WS 连接，并对测试群上报 FOCUS_CONVERSATION",
+          request_summary: { focus_devices: 55, threshold: 50, conversation_id: cursorConvId },
+        }, async () => {
+          fleet = await openFocusFleet(userA, cursorConvId, 55)
+          if (fleet.connected < 50) {
+            throw new Error(
+              `focus 舰队连接数不足: ${fleet.connected}/55, errors=${fleet.errors.slice(0, 3).join("; ")}`
+            )
+          }
+          return { connected: fleet.connected, errors: fleet.errors.length }
+        })
+
+        await tracer.step(ctx, {
+          client: "A-CURSOR/RAW-B/C",
+          step: "A 发送群消息；在线未关注群聊的 C 与 raw WS 收到 PUSH_TIMELINE_CURSOR（无正文），C 拉取时间线正文",
+          request_summary: { content, active_focus_at_least: 50 },
+        }, async () => {
+          await c.openContacts()
+          await c.waitWsViaProfile()
+          const start = await raw.framesCount()
+          await cursorA.page.locator('textarea[placeholder="输入消息..."]').fill(content)
+          await cursorA.page.locator('textarea[placeholder="输入消息..."]').press("Enter")
+          await cursorA.waitMessage(content)
+          const cursorFrame = await raw.waitForFrame(
+            (f) =>
+              f.type === 110 &&
+              String(f.payload?.conversation_id) === cursorConvId &&
+              Number(f.payload?.timeline_cursor) > 0,
+            15000,
+            start
+          )
+          await raw.page.waitForTimeout(1200)
+          const frames = (await raw.frames()).slice(start)
+          const bodyFrames = frames.filter(
+            (f) =>
+              f.type === 101 &&
+              f.payload?.content === content &&
+              String(f.payload?.conversation_id) === cursorConvId
+          )
+          if (bodyFrames.length > 0) {
+            throw new Error(`活跃关注≥50 时应只推游标，但收到 ${bodyFrames.length} 条正文 PUSH_MESSAGE`)
+          }
+          // C 在前台通讯录（未关注群聊）时收到游标，应触发 timeline 拉取并合并正文。
+          // C 在前台通讯录（未关注群聊）时收到游标，应触发 timeline 拉取并合并正文。
+          let timelinePulled = false
+          const pullDeadline = Date.now() + 15000
+          while (Date.now() < pullDeadline) {
+            timelinePulled = tracer.events.some(
+              (e) =>
+                e.type === "network" &&
+                e.client === "C" &&
+                e.status === 200 &&
+                String(e.url || "").includes(`/api/conversations/timeline/${cursorConvId}`)
+            )
+            if (timelinePulled) break
+            await c.page.waitForTimeout(300)
+          }
+          if (!timelinePulled) {
+            throw new Error("C 收到 PUSH_TIMELINE_CURSOR 后未触发 timeline 拉取正文请求")
+          }
+          await c.openChatNav()
+          await c.page
+            .locator("div.w-72 button")
+            .filter({ hasText: cursorGroupName })
+            .filter({ hasText: content })
+            .first()
+            .waitFor({ timeout: 20000 })
+          return {
+            cursor_frame_type: 110,
+            timeline_cursor: cursorFrame.payload?.timeline_cursor,
+            body_frames: bodyFrames.length,
+            c_pulled_timeline_and_rendered: true,
+          }
+        })
+      } finally {
+        if (fleet) await fleet.close()
+      }
+      return "游标推送路径：≥50 关注设备触发 PUSH_TIMELINE_CURSOR，半离线 C 拉取时间线正文成功"
+    })
+
+    // --- 用例 27：长消息边缘（超过网关 WS 帧读取上限） --------------------
+    await runCase("T27", "长消息边缘：1200+ 字符消息应完整送达", async (ctx) => {
       const lateA = new WebClient(opts, tracer, "LATE-A", userA, recorder)
       await lateA.init(browser)
       clients.push(lateA)
@@ -3365,7 +3666,7 @@ async function main() {
       return "1200+ 字符长消息完整送达"
     })
 
-    await runCase("T26", "页面无未捕获异常且关键 API 无 5xx", async (ctx) => {
+    await runCase("T28", "页面无未捕获异常且关键 API 无 5xx", async (ctx) => {
       const allClients = clients.filter((c) => c.page && !c.page.isClosed())
       for (const client of allClients) {
         if (client.pageErrors.length) {

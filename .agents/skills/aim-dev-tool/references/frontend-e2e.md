@@ -1,6 +1,6 @@
 # 前端自动化测试（frontend_e2e.mjs）
 
-基于 Playwright 驱动真实浏览器访问 `http://localhost:5173/`，对 AIM Web 客户端做端到端验证，重点覆盖**多 Web 端同时在线**、业务主链路与边缘场景。
+基于 Playwright 驱动真实浏览器访问 `http://localhost:5173/`，对 AIM Web 客户端做端到端验证，重点覆盖**多 Web 端同时在线**、业务主链路、半离线、写扩散/游标推送与边缘场景。
 
 ## 依赖与运行
 
@@ -58,15 +58,17 @@ node dev-tool/e2e/frontend_e2e.mjs --frontend http://localhost:5173/ --timeout 2
 | T22 | 群主解散群聊：二次确认后展示“该群聊已被群主解散”系统提示 |
 | T23 | 登出与重新登录：清空本地会话、重新登录校验 UID/历史消息、刷新保持登录 |
 | T24 | 多 Web 端同时离线/上线时对端在线状态正确聚合 |
-| T25 | 长消息边缘：1200+ 字符消息完整送达（当前命中网关 WS 读取上限问题） |
-| T26 | 页面无未捕获异常，关键 API 无 5xx |
+| T25 | **网关写扩散路径**：新建小群（活跃关注设备 < 50），A 发送群消息；半离线 C 与 raw WS 收到完整正文 `PUSH_MESSAGE`，且未收到 `PUSH_TIMELINE_CURSOR` |
+| T26 | **网关游标推送路径**：用 `ws` 建立 55 个独立 device 连接上报 `FOCUS_CONVERSATION`（≥50 阈值）；A 发送群消息后半离线 C 与 raw WS 收到 `PUSH_TIMELINE_CURSOR`（无正文、`timeline_cursor>0`），C 自动请求 `GET /api/conversations/timeline/:id` 拉取正文并在会话列表预览渲染 |
+| T27 | 长消息边缘：1200+ 字符消息完整送达（当前命中网关 WS 读取上限问题） |
+| T28 | 页面无未捕获异常，关键 API 无 5xx |
 
 ## 产物
 
 每次运行写入 `test-artifacts/<run_id>/`：
 
 - `trace.jsonl`：步骤事件 + `/api/` 网络记录，字段含 `method`/`url`/`status`/`duration_ms`/`request_summary`/`response_summary`/`trace_id`/`state_diff`。
-- `summary.md`：用例结果表、失败根因摘要、多 Web 端/半离线/replay Mermaid 时序图。
+- `summary.md`：用例结果表、失败根因摘要、多 Web 端/半离线/写扩散与游标推送/replay Mermaid 时序图。
 - `report.html`：自包含单文件报告，内嵌截图；支持按状态、接口 URL、耗时、类型筛选。
 - `screenshots/`：关键步骤与失败截图。
 
@@ -75,12 +77,13 @@ node dev-tool/e2e/frontend_e2e.mjs --frontend http://localhost:5173/ --timeout 2
 ## 测试设计说明
 
 - 多端测试：同一浏览器进程内创建多个独立 `BrowserContext`，每个上下文拥有独立 `localStorage` / `device_id`，等价于多个真实 Web 终端。
-- 为避免单设备 100 req/60s 配额耗尽导致后续用例误报，T16/T18/T25 等阶段会切换到新的独立 device 上下文。
+- 游标推送阈值测试：通过 Node `ws` 包为同一用户建立 55 个独立 device 的 WS 连接并发送 `FOCUS_CONVERSATION`，触发 core 的 `FocusFanoutThreshold=50` 判定，验证半离线成员收到 `PUSH_TIMELINE_CURSOR` 并自动拉取时间线正文。
+- 为避免单设备 100 req/60s 配额耗尽导致后续用例误报，T16/T18/T27 等阶段会切换到新的独立 device 上下文。
 - `RawWsClient` 复用前端 `/src/lib/proto.ts` 编解码直接连接 `/ws`，用于幂等、协议级 replay 与批量造历史消息。
 - 遇到用例失败不自动修复应用；页面断言失败后会关闭残留弹窗，继续执行剩余用例并汇总所有失败根因。
 
 ## 已知失败（当前代码版本）
 
 - **T09 / T11 已读回执过早推进**：用户离开会话页进入通讯录/搜索时，前端仍保留 `activeConvId`，收到新消息会立即发送已读回执并更新本地已读态，导致“在线但不关注”仍被算作已读（群聊读人数显示 2 人已读且无未读徽标）。
-- **T25 长消息触发网关 WS 读取上限**：1200+ 字符消息发送帧超过网关 WebSocket `read limit 1025 bytes`，网关返回 `websocket: message too big` 并断开连接，消息停留在“发送中...”，随后客户端重连可能持续重发并造成连接抖动。
+- **T27 长消息触发网关 WS 读取上限**：1200+ 字符消息发送帧超过网关 WebSocket `read limit 1025 bytes`，网关返回 `websocket: message too big` 并断开连接，消息停留在“发送中...”，随后客户端重连可能持续重发并造成连接抖动。
 - 观察到浏览器客户端心跳 `last_seq` 在存在非可重放帧序号空洞时停在较小值，网关会周期性重放整个 pending 窗口；该现象未单独断言，但在 trace / gateway 日志中可复现。

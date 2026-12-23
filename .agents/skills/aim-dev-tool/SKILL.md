@@ -9,7 +9,7 @@ description: AIM 开发测试工具（dev-tool）。Python CLI，覆盖 gateway 
 | 工具 | 文件 | 用途 |
 |------|------|------|
 | 端到端测试 | `dev-tool/e2e/e2e_suite.py` | 基于 SDK 的全量 REST/WS/Bot/附件端到端测试套件（自动产出三件产物） |
-| 前端自动化测试 | `dev-tool/e2e/frontend_e2e.mjs` | Playwright 无头浏览器驱动真实 Web 前端，覆盖注册登录、好友/标签、单聊与群聊、多 Web 端同时在线、已读/输入状态、发送失败重发、多媒体、半离线、幂等、replay、聚合搜索、历史分页、token 续期、长消息边缘等 26 个用例，产出 `test-artifacts/<run_id>/` 三件产物与截图 |
+| 前端自动化测试 | `dev-tool/e2e/frontend_e2e.mjs` | Playwright 无头浏览器驱动真实 Web 前端，覆盖注册登录、好友/标签、单聊与群聊、多 Web 端同时在线、已读/输入状态、发送失败重发、多媒体、半离线、幂等、replay、聚合搜索、历史分页、token 续期、长消息边缘、写扩散/游标推送路径等 28 个用例，产出 `test-artifacts/<run_id>/` 三件产物与截图 |
 | 功能调试 | `dev-tool/e2e/aim_test.py` | 单端点调试、交互探索（legacy CLI） |
 | 压力测试 | `dev-tool/bench/benchmark.py` | 并发压测、QPS/延迟分布、容量评估 |
 | 写扩散压测 | `dev-tool/bench/fanout_bench.py` | 群规模/并发量阶梯扫描，定位写扩散推送的性能拐点 |
