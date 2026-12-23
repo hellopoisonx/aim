@@ -9,6 +9,7 @@ description: AIM 开发测试工具（dev-tool）。Python CLI，覆盖 gateway 
 | 工具 | 文件 | 用途 |
 |------|------|------|
 | 端到端测试 | `dev-tool/e2e/e2e_suite.py` | 基于 SDK 的全量 REST/WS/Bot/附件端到端测试套件（自动产出三件产物） |
+| 前端自动化测试 | `dev-tool/e2e/frontend_e2e.mjs` | Playwright 无头浏览器驱动真实 Web 前端：注册/登录、好友申请、单聊收发、**多 Web 端同时在线**（同一账号双端 + 另一用户三端实时收发/已读/在线聚合/刷新重连），产出 `test-artifacts/<run_id>/` 三件产物与截图 |
 | 功能调试 | `dev-tool/e2e/aim_test.py` | 单端点调试、交互探索（legacy CLI） |
 | 压力测试 | `dev-tool/bench/benchmark.py` | 并发压测、QPS/延迟分布、容量评估 |
 | 写扩散压测 | `dev-tool/bench/fanout_bench.py` | 群规模/并发量阶梯扫描，定位写扩散推送的性能拐点 |
@@ -30,6 +31,7 @@ description: AIM 开发测试工具（dev-tool）。Python CLI，覆盖 gateway 
 - 编写接口测试脚本前看 `references/testsdk.md`，使用测试 SDK 原语与产物规范。
 - 改命令或新增端点时：改 `dev-tool/e2e/aim_test.py`，然后更新本 Skill 的 `references/commands.md`。
 - 端到端测试：`dev-tool/.venv/bin/python dev-tool/e2e/e2e_suite.py`（全量 REST/WS/Bot/附件，产出 `test-artifacts/<run_id>/`）。
+- 前端自动化测试：`node dev-tool/e2e/frontend_e2e.mjs`（需前端 `http://localhost:5173` 与后端测试环境已启动；默认无头 Chromium，`--headed` 可观察；详见 `references/frontend-e2e.md`）。
 - 限流验收：`dev-tool/.venv/bin/python dev-tool/e2e/rl_smoke.py all`（T1-T5）。
 - 压测时：`python dev-tool/bench/benchmark.py <scenario>`，详见下方 "压力测试" 段落。
 - 压测跑完出图表：`python dev-tool/bench/round_report.py --results-dir <导出的 JSON 目录>`，
