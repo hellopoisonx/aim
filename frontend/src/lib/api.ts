@@ -16,11 +16,15 @@ import type {
   SearchResponse,
   UserInfo,
   UserListItem,
+  RtcCallItem,
+  RtcEndCallResponse,
+  RtcJoinCallResponse,
+  RtcLeaveCallResponse,
 } from "@/lib/types"
 import { hasId, sha256Hex } from "@/lib/utils"
 
 function isInt64Key(key: string): boolean {
-  return key === "id" || key.endsWith("_id")
+  return key === "id" || key === "created_by" || key.endsWith("_id")
 }
 
 function isInt64ArrayKey(key: string): boolean {
@@ -686,5 +690,42 @@ export const aimApi = {
     if (hasId(params.cursorId)) qs.set("cursor_id", String(params.cursorId))
     qs.set("limit", String(params.limit ?? 20))
     return request<SearchResponse>(`/api/search?${qs.toString()}`)
+  },
+
+  async startRtcCall(conversationId: EntityId): Promise<RtcCallItem> {
+    const res = await request<{ call: RtcCallItem }>(
+      `/api/rtc/conversations/${conversationId}/calls`,
+      { method: "POST" }
+    )
+    return res.call
+  },
+
+  async getCurrentRtcCall(conversationId: EntityId): Promise<RtcCallItem> {
+    const res = await request<{ call: RtcCallItem }>(
+      `/api/rtc/conversations/${conversationId}/calls/current`
+    )
+    return res.call
+  },
+
+  async joinRtcCall(callId: EntityId): Promise<RtcJoinCallResponse> {
+    return request<RtcJoinCallResponse>(`/api/rtc/calls/${callId}/join`, {
+      method: "POST",
+    })
+  },
+
+  async leaveRtcCall(
+    callId: EntityId,
+    participantId: EntityId
+  ): Promise<RtcLeaveCallResponse> {
+    return request<RtcLeaveCallResponse>(`/api/rtc/calls/${callId}/leave`, {
+      method: "POST",
+      body: stringifyApiBody({ participant_id: participantId }),
+    })
+  },
+
+  async endRtcCall(callId: EntityId): Promise<RtcEndCallResponse> {
+    return request<RtcEndCallResponse>(`/api/rtc/calls/${callId}`, {
+      method: "DELETE",
+    })
   },
 }

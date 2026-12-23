@@ -12,6 +12,7 @@ import {
   WifiOffIcon,
 } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { CallDialog } from "@/components/call-dialog"
 import { AuthView } from "@/components/auth-view"
 import { ContactsPane } from "@/components/contacts-pane"
 import {
@@ -173,6 +174,7 @@ export function App() {
   const [groupSettingsOpen, setGroupSettingsOpen] = useState(false)
   const [searchDialogOpen, setSearchDialogOpen] = useState(false)
   const [searchScoped, setSearchScoped] = useState(false)
+  const [callDialogOpen, setCallDialogOpen] = useState(false)
   const [contactsInitialTab, setContactsInitialTab] = useState<
     "friends" | "applications" | "discover"
   >("friends")
@@ -203,6 +205,10 @@ export function App() {
   useEffect(() => {
     document.documentElement.classList.toggle("dark", darkMode)
   }, [darkMode])
+
+  useEffect(() => {
+    setCallDialogOpen(false)
+  }, [activeConvId, activeNav])
   const pushNotification = useCallback(
     (input: {
       notification_type: string
@@ -1262,6 +1268,7 @@ export function App() {
               setSearchScoped(true)
               setSearchDialogOpen(true)
             }}
+            onOpenCall={() => setCallDialogOpen(true)}
             onOpenGroupSettings={() => setGroupSettingsOpen(true)}
           />
         </div>
@@ -1324,6 +1331,18 @@ export function App() {
           setContactsInitialTab("applications")
           setActiveNav("contacts")
         }}
+      />
+
+      <CallDialog
+        open={callDialogOpen}
+        onOpenChange={setCallDialogOpen}
+        conversation={activeConversation}
+        currentUserId={session.userId}
+        currentUserName={
+          currentUser?.nickname ||
+          session.email ||
+          `用户 #${session.userId}`
+        }
       />
     </div>
   )

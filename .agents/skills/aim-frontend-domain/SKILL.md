@@ -13,6 +13,7 @@ frontend/src/
 ├── App.tsx                  # 应用外壳：会话列表、WS 事件分发、通知铃铛
 ├── components/
 │   ├── auth-view.tsx        # 登录/注册
+│   ├── call-dialog.tsx      # 音视频通话页面（发起/加入/媒体控制/离开/结束）
 │   ├── contacts-pane.tsx    # 好友、好友申请、标签
 │   ├── group-dialogs.tsx    # 发起会话、群设置（邀请/踢人/转让群主/解散）
 │   ├── confirm-dialog.tsx   # 破坏性操作二次确认
@@ -54,7 +55,18 @@ bun run test     # vitest
 - 停留在会话页且 WS 已连接时每 40s 重发 `FOCUS_CONVERSATION`，切换会话/回列表/页面隐藏时发送 `conversation_id=0`。
 - 同一会话同时处理 `PUSH_MESSAGE` 与 `PUSH_TIMELINE_CURSOR`；`timeline_cursor` 禁止填入 `READ_RECEIPT.last_read_message_id`。
 - 契约细节见 `docs/ws.md` §4.11.1 与 `docs/client_implement_instruction.md` §3.3.1 / §6.4.8。
+
+## 音视频通话页面（RTC）
+
+- `components/call-dialog.tsx` 是 `/api/rtc/*` 的前端入口：消息页头部电话按钮打开弹窗，先查询当前通话；无通话时“发起通话”，已有 active 通话时“加入通话”。
+- 接入 `livekit-client`：`join` 返回的 `livekit_url` + 短期 `token` 仅保存在内存并交给 `Room.connect`，禁止持久化、日志输出或渲染到 DOM；每次 join 使用新的 participant，多设备互不踢线。
+- 通话页展示本地/远端视频、静音/关闭摄像头切换、离开通话；仅 `call.created_by === currentUserId` 可结束通话，结束前必须经过 `ConfirmDialog`；离开前调用 `POST /api/rtc/calls/:id/leave`（尽力而为），关闭弹窗或卸载时同样清理。
+- 无 RTC WebSocket 推送前每 5s 轮询 `GET /api/rtc/conversations/:id/calls/current` 同步参与者与远端结束；404 视为当前无通话/已结束。错误码映射：40331 非成员、40333 仅发起者可结束、40430 通话不存在、40930 已有通话、40931 非 active。
+- `lib/api.ts` 的 64 位 ID 解析需覆盖 `created_by`（不仅是 `*_id`），避免 `RtcCallItem.created_by` 精度丢失。
+
 ## 最近变更
+
+- 2026-12-23: 接入前端音视频通话页面：新增 `CallDialog` 与 `livekit-client`，支持发起/加入、本地/远端媒体、静音/摄像头切换、离开与发起者结束（二次确认），解除弹窗/切换会话/卸载时自动离开并清理房间；补充 RTC API 封装与 `created_by` 精确解析。
 
 - 2026-12-23: 修复非会话页误发已读回执：`App.tsx` 新增 `activeNavRef`，`PUSH_MESSAGE` 自动已读与 `activeConvId` 自动已读 effect 仅在 `activeNav === "chat"` 时推进；进入通讯录后在线不关注设备不再发送 `READ_RECEIPT`，未读徽标与群已读人数保持正确。
 - 2026-12-22: 对齐后端最近接口：接入大群时间线游标推送与 `GET /api/conversations/timeline/:id` 补拉、`FOCUS_CONVERSATION` 关注续报（40s/离开清零）、`FRAME_TYPE_FRAME_BATCH` 并帧子协议、WS trace 字段与 `origin_trace_id`，以及统一搜索引用-only `hits[]` 与 `friend_applications` scope。

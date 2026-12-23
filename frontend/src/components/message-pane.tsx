@@ -10,6 +10,7 @@ import {
   ImageIcon,
   Loader2Icon,
   PaperclipIcon,
+  PhoneIcon,
   RefreshCwIcon,
   SearchIcon,
   SendIcon,
@@ -77,6 +78,7 @@ interface MessagePaneProps {
   }) => Promise<void>
   onTyping: () => void
   onOpenSearch: () => void
+  onOpenCall: () => void
   onOpenGroupSettings: () => void
 }
 
@@ -233,6 +235,7 @@ export function MessagePane({
   onSendMessage,
   onTyping,
   onOpenSearch,
+  onOpenCall,
   onOpenGroupSettings,
 }: MessagePaneProps) {
   const [draft, setDraft] = useState("")
@@ -468,6 +471,15 @@ export function MessagePane({
         </div>
 
         <div className="flex items-center gap-1.5">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={onOpenCall}
+            title="发起或加入通话"
+          >
+            <PhoneIcon className="size-4" />
+          </Button>
           <Button
             type="button"
             variant="ghost"

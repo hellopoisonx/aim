@@ -61,4 +61,8 @@ AIM_TEST_RTC_POSTGRES_DSN='postgres://user:password@127.0.0.1:5432/aim_rtc?sslmo
 dev-tool/.venv/bin/python dev-tool/e2e/rtc_smoke.py
 ```
 
+## 前端接入
+
+- `frontend/src/components/call-dialog.tsx` 通过 gateway `/api/rtc/*` 发起/加入/离开/结束通话，并使用 `livekit-client` 连接 `livekit_url`。页面细节与错误码映射见 `aim-frontend-domain` Skill；Token 仅保存在内存，禁止落盘或日志输出。
+
 接口契约：`app/rtc/rpc/rtc.proto`、`app/gateway/api/gateway.api`、`docs/api/gateway-openapi.yaml`、`docs/rtc-control-plane.md`。

@@ -221,3 +221,47 @@ export interface SystemNotificationItem {
   related_id: EntityId
   received_at: number
 }
+
+export interface RtcParticipantItem {
+  participant_id: EntityId
+  user_id: EntityId
+  status: "joining" | "joined" | "left" | string
+  joined_at: number
+  left_at?: number
+}
+
+export interface RtcCallItem {
+  call_id: EntityId
+  conversation_id: EntityId
+  room_name: string
+  created_by: EntityId
+  status: "starting" | "active" | "ended" | "failed" | string
+  created_at: number
+  started_at: number
+  ended_at: number
+  ended_reason: string
+  max_participants: number
+  participants: RtcParticipantItem[]
+}
+
+export interface RtcJoinCallResponse {
+  call_id: EntityId
+  participant_id: EntityId
+  livekit_url: string
+  room_name: string
+  token: string
+  expires_at: number
+}
+
+export interface RtcLeaveCallResponse {
+  call_id: EntityId
+  participant_id: EntityId
+  left_at: number
+}
+
+export interface RtcEndCallResponse {
+  call_id: EntityId
+  status: string
+  ended_at: number
+  ended_reason: string
+}
