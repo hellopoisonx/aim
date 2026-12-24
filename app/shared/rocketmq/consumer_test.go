@@ -215,6 +215,46 @@ func TestConsumerRebuildsClientAfterRepeatedFailures(t *testing.T) {
 	assert.Same(t, second, service.client())
 }
 
+func TestConsumerRebuildsClientAfterFailedStart(t *testing.T) {
+	prev := consumerStartRetryDelay
+	consumerStartRetryDelay = time.Millisecond
+	t.Cleanup(func() { consumerStartRetryDelay = prev })
+
+	first := &fakeConsumer{startErr: errors.New("topic route unavailable")}
+	second := &fakeConsumer{}
+	builds := 0
+
+	conf := ConsumerConf{EndpointConf: EndpointConf{Endpoint: "proxy:8081"}, Group: "aim-test", Topic: "aim.test"}
+	service := newConsumerService(conf, 1, func(context.Context, string, string) error { return nil }, first,
+		func() (consumerClient, error) {
+			builds++
+			return second, nil
+		})
+
+	done := make(chan struct{})
+	go func() {
+		service.Start()
+		close(done)
+	}()
+	require.Eventually(t, func() bool {
+		second.mu.Lock()
+		defer second.mu.Unlock()
+		return second.started == 1
+	}, 2*time.Second, 5*time.Millisecond)
+
+	service.Stop()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("consumer Start did not return after Stop")
+	}
+
+	assert.Equal(t, 1, builds, "a failed Start must rotate in a fresh client")
+	assert.Equal(t, 1, first.started, "the failed client must not be started twice")
+	assert.Equal(t, 1, second.started)
+	assert.Same(t, second, service.client())
+}
+
 func TestConsumerKeepsClientWhenRebuildFails(t *testing.T) {
 	first := &fakeConsumer{}
 	rebuildErr := errors.New("proxy unreachable")

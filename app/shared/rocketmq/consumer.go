@@ -22,7 +22,6 @@ const (
 	receiveInvisibleDuration = 30 * time.Second
 	receiveAwaitDuration     = 15 * time.Second
 	receiveErrorDelay        = time.Second
-	consumerStartRetryDelay  = 3 * time.Second
 	// receiveFailureRestartThreshold is the number of consecutive transport
 	// failures after which the client is rebuilt. A broker or proxy restart can
 	// leave a live simple consumer permanently stuck on stale assignments (the
@@ -30,6 +29,10 @@ const (
 	// instead of stalling until the process is restarted.
 	receiveFailureRestartThreshold = 5
 )
+
+// consumerStartRetryDelay bounds how long connect waits before trying a fresh
+// client after Start failed. A var so tests can shorten it.
+var consumerStartRetryDelay = 3 * time.Second
 
 // Handler consumes one message. Returning nil acknowledges the message;
 // returning an error leaves it unacknowledged for redelivery. A payload that
@@ -224,15 +227,32 @@ func (s *ConsumerService) Stop() {
 }
 
 func (s *ConsumerService) connect() bool {
+	fresh := false
 	for {
 		if s.ctx.Err() != nil {
 			return false
 		}
-		err := s.client().Start()
-		if err == nil {
-			return true
+		if !fresh {
+			if err := s.client().Start(); err == nil {
+				return true
+			} else {
+				logc.Alert(s.ctx, fmt.Sprintf("rocketmq consumer %s cannot start (topic=%s), retrying in %v: %v", s.group, s.topic, consumerStartRetryDelay, err))
+			}
 		}
-		logc.Alert(s.ctx, fmt.Sprintf("rocketmq consumer %s cannot start (topic=%s), retrying in %s: %v", s.group, s.topic, consumerStartRetryDelay, err))
+
+		// The SDK's Start already calls GracefulStop on failure, closing the
+		// client's done channel and telemetry session. Calling Start again on
+		// that same client blocks forever in startUp waiting for settings that
+		// never arrive, so every failed attempt must rotate in a new client.
+		consumer, err := s.open()
+		if err != nil {
+			logc.Errorf(s.ctx, "rocketmq consumer %s: rebuild client: %v", s.group, err)
+			fresh = true
+		} else {
+			s.consumer.Store(&consumer)
+			fresh = false
+		}
+
 		select {
 		case <-s.ctx.Done():
 			return false
