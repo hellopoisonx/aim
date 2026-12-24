@@ -15,6 +15,8 @@ description: aim 的逻辑域。对应 `logic` 模块。
 - `references/api.md`
 
 ## 最近变更
+- 2026-12-24: 修复好友标签重命名/删除在标签无好友绑定时发布空事务消息批次失败（`FriendshipTagService.runTagTx` 在无搜索事件时直接执行本地变更）。
+- 2026-12-24: 修复 `MessageService.IngestMessage` gRPC 入口遗留 goctl 空桩（返回零值 `IngestMessageResp` 且无错误）。`messageservice/ingest_message_logic.go` 现映射请求并调用 `svcCtx.MessageService.IngestMessage`；`MessageService` 未装配时返回 `CodeInternal`。
 - 2026-12-23: 会话成员变更（`ConversationService.postCommit`）与用户资料变更（`UserInfoService.delUserInfoCache`）通过共享 `CacheManager.Invalidate` 广播失效 core 的 `conv_recipients` / `sender_info` 缓存，避免 core 投递热路径读到过期成员或发送者信息。
 - 2026-12-22: 搜索域拆分与引用-only 投影。新增独立 `app/search/rpc`（`search.rpc`、`aim_search`、五类独立消费组）与 `SearchProjectionService`（`GetSearchProjection`/`ListSearchProjections`），logic 删除旧 `SearchService`、旧 search DAO 与迁移 `019_drop_legacy_search_indexes.sql`；用户/Bot 资料、好友/申请、标签、会话/成员/解散等变更通过 `SearchSourceChangedEvent`（`aim-search-source-events` TRANSACTION）在本地事务内发布，会话变更与系统消息合并使用 `SendTransactionalBatch`。详见 `aim-search-domain` Skill。
 - 2026-12-21: 修复大成员群建群/群成员变更超时（200 成员曾触发 gateway→logic 默认 2s deadline）。`CreateConversation` 的会话+成员写入改为单事务并批量插入（`AddConversationMembersBatch`）；`AddGroupMembers` 改为批量插入新成员；`syncRoles` 改为 `GetUserTypes` 一次查询成员类型 + `Authorizer.ReplaceConversationRoles`（先清域、再单批 `AddPolicies`，失败保持 fail-closed），覆盖 Remove/Leave/Grant/Revoke/Transfer 等所有角色重建路径；`RemoveGroupMembers` 校验复用一次成员查询；`CreateConversation` 在角色同步失败时删除已建会话与成员做补偿。DAO 实现 Casbin `persist.BatchAdapter`，gateway `LogicRpc.Timeout` 配为 5000ms 作为兜底。实测 150 成员建群 65.5ms、200 成员 79.9ms，成员数与 `casbin_rule` 规则数一致。

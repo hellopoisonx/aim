@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/hellopoisonx/aim/app/logic/rpc/internal/servicefakes"
@@ -116,6 +117,29 @@ func TestFriendshipTagServiceSetTagsEmitsFriendEvent(t *testing.T) {
 	require.Equal(t, events.SearchSourceFriend, runner.evts[0].SourceType)
 	require.Equal(t, "1:2", runner.evts[0].SourceID)
 	require.Equal(t, events.SearchOpUpsert, runner.evts[0].Op)
+}
+
+type rejectingEmptyTagTxRunner struct{ store FriendTagStore }
+
+func (r *rejectingEmptyTagTxRunner) WithFriendTagSearchTx(_ context.Context, evts []events.SearchSourceChangedEvent, fn func(FriendTagStore) error) error {
+	if len(evts) == 0 {
+		return errors.New("rocketmq: transactional publish requires at least one message")
+	}
+	return fn(r.store)
+}
+
+func TestFriendshipTagServiceEmptyEventsSkipSearchTx(t *testing.T) {
+	t.Parallel()
+	store := &fakeTagStore{}
+	svc := NewFriendshipTagService(store, fixedIDGen{id: 3}, WithFriendTagSearchTxRunner(&rejectingEmptyTagTxRunner{store: store}))
+
+	renamed, err := svc.RenameTag(context.Background(), 1, 5, "renamed")
+	require.NoError(t, err)
+	require.Equal(t, "renamed", renamed.Name)
+
+	deleted, err := svc.DeleteTag(context.Background(), 1, 5)
+	require.NoError(t, err)
+	require.True(t, deleted)
 }
 
 type batchEventTxRunner struct {

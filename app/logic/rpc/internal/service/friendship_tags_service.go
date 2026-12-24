@@ -84,7 +84,7 @@ func NewFriendshipTagService(store FriendTagStore, idGen IDGenerator, opts ...Fr
 }
 
 func (s *FriendshipTagService) runTagTx(ctx context.Context, evts []events.SearchSourceChangedEvent, fn func(FriendTagStore) error) error {
-	if s.searchTx == nil {
+	if s.searchTx == nil || len(evts) == 0 {
 		return fn(s.store)
 	}
 	return s.searchTx.WithFriendTagSearchTx(ctx, evts, fn)
