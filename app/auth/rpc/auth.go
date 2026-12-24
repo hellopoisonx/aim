@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 
 	"github.com/hellopoisonx/aim/app/auth/rpc/internal/config"
@@ -25,6 +26,7 @@ func main() {
 	ctx := svc.NewServiceContext(c)
 
 	ctx.StartEventProducer()
+	ctx.SeedDevUsers(context.Background())
 	proc.AddWrapUpListener(func() {
 		ctx.StopEventProducer()
 		ctx.Close()

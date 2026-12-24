@@ -27,6 +27,9 @@ type Config struct {
 	// UserEventProducerConf configures the transactional producer for the
 	// aim-user-events topic.
 	UserEventProducerConf rocketmq.ProducerConf `json:",optional"`
+	// DevMode seeds the fixed dev test accounts at startup. Keep it off in
+	// production configs.
+	DevMode bool `json:",optional"`
 }
 
 // IsUserEventProducerConfigured reports whether user.created events can be

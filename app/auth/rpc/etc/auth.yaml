@@ -28,3 +28,4 @@ UserEventProducerConf:
   Endpoint: rocketmq-proxy:8081
   Group: aim-auth-producer
   Topic: aim-user-events
+DevMode: true
