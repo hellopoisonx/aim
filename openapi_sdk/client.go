@@ -128,6 +128,22 @@ func (c *Client) GetConversationHistory(ctx context.Context, conversationID stri
 	return doJSON[GetConversationHistoryResponse](ctx, c, http.MethodGet, "/conversations/"+url.PathEscape(conversationID)+"/history", q, nil)
 }
 
+// GetConversationMessages pages messages forward or backward from a message
+// cursor. Messages are returned in chronological order.
+func (c *Client) GetConversationMessages(ctx context.Context, conversationID string, req GetConversationMessagesRequest) (*GetConversationMessagesResponse, error) {
+	q := make(url.Values)
+	if req.CursorID != "" {
+		q.Set("cursor_id", req.CursorID)
+	}
+	if req.Direction != "" {
+		q.Set("direction", req.Direction)
+	}
+	if req.Limit > 0 {
+		q.Set("limit", strconv.FormatInt(int64(req.Limit), 10))
+	}
+	return doJSON[GetConversationMessagesResponse](ctx, c, http.MethodGet, "/conversations/"+url.PathEscape(conversationID)+"/messages", q, nil)
+}
+
 func (c *Client) GetConversationMembers(ctx context.Context, conversationID string) (*GetConversationMembersResponse, error) {
 	return doJSON[GetConversationMembersResponse](ctx, c, http.MethodGet, "/conversations/"+url.PathEscape(conversationID)+"/members", nil, nil)
 }

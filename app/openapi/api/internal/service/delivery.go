@@ -28,7 +28,6 @@ const deliveryEventMessageCreated = "message.created"
 type DeliveryStore interface {
 	ListWebhookTargets(ctx context.Context, conversationID int64, archivedAt time.Time) ([]dao.WebhookTarget, error)
 	GetApp(ctx context.Context, appID int64) (orm.OpenAPIApp, error)
-	GetAppByShadowUserID(ctx context.Context, shadowUserID int64) (orm.OpenAPIApp, error)
 	RecordEventAndDeliveries(ctx context.Context, receipt orm.OpenAPIEventReceipt, seeds []dao.DeliverySeed) (int, error)
 	ClaimDueDeliveries(ctx context.Context, now time.Time, lockDuration time.Duration, limit int) ([]orm.OpenAPIWebhookDelivery, error)
 	FinishDelivery(ctx context.Context, id int64, status, lastError string, nextAttemptAt time.Time, deliveredAt *time.Time) error
@@ -91,11 +90,6 @@ func (d *DeliveryService) HandleTransferEvent(ctx context.Context, _ string, val
 	if err != nil {
 		return err
 	}
-	senderAppID := ""
-	if senderApp, getErr := d.store.GetAppByShadowUserID(ctx, event.SenderID); getErr == nil {
-		senderAppID = strconv.FormatInt(senderApp.AppID, 10)
-	}
-
 	seeds := make([]dao.DeliverySeed, 0, len(targets))
 	for _, target := range targets {
 		if target.ShadowUserID == event.SenderID {
@@ -117,14 +111,10 @@ func (d *DeliveryService) HandleTransferEvent(ctx context.Context, _ string, val
 		envelope := webhooksign.Envelope{
 			EventID: eventID, Type: deliveryEventMessageCreated, AppID: strconv.FormatInt(target.AppID, 10),
 			CreatedAt: eventAt.UnixMilli(), ConversationID: strconv.FormatInt(event.ConversationID, 10),
-			Message: webhooksign.Message{
-				MessageID:   strconv.FormatInt(event.MessageID, 10),
-				SenderAppID: senderAppID, MessageType: event.MessageType, Content: event.Content,
-				ClientMsgID: event.ClientMsgID, Mentions: event.Mentions, Timestamp: event.Timestamp,
+			Cursor: webhooksign.Cursor{
+				CreatedAt: eventAt.UnixMilli(),
+				MessageID: strconv.FormatInt(event.MessageID, 10),
 			},
-		}
-		if senderAppID == "" {
-			envelope.Message.SenderID = strconv.FormatInt(event.SenderID, 10)
 		}
 		payload, err := json.Marshal(envelope)
 		if err != nil {

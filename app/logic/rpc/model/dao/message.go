@@ -92,6 +92,33 @@ func (s *Store) ListMessagesAfterSeq(ctx context.Context, conversationID, afterS
 	return messages, nil
 }
 
+// GetMessageSeq resolves a message id to its per-conversation timeline seq.
+func (s *Store) GetMessageSeq(ctx context.Context, conversationID, messageID int64) (int64, error) {
+	var message orm.Message
+	if err := s.db.WithContext(ctx).
+		Select("seq").
+		Where("conversation_id = ? AND id = ?", conversationID, messageID).
+		First(&message).Error; err != nil {
+		return 0, err
+	}
+	return message.Seq, nil
+}
+
+// ListMessagesBeforeSeq lists messages with seq less than beforeSeq, newest
+// first. A zero beforeSeq addresses the newest page.
+func (s *Store) ListMessagesBeforeSeq(ctx context.Context, conversationID, beforeSeq int64, limit int32) ([]orm.Message, error) {
+	query := s.db.WithContext(ctx).Where("conversation_id = ?", conversationID)
+	if beforeSeq > 0 {
+		query = query.Where("seq < ?", beforeSeq)
+	}
+
+	var messages []orm.Message
+	if err := query.Order("seq DESC").Limit(int(limit)).Find(&messages).Error; err != nil {
+		return nil, err
+	}
+	return messages, nil
+}
+
 // ListMessagesByConversation lists messages older than cursor; the zero cursor
 // addresses the newest page.
 func (s *Store) ListMessagesByConversation(ctx context.Context, conversationID int64, cursor sharedconversation.MessageCursor, limit int32) ([]orm.Message, error) {

@@ -279,6 +279,19 @@ type GetConversationHistoryRequest {
 	Limit           int32  `form:"limit,default=50,optional"`
 }
 
+type GetConversationMessagesRequest {
+	Id        string `path:"id" validate:"required"`
+	CursorId  string `form:"cursor_id,optional"`
+	Direction string `form:"direction,default=backward,optional" validate:"omitempty,oneof=forward backward"`
+	Limit     int32  `form:"limit,default=50,optional"`
+}
+
+type GetConversationMessagesResponse {
+	Messages     []MessageItem `json:"messages"`
+	NextCursorId string        `json:"next_cursor_id"`
+	HasMore      bool          `json:"has_more"`
+}
+
 type SenderInfo {
 	Name  string `json:"name"`
 	Email string `json:"email"`
@@ -462,6 +475,9 @@ service openapi-api {
 
 	@handler GetConversationHistory
 	get /conversations/:id/history (GetConversationHistoryRequest) returns (GetConversationHistoryResponse)
+
+	@handler GetConversationMessages
+	get /conversations/:id/messages (GetConversationMessagesRequest) returns (GetConversationMessagesResponse)
 
 	@handler GetConversationMembers
 	get /conversations/:id/members (GetConversationMembersRequest) returns (GetConversationMembersResponse)

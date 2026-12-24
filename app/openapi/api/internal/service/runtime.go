@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 
 	attachmentpb "github.com/hellopoisonx/aim/app/attachment/rpc/pb"
 	logicpb "github.com/hellopoisonx/aim/app/logic/rpc/pb"
@@ -106,6 +107,51 @@ func (s *Service) GetConversationHistory(ctx context.Context, req *types.GetConv
 	return &types.GetConversationHistoryResponse{
 		Messages: messages, NextCursorCreatedAt: resp.GetNextCursorCreatedAt(),
 		NextCursorId: nextID, HasMore: resp.GetHasMore(), ReadStates: states,
+	}, nil
+}
+
+func (s *Service) GetConversationMessages(ctx context.Context, req *types.GetConversationMessagesRequest) (*types.GetConversationMessagesResponse, error) {
+	convID, err := parseID(req.Id, "id")
+	if err != nil {
+		return nil, err
+	}
+	app, _, inst, err := s.authorizeRuntime(ctx, authz.ResourceConversation, authz.ActionConversationHistory, convID)
+	if err != nil {
+		return nil, err
+	}
+	cursorID, err := parseOptionalID(req.CursorId, "cursor_id")
+	if err != nil {
+		return nil, err
+	}
+	direction := strings.ToLower(strings.TrimSpace(req.Direction))
+	if direction == "" {
+		direction = "backward"
+	}
+	if direction != "forward" && direction != "backward" {
+		return nil, errorx.NewCodeError(errorx.CodeBadInput, "direction must be forward or backward")
+	}
+	bridge := s.nativeBridge()
+	if bridge == nil {
+		return nil, errorx.NewCodeError(errorx.CodeInternal, "openapi bridge is not configured")
+	}
+	resp, rpcErr := bridge.GetExternalConversationMessages(ctx, &logicpb.GetExternalConversationMessagesReq{
+		ShadowUserId: app.ShadowUserID, ConversationId: convID,
+		Direction: direction, CursorId: cursorID, Limit: req.Limit,
+	})
+	if rpcErr != nil {
+		s.markMembershipDrift(ctx, inst, rpcErr)
+		return nil, s.bridgeError(ctx, "openapi conversation messages", rpcErr)
+	}
+	messages := make([]types.MessageItem, 0, len(resp.GetMessages()))
+	for _, m := range resp.GetMessages() {
+		messages = append(messages, s.messageView(m))
+	}
+	nextID := ""
+	if resp.GetNextCursorId() > 0 {
+		nextID = strconv.FormatInt(resp.GetNextCursorId(), 10)
+	}
+	return &types.GetConversationMessagesResponse{
+		Messages: messages, NextCursorId: nextID, HasMore: resp.GetHasMore(),
 	}, nil
 }
 

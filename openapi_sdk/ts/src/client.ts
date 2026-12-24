@@ -105,6 +105,24 @@ export class Client {
     );
   }
 
+  // getConversationMessages pages forward or backward from a message cursor.
+  async getConversationMessages(
+    conversationID: string,
+    req: t.GetConversationMessagesRequest = {},
+    opts?: RequestOptions,
+  ): Promise<t.GetConversationMessagesResponse> {
+    const q = new URLSearchParams();
+    if (req.cursorId) q.set("cursor_id", req.cursorId);
+    if (req.direction) q.set("direction", req.direction);
+    if (req.limit && req.limit > 0) q.set("limit", String(req.limit));
+    return this.doJSON<t.GetConversationMessagesResponse>(
+      "GET",
+      `/conversations/${encodeURIComponent(conversationID)}/messages`,
+      q,
+      opts,
+    );
+  }
+
   async getConversationMembers(
     conversationID: string,
     opts?: RequestOptions,

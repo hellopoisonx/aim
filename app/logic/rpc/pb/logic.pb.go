@@ -5580,6 +5580,144 @@ func (x *GetExternalConversationHistoryReq) GetLimit() int32 {
 	return 0
 }
 
+// GetExternalConversationMessagesReq pages messages by cursor_id in either
+// direction. Messages are returned in ascending seq order for both directions.
+type GetExternalConversationMessagesReq struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	ShadowUserId   int64                  `protobuf:"varint,1,opt,name=shadow_user_id,json=shadowUserId,proto3" json:"shadow_user_id,omitempty"`
+	ConversationId int64                  `protobuf:"varint,2,opt,name=conversation_id,json=conversationId,proto3" json:"conversation_id,omitempty"`
+	Direction      string                 `protobuf:"bytes,3,opt,name=direction,proto3" json:"direction,omitempty"`                // forward | backward
+	CursorId       int64                  `protobuf:"varint,4,opt,name=cursor_id,json=cursorId,proto3" json:"cursor_id,omitempty"` // message ID; 0 starts at the newest page (backward) or oldest message (forward)
+	Limit          int32                  `protobuf:"varint,5,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *GetExternalConversationMessagesReq) Reset() {
+	*x = GetExternalConversationMessagesReq{}
+	mi := &file_app_logic_rpc_logic_proto_msgTypes[97]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetExternalConversationMessagesReq) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetExternalConversationMessagesReq) ProtoMessage() {}
+
+func (x *GetExternalConversationMessagesReq) ProtoReflect() protoreflect.Message {
+	mi := &file_app_logic_rpc_logic_proto_msgTypes[97]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetExternalConversationMessagesReq.ProtoReflect.Descriptor instead.
+func (*GetExternalConversationMessagesReq) Descriptor() ([]byte, []int) {
+	return file_app_logic_rpc_logic_proto_rawDescGZIP(), []int{97}
+}
+
+func (x *GetExternalConversationMessagesReq) GetShadowUserId() int64 {
+	if x != nil {
+		return x.ShadowUserId
+	}
+	return 0
+}
+
+func (x *GetExternalConversationMessagesReq) GetConversationId() int64 {
+	if x != nil {
+		return x.ConversationId
+	}
+	return 0
+}
+
+func (x *GetExternalConversationMessagesReq) GetDirection() string {
+	if x != nil {
+		return x.Direction
+	}
+	return ""
+}
+
+func (x *GetExternalConversationMessagesReq) GetCursorId() int64 {
+	if x != nil {
+		return x.CursorId
+	}
+	return 0
+}
+
+func (x *GetExternalConversationMessagesReq) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+type GetExternalConversationMessagesResp struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Messages      []*MessageItem         `protobuf:"bytes,1,rep,name=messages,proto3" json:"messages,omitempty"`                                // seq ASC; read_details is left empty
+	NextCursorId  int64                  `protobuf:"varint,2,opt,name=next_cursor_id,json=nextCursorId,proto3" json:"next_cursor_id,omitempty"` // newest message ID for forward, oldest for backward
+	HasMore       bool                   `protobuf:"varint,3,opt,name=has_more,json=hasMore,proto3" json:"has_more,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetExternalConversationMessagesResp) Reset() {
+	*x = GetExternalConversationMessagesResp{}
+	mi := &file_app_logic_rpc_logic_proto_msgTypes[98]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetExternalConversationMessagesResp) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetExternalConversationMessagesResp) ProtoMessage() {}
+
+func (x *GetExternalConversationMessagesResp) ProtoReflect() protoreflect.Message {
+	mi := &file_app_logic_rpc_logic_proto_msgTypes[98]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetExternalConversationMessagesResp.ProtoReflect.Descriptor instead.
+func (*GetExternalConversationMessagesResp) Descriptor() ([]byte, []int) {
+	return file_app_logic_rpc_logic_proto_rawDescGZIP(), []int{98}
+}
+
+func (x *GetExternalConversationMessagesResp) GetMessages() []*MessageItem {
+	if x != nil {
+		return x.Messages
+	}
+	return nil
+}
+
+func (x *GetExternalConversationMessagesResp) GetNextCursorId() int64 {
+	if x != nil {
+		return x.NextCursorId
+	}
+	return 0
+}
+
+func (x *GetExternalConversationMessagesResp) GetHasMore() bool {
+	if x != nil {
+		return x.HasMore
+	}
+	return false
+}
+
 type GetExternalConversationMembersReq struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	ShadowUserId   int64                  `protobuf:"varint,1,opt,name=shadow_user_id,json=shadowUserId,proto3" json:"shadow_user_id,omitempty"`
@@ -5590,7 +5728,7 @@ type GetExternalConversationMembersReq struct {
 
 func (x *GetExternalConversationMembersReq) Reset() {
 	*x = GetExternalConversationMembersReq{}
-	mi := &file_app_logic_rpc_logic_proto_msgTypes[97]
+	mi := &file_app_logic_rpc_logic_proto_msgTypes[99]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5602,7 +5740,7 @@ func (x *GetExternalConversationMembersReq) String() string {
 func (*GetExternalConversationMembersReq) ProtoMessage() {}
 
 func (x *GetExternalConversationMembersReq) ProtoReflect() protoreflect.Message {
-	mi := &file_app_logic_rpc_logic_proto_msgTypes[97]
+	mi := &file_app_logic_rpc_logic_proto_msgTypes[99]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5615,7 +5753,7 @@ func (x *GetExternalConversationMembersReq) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use GetExternalConversationMembersReq.ProtoReflect.Descriptor instead.
 func (*GetExternalConversationMembersReq) Descriptor() ([]byte, []int) {
-	return file_app_logic_rpc_logic_proto_rawDescGZIP(), []int{97}
+	return file_app_logic_rpc_logic_proto_rawDescGZIP(), []int{99}
 }
 
 func (x *GetExternalConversationMembersReq) GetShadowUserId() int64 {
@@ -5643,7 +5781,7 @@ type UpdateExternalReadReceiptReq struct {
 
 func (x *UpdateExternalReadReceiptReq) Reset() {
 	*x = UpdateExternalReadReceiptReq{}
-	mi := &file_app_logic_rpc_logic_proto_msgTypes[98]
+	mi := &file_app_logic_rpc_logic_proto_msgTypes[100]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5655,7 +5793,7 @@ func (x *UpdateExternalReadReceiptReq) String() string {
 func (*UpdateExternalReadReceiptReq) ProtoMessage() {}
 
 func (x *UpdateExternalReadReceiptReq) ProtoReflect() protoreflect.Message {
-	mi := &file_app_logic_rpc_logic_proto_msgTypes[98]
+	mi := &file_app_logic_rpc_logic_proto_msgTypes[100]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5668,7 +5806,7 @@ func (x *UpdateExternalReadReceiptReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateExternalReadReceiptReq.ProtoReflect.Descriptor instead.
 func (*UpdateExternalReadReceiptReq) Descriptor() ([]byte, []int) {
-	return file_app_logic_rpc_logic_proto_rawDescGZIP(), []int{98}
+	return file_app_logic_rpc_logic_proto_rawDescGZIP(), []int{100}
 }
 
 func (x *UpdateExternalReadReceiptReq) GetShadowUserId() int64 {
@@ -5702,7 +5840,7 @@ type ListExternalReadStatesReq struct {
 
 func (x *ListExternalReadStatesReq) Reset() {
 	*x = ListExternalReadStatesReq{}
-	mi := &file_app_logic_rpc_logic_proto_msgTypes[99]
+	mi := &file_app_logic_rpc_logic_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5714,7 +5852,7 @@ func (x *ListExternalReadStatesReq) String() string {
 func (*ListExternalReadStatesReq) ProtoMessage() {}
 
 func (x *ListExternalReadStatesReq) ProtoReflect() protoreflect.Message {
-	mi := &file_app_logic_rpc_logic_proto_msgTypes[99]
+	mi := &file_app_logic_rpc_logic_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5727,7 +5865,7 @@ func (x *ListExternalReadStatesReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListExternalReadStatesReq.ProtoReflect.Descriptor instead.
 func (*ListExternalReadStatesReq) Descriptor() ([]byte, []int) {
-	return file_app_logic_rpc_logic_proto_rawDescGZIP(), []int{99}
+	return file_app_logic_rpc_logic_proto_rawDescGZIP(), []int{101}
 }
 
 func (x *ListExternalReadStatesReq) GetShadowUserId() int64 {
@@ -5763,7 +5901,7 @@ type IngestMessageReq struct {
 
 func (x *IngestMessageReq) Reset() {
 	*x = IngestMessageReq{}
-	mi := &file_app_logic_rpc_logic_proto_msgTypes[100]
+	mi := &file_app_logic_rpc_logic_proto_msgTypes[102]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5775,7 +5913,7 @@ func (x *IngestMessageReq) String() string {
 func (*IngestMessageReq) ProtoMessage() {}
 
 func (x *IngestMessageReq) ProtoReflect() protoreflect.Message {
-	mi := &file_app_logic_rpc_logic_proto_msgTypes[100]
+	mi := &file_app_logic_rpc_logic_proto_msgTypes[102]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5788,7 +5926,7 @@ func (x *IngestMessageReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IngestMessageReq.ProtoReflect.Descriptor instead.
 func (*IngestMessageReq) Descriptor() ([]byte, []int) {
-	return file_app_logic_rpc_logic_proto_rawDescGZIP(), []int{100}
+	return file_app_logic_rpc_logic_proto_rawDescGZIP(), []int{102}
 }
 
 func (x *IngestMessageReq) GetSenderId() int64 {
@@ -5852,7 +5990,7 @@ type IngestMessageResp struct {
 
 func (x *IngestMessageResp) Reset() {
 	*x = IngestMessageResp{}
-	mi := &file_app_logic_rpc_logic_proto_msgTypes[101]
+	mi := &file_app_logic_rpc_logic_proto_msgTypes[103]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5864,7 +6002,7 @@ func (x *IngestMessageResp) String() string {
 func (*IngestMessageResp) ProtoMessage() {}
 
 func (x *IngestMessageResp) ProtoReflect() protoreflect.Message {
-	mi := &file_app_logic_rpc_logic_proto_msgTypes[101]
+	mi := &file_app_logic_rpc_logic_proto_msgTypes[103]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5877,7 +6015,7 @@ func (x *IngestMessageResp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IngestMessageResp.ProtoReflect.Descriptor instead.
 func (*IngestMessageResp) Descriptor() ([]byte, []int) {
-	return file_app_logic_rpc_logic_proto_rawDescGZIP(), []int{101}
+	return file_app_logic_rpc_logic_proto_rawDescGZIP(), []int{103}
 }
 
 func (x *IngestMessageResp) GetMessageId() int64 {
@@ -6318,7 +6456,17 @@ const file_app_logic_rpc_logic_proto_rawDesc = "" +
 	"\x0fconversation_id\x18\x02 \x01(\x03R\x0econversationId\x12*\n" +
 	"\x11cursor_created_at\x18\x03 \x01(\x03R\x0fcursorCreatedAt\x12\x1b\n" +
 	"\tcursor_id\x18\x04 \x01(\x03R\bcursorId\x12\x14\n" +
-	"\x05limit\x18\x05 \x01(\x05R\x05limit\"r\n" +
+	"\x05limit\x18\x05 \x01(\x05R\x05limit\"\xc4\x01\n" +
+	"\"GetExternalConversationMessagesReq\x12$\n" +
+	"\x0eshadow_user_id\x18\x01 \x01(\x03R\fshadowUserId\x12'\n" +
+	"\x0fconversation_id\x18\x02 \x01(\x03R\x0econversationId\x12\x1c\n" +
+	"\tdirection\x18\x03 \x01(\tR\tdirection\x12\x1b\n" +
+	"\tcursor_id\x18\x04 \x01(\x03R\bcursorId\x12\x14\n" +
+	"\x05limit\x18\x05 \x01(\x05R\x05limit\"\x96\x01\n" +
+	"#GetExternalConversationMessagesResp\x12.\n" +
+	"\bmessages\x18\x01 \x03(\v2\x12.logic.MessageItemR\bmessages\x12$\n" +
+	"\x0enext_cursor_id\x18\x02 \x01(\x03R\fnextCursorId\x12\x19\n" +
+	"\bhas_more\x18\x03 \x01(\bR\ahasMore\"r\n" +
 	"!GetExternalConversationMembersReq\x12$\n" +
 	"\x0eshadow_user_id\x18\x01 \x01(\x03R\fshadowUserId\x12'\n" +
 	"\x0fconversation_id\x18\x02 \x01(\x03R\x0econversationId\"\x9e\x01\n" +
@@ -6386,7 +6534,8 @@ const file_app_logic_rpc_logic_proto_rawDesc = "" +
 	"\x0fRemoveFriendTag\x12\x19.logic.RemoveFriendTagReq\x1a\x1a.logic.RemoveFriendTagResp2\xcb\x01\n" +
 	"\x17SearchProjectionService\x12T\n" +
 	"\x13GetSearchProjection\x12\x1d.logic.GetSearchProjectionReq\x1a\x1e.logic.GetSearchProjectionResp\x12Z\n" +
-	"\x15ListSearchProjections\x12\x1f.logic.ListSearchProjectionsReq\x1a .logic.ListSearchProjectionsResp2\x99\t\n" +
+	"\x15ListSearchProjections\x12\x1f.logic.ListSearchProjectionsReq\x1a .logic.ListSearchProjectionsResp2\x93\n" +
+	"\n" +
 	"\x14OpenAPIBridgeService\x12Q\n" +
 	"\x14EnsureShadowIdentity\x12\x1e.logic.EnsureShadowIdentityReq\x1a\x19.logic.ShadowIdentityResp\x12K\n" +
 	"\x11SyncShadowProfile\x12\x1b.logic.SyncShadowProfileReq\x1a\x19.logic.ShadowIdentityResp\x12G\n" +
@@ -6396,7 +6545,8 @@ const file_app_logic_rpc_logic_proto_rawDesc = "" +
 	" CreateExternalDirectConversation\x12*.logic.CreateExternalDirectConversationReq\x1a+.logic.CreateExternalDirectConversationResp\x12Z\n" +
 	"\x15IngestExternalMessage\x12\x1f.logic.IngestExternalMessageReq\x1a .logic.IngestExternalMessageResp\x12f\n" +
 	"\x19ListExternalConversations\x12#.logic.ListExternalConversationsReq\x1a$.logic.ListExternalConversationsResp\x12m\n" +
-	"\x1eGetExternalConversationHistory\x12(.logic.GetExternalConversationHistoryReq\x1a!.logic.GetConversationHistoryResp\x12s\n" +
+	"\x1eGetExternalConversationHistory\x12(.logic.GetExternalConversationHistoryReq\x1a!.logic.GetConversationHistoryResp\x12x\n" +
+	"\x1fGetExternalConversationMessages\x12).logic.GetExternalConversationMessagesReq\x1a*.logic.GetExternalConversationMessagesResp\x12s\n" +
 	"\x1eGetExternalConversationMembers\x12(.logic.GetExternalConversationMembersReq\x1a'.logic.GetConversationMembersDetailResp\x12^\n" +
 	"\x19UpdateExternalReadReceipt\x12#.logic.UpdateExternalReadReceiptReq\x1a\x1c.logic.UpdateReadReceiptResp\x12a\n" +
 	"\x16ListExternalReadStates\x12 .logic.ListExternalReadStatesReq\x1a%.logic.ListConversationReadStatesResp2T\n" +
@@ -6415,7 +6565,7 @@ func file_app_logic_rpc_logic_proto_rawDescGZIP() []byte {
 	return file_app_logic_rpc_logic_proto_rawDescData
 }
 
-var file_app_logic_rpc_logic_proto_msgTypes = make([]protoimpl.MessageInfo, 102)
+var file_app_logic_rpc_logic_proto_msgTypes = make([]protoimpl.MessageInfo, 104)
 var file_app_logic_rpc_logic_proto_goTypes = []any{
 	(*CheckMessagePermissionReq)(nil),            // 0: logic.CheckMessagePermissionReq
 	(*CheckMessagePermissionResp)(nil),           // 1: logic.CheckMessagePermissionResp
@@ -6514,11 +6664,13 @@ var file_app_logic_rpc_logic_proto_goTypes = []any{
 	(*ListExternalConversationsReq)(nil),         // 94: logic.ListExternalConversationsReq
 	(*ListExternalConversationsResp)(nil),        // 95: logic.ListExternalConversationsResp
 	(*GetExternalConversationHistoryReq)(nil),    // 96: logic.GetExternalConversationHistoryReq
-	(*GetExternalConversationMembersReq)(nil),    // 97: logic.GetExternalConversationMembersReq
-	(*UpdateExternalReadReceiptReq)(nil),         // 98: logic.UpdateExternalReadReceiptReq
-	(*ListExternalReadStatesReq)(nil),            // 99: logic.ListExternalReadStatesReq
-	(*IngestMessageReq)(nil),                     // 100: logic.IngestMessageReq
-	(*IngestMessageResp)(nil),                    // 101: logic.IngestMessageResp
+	(*GetExternalConversationMessagesReq)(nil),   // 97: logic.GetExternalConversationMessagesReq
+	(*GetExternalConversationMessagesResp)(nil),  // 98: logic.GetExternalConversationMessagesResp
+	(*GetExternalConversationMembersReq)(nil),    // 99: logic.GetExternalConversationMembersReq
+	(*UpdateExternalReadReceiptReq)(nil),         // 100: logic.UpdateExternalReadReceiptReq
+	(*ListExternalReadStatesReq)(nil),            // 101: logic.ListExternalReadStatesReq
+	(*IngestMessageReq)(nil),                     // 102: logic.IngestMessageReq
+	(*IngestMessageResp)(nil),                    // 103: logic.IngestMessageResp
 }
 var file_app_logic_rpc_logic_proto_depIdxs = []int32{
 	2,   // 0: logic.CreateUserInfoResp.user:type_name -> logic.UserInfoResponse
@@ -6555,111 +6707,114 @@ var file_app_logic_rpc_logic_proto_depIdxs = []int32{
 	16,  // 31: logic.InstallShadowMemberResp.conversation:type_name -> logic.ConversationResponse
 	16,  // 32: logic.CreateExternalDirectConversationResp.conversation:type_name -> logic.ConversationResponse
 	16,  // 33: logic.ListExternalConversationsResp.conversations:type_name -> logic.ConversationResponse
-	0,   // 34: logic.PermissionService.CheckMessagePermission:input_type -> logic.CheckMessagePermissionReq
-	3,   // 35: logic.UserService.CreateUserInfo:input_type -> logic.CreateUserInfoReq
-	5,   // 36: logic.UserService.GetUserInfo:input_type -> logic.GetUserInfoReq
-	6,   // 37: logic.UserService.GetUserInfoByEmail:input_type -> logic.GetUserInfoByEmailReq
-	7,   // 38: logic.UserService.GetUserInfoByNickname:input_type -> logic.GetUserInfoByNicknameReq
-	9,   // 39: logic.UserService.UpdateUserInfoProfile:input_type -> logic.UpdateUserInfoProfileReq
-	11,  // 40: logic.UserService.UpdateUserInfoStatus:input_type -> logic.UpdateUserInfoStatusReq
-	13,  // 41: logic.UserService.SearchUserInfoByNickname:input_type -> logic.SearchUserInfoByNicknameReq
-	15,  // 42: logic.ConversationService.CreateConversation:input_type -> logic.CreateConversationReq
-	41,  // 43: logic.ConversationService.GetConversationHistory:input_type -> logic.GetConversationHistoryReq
-	47,  // 44: logic.ConversationService.GetConversationTimeline:input_type -> logic.GetConversationTimelineReq
-	18,  // 45: logic.ConversationService.GetConversationMembers:input_type -> logic.GetConversationMembersReq
-	20,  // 46: logic.ConversationService.GetUserConversations:input_type -> logic.GetUserConversationsReq
-	22,  // 47: logic.ConversationService.AddGroupMembers:input_type -> logic.AddGroupMembersReq
-	24,  // 48: logic.ConversationService.RemoveGroupMembers:input_type -> logic.RemoveGroupMembersReq
-	26,  // 49: logic.ConversationService.LeaveGroup:input_type -> logic.LeaveGroupReq
-	28,  // 50: logic.ConversationService.DismissGroup:input_type -> logic.DismissGroupReq
-	30,  // 51: logic.ConversationService.UpdateGroupInfo:input_type -> logic.UpdateGroupInfoReq
-	32,  // 52: logic.ConversationService.GrantGroupAdmin:input_type -> logic.GrantGroupAdminReq
-	34,  // 53: logic.ConversationService.RevokeGroupAdmin:input_type -> logic.RevokeGroupAdminReq
-	36,  // 54: logic.ConversationService.TransferGroupOwner:input_type -> logic.TransferGroupOwnerReq
-	38,  // 55: logic.ConversationService.GetConversationMembersDetail:input_type -> logic.GetConversationMembersDetailReq
-	49,  // 56: logic.ConversationService.UpdateReadReceipt:input_type -> logic.UpdateReadReceiptReq
-	51,  // 57: logic.ConversationService.ListConversationReadStates:input_type -> logic.ListConversationReadStatesReq
-	53,  // 58: logic.FriendshipService.AddFriend:input_type -> logic.AddFriendReq
-	56,  // 59: logic.FriendshipService.ListFriendApplications:input_type -> logic.ListFriendApplicationsReq
-	58,  // 60: logic.FriendshipService.AcceptFriend:input_type -> logic.AcceptFriendReq
-	60,  // 61: logic.FriendshipService.RejectFriend:input_type -> logic.RejectFriendReq
-	62,  // 62: logic.FriendshipService.ListFriends:input_type -> logic.ListFriendsReq
-	65,  // 63: logic.FriendshipService.CreateFriendTag:input_type -> logic.CreateFriendTagReq
-	67,  // 64: logic.FriendshipService.RenameFriendTag:input_type -> logic.RenameFriendTagReq
-	69,  // 65: logic.FriendshipService.DeleteFriendTag:input_type -> logic.DeleteFriendTagReq
-	71,  // 66: logic.FriendshipService.ListFriendTags:input_type -> logic.ListFriendTagsReq
-	73,  // 67: logic.FriendshipService.SetFriendTags:input_type -> logic.SetFriendTagsReq
-	75,  // 68: logic.FriendshipService.RemoveFriendTag:input_type -> logic.RemoveFriendTagReq
-	77,  // 69: logic.SearchProjectionService.GetSearchProjection:input_type -> logic.GetSearchProjectionReq
-	80,  // 70: logic.SearchProjectionService.ListSearchProjections:input_type -> logic.ListSearchProjectionsReq
-	82,  // 71: logic.OpenAPIBridgeService.EnsureShadowIdentity:input_type -> logic.EnsureShadowIdentityReq
-	83,  // 72: logic.OpenAPIBridgeService.SyncShadowProfile:input_type -> logic.SyncShadowProfileReq
-	84,  // 73: logic.OpenAPIBridgeService.SetShadowStatus:input_type -> logic.SetShadowStatusReq
-	86,  // 74: logic.OpenAPIBridgeService.InstallShadowMember:input_type -> logic.InstallShadowMemberReq
-	88,  // 75: logic.OpenAPIBridgeService.UninstallShadowMember:input_type -> logic.UninstallShadowMemberReq
-	90,  // 76: logic.OpenAPIBridgeService.CreateExternalDirectConversation:input_type -> logic.CreateExternalDirectConversationReq
-	92,  // 77: logic.OpenAPIBridgeService.IngestExternalMessage:input_type -> logic.IngestExternalMessageReq
-	94,  // 78: logic.OpenAPIBridgeService.ListExternalConversations:input_type -> logic.ListExternalConversationsReq
-	96,  // 79: logic.OpenAPIBridgeService.GetExternalConversationHistory:input_type -> logic.GetExternalConversationHistoryReq
-	97,  // 80: logic.OpenAPIBridgeService.GetExternalConversationMembers:input_type -> logic.GetExternalConversationMembersReq
-	98,  // 81: logic.OpenAPIBridgeService.UpdateExternalReadReceipt:input_type -> logic.UpdateExternalReadReceiptReq
-	99,  // 82: logic.OpenAPIBridgeService.ListExternalReadStates:input_type -> logic.ListExternalReadStatesReq
-	100, // 83: logic.MessageService.IngestMessage:input_type -> logic.IngestMessageReq
-	1,   // 84: logic.PermissionService.CheckMessagePermission:output_type -> logic.CheckMessagePermissionResp
-	4,   // 85: logic.UserService.CreateUserInfo:output_type -> logic.CreateUserInfoResp
-	8,   // 86: logic.UserService.GetUserInfo:output_type -> logic.GetUserInfoResp
-	8,   // 87: logic.UserService.GetUserInfoByEmail:output_type -> logic.GetUserInfoResp
-	8,   // 88: logic.UserService.GetUserInfoByNickname:output_type -> logic.GetUserInfoResp
-	10,  // 89: logic.UserService.UpdateUserInfoProfile:output_type -> logic.UpdateUserInfoProfileResp
-	12,  // 90: logic.UserService.UpdateUserInfoStatus:output_type -> logic.UpdateUserInfoStatusResp
-	14,  // 91: logic.UserService.SearchUserInfoByNickname:output_type -> logic.SearchUserInfoByNicknameResp
-	17,  // 92: logic.ConversationService.CreateConversation:output_type -> logic.CreateConversationResp
-	46,  // 93: logic.ConversationService.GetConversationHistory:output_type -> logic.GetConversationHistoryResp
-	48,  // 94: logic.ConversationService.GetConversationTimeline:output_type -> logic.GetConversationTimelineResp
-	19,  // 95: logic.ConversationService.GetConversationMembers:output_type -> logic.GetConversationMembersResp
-	21,  // 96: logic.ConversationService.GetUserConversations:output_type -> logic.GetUserConversationsResp
-	23,  // 97: logic.ConversationService.AddGroupMembers:output_type -> logic.AddGroupMembersResp
-	25,  // 98: logic.ConversationService.RemoveGroupMembers:output_type -> logic.RemoveGroupMembersResp
-	27,  // 99: logic.ConversationService.LeaveGroup:output_type -> logic.LeaveGroupResp
-	29,  // 100: logic.ConversationService.DismissGroup:output_type -> logic.DismissGroupResp
-	31,  // 101: logic.ConversationService.UpdateGroupInfo:output_type -> logic.UpdateGroupInfoResp
-	33,  // 102: logic.ConversationService.GrantGroupAdmin:output_type -> logic.GrantGroupAdminResp
-	35,  // 103: logic.ConversationService.RevokeGroupAdmin:output_type -> logic.RevokeGroupAdminResp
-	37,  // 104: logic.ConversationService.TransferGroupOwner:output_type -> logic.TransferGroupOwnerResp
-	40,  // 105: logic.ConversationService.GetConversationMembersDetail:output_type -> logic.GetConversationMembersDetailResp
-	50,  // 106: logic.ConversationService.UpdateReadReceipt:output_type -> logic.UpdateReadReceiptResp
-	52,  // 107: logic.ConversationService.ListConversationReadStates:output_type -> logic.ListConversationReadStatesResp
-	55,  // 108: logic.FriendshipService.AddFriend:output_type -> logic.AddFriendResp
-	57,  // 109: logic.FriendshipService.ListFriendApplications:output_type -> logic.ListFriendApplicationsResp
-	59,  // 110: logic.FriendshipService.AcceptFriend:output_type -> logic.AcceptFriendResp
-	61,  // 111: logic.FriendshipService.RejectFriend:output_type -> logic.RejectFriendResp
-	63,  // 112: logic.FriendshipService.ListFriends:output_type -> logic.ListFriendsResp
-	66,  // 113: logic.FriendshipService.CreateFriendTag:output_type -> logic.CreateFriendTagResp
-	68,  // 114: logic.FriendshipService.RenameFriendTag:output_type -> logic.RenameFriendTagResp
-	70,  // 115: logic.FriendshipService.DeleteFriendTag:output_type -> logic.DeleteFriendTagResp
-	72,  // 116: logic.FriendshipService.ListFriendTags:output_type -> logic.ListFriendTagsResp
-	74,  // 117: logic.FriendshipService.SetFriendTags:output_type -> logic.SetFriendTagsResp
-	76,  // 118: logic.FriendshipService.RemoveFriendTag:output_type -> logic.RemoveFriendTagResp
-	79,  // 119: logic.SearchProjectionService.GetSearchProjection:output_type -> logic.GetSearchProjectionResp
-	81,  // 120: logic.SearchProjectionService.ListSearchProjections:output_type -> logic.ListSearchProjectionsResp
-	85,  // 121: logic.OpenAPIBridgeService.EnsureShadowIdentity:output_type -> logic.ShadowIdentityResp
-	85,  // 122: logic.OpenAPIBridgeService.SyncShadowProfile:output_type -> logic.ShadowIdentityResp
-	85,  // 123: logic.OpenAPIBridgeService.SetShadowStatus:output_type -> logic.ShadowIdentityResp
-	87,  // 124: logic.OpenAPIBridgeService.InstallShadowMember:output_type -> logic.InstallShadowMemberResp
-	89,  // 125: logic.OpenAPIBridgeService.UninstallShadowMember:output_type -> logic.UninstallShadowMemberResp
-	91,  // 126: logic.OpenAPIBridgeService.CreateExternalDirectConversation:output_type -> logic.CreateExternalDirectConversationResp
-	93,  // 127: logic.OpenAPIBridgeService.IngestExternalMessage:output_type -> logic.IngestExternalMessageResp
-	95,  // 128: logic.OpenAPIBridgeService.ListExternalConversations:output_type -> logic.ListExternalConversationsResp
-	46,  // 129: logic.OpenAPIBridgeService.GetExternalConversationHistory:output_type -> logic.GetConversationHistoryResp
-	40,  // 130: logic.OpenAPIBridgeService.GetExternalConversationMembers:output_type -> logic.GetConversationMembersDetailResp
-	50,  // 131: logic.OpenAPIBridgeService.UpdateExternalReadReceipt:output_type -> logic.UpdateReadReceiptResp
-	52,  // 132: logic.OpenAPIBridgeService.ListExternalReadStates:output_type -> logic.ListConversationReadStatesResp
-	101, // 133: logic.MessageService.IngestMessage:output_type -> logic.IngestMessageResp
-	84,  // [84:134] is the sub-list for method output_type
-	34,  // [34:84] is the sub-list for method input_type
-	34,  // [34:34] is the sub-list for extension type_name
-	34,  // [34:34] is the sub-list for extension extendee
-	0,   // [0:34] is the sub-list for field type_name
+	44,  // 34: logic.GetExternalConversationMessagesResp.messages:type_name -> logic.MessageItem
+	0,   // 35: logic.PermissionService.CheckMessagePermission:input_type -> logic.CheckMessagePermissionReq
+	3,   // 36: logic.UserService.CreateUserInfo:input_type -> logic.CreateUserInfoReq
+	5,   // 37: logic.UserService.GetUserInfo:input_type -> logic.GetUserInfoReq
+	6,   // 38: logic.UserService.GetUserInfoByEmail:input_type -> logic.GetUserInfoByEmailReq
+	7,   // 39: logic.UserService.GetUserInfoByNickname:input_type -> logic.GetUserInfoByNicknameReq
+	9,   // 40: logic.UserService.UpdateUserInfoProfile:input_type -> logic.UpdateUserInfoProfileReq
+	11,  // 41: logic.UserService.UpdateUserInfoStatus:input_type -> logic.UpdateUserInfoStatusReq
+	13,  // 42: logic.UserService.SearchUserInfoByNickname:input_type -> logic.SearchUserInfoByNicknameReq
+	15,  // 43: logic.ConversationService.CreateConversation:input_type -> logic.CreateConversationReq
+	41,  // 44: logic.ConversationService.GetConversationHistory:input_type -> logic.GetConversationHistoryReq
+	47,  // 45: logic.ConversationService.GetConversationTimeline:input_type -> logic.GetConversationTimelineReq
+	18,  // 46: logic.ConversationService.GetConversationMembers:input_type -> logic.GetConversationMembersReq
+	20,  // 47: logic.ConversationService.GetUserConversations:input_type -> logic.GetUserConversationsReq
+	22,  // 48: logic.ConversationService.AddGroupMembers:input_type -> logic.AddGroupMembersReq
+	24,  // 49: logic.ConversationService.RemoveGroupMembers:input_type -> logic.RemoveGroupMembersReq
+	26,  // 50: logic.ConversationService.LeaveGroup:input_type -> logic.LeaveGroupReq
+	28,  // 51: logic.ConversationService.DismissGroup:input_type -> logic.DismissGroupReq
+	30,  // 52: logic.ConversationService.UpdateGroupInfo:input_type -> logic.UpdateGroupInfoReq
+	32,  // 53: logic.ConversationService.GrantGroupAdmin:input_type -> logic.GrantGroupAdminReq
+	34,  // 54: logic.ConversationService.RevokeGroupAdmin:input_type -> logic.RevokeGroupAdminReq
+	36,  // 55: logic.ConversationService.TransferGroupOwner:input_type -> logic.TransferGroupOwnerReq
+	38,  // 56: logic.ConversationService.GetConversationMembersDetail:input_type -> logic.GetConversationMembersDetailReq
+	49,  // 57: logic.ConversationService.UpdateReadReceipt:input_type -> logic.UpdateReadReceiptReq
+	51,  // 58: logic.ConversationService.ListConversationReadStates:input_type -> logic.ListConversationReadStatesReq
+	53,  // 59: logic.FriendshipService.AddFriend:input_type -> logic.AddFriendReq
+	56,  // 60: logic.FriendshipService.ListFriendApplications:input_type -> logic.ListFriendApplicationsReq
+	58,  // 61: logic.FriendshipService.AcceptFriend:input_type -> logic.AcceptFriendReq
+	60,  // 62: logic.FriendshipService.RejectFriend:input_type -> logic.RejectFriendReq
+	62,  // 63: logic.FriendshipService.ListFriends:input_type -> logic.ListFriendsReq
+	65,  // 64: logic.FriendshipService.CreateFriendTag:input_type -> logic.CreateFriendTagReq
+	67,  // 65: logic.FriendshipService.RenameFriendTag:input_type -> logic.RenameFriendTagReq
+	69,  // 66: logic.FriendshipService.DeleteFriendTag:input_type -> logic.DeleteFriendTagReq
+	71,  // 67: logic.FriendshipService.ListFriendTags:input_type -> logic.ListFriendTagsReq
+	73,  // 68: logic.FriendshipService.SetFriendTags:input_type -> logic.SetFriendTagsReq
+	75,  // 69: logic.FriendshipService.RemoveFriendTag:input_type -> logic.RemoveFriendTagReq
+	77,  // 70: logic.SearchProjectionService.GetSearchProjection:input_type -> logic.GetSearchProjectionReq
+	80,  // 71: logic.SearchProjectionService.ListSearchProjections:input_type -> logic.ListSearchProjectionsReq
+	82,  // 72: logic.OpenAPIBridgeService.EnsureShadowIdentity:input_type -> logic.EnsureShadowIdentityReq
+	83,  // 73: logic.OpenAPIBridgeService.SyncShadowProfile:input_type -> logic.SyncShadowProfileReq
+	84,  // 74: logic.OpenAPIBridgeService.SetShadowStatus:input_type -> logic.SetShadowStatusReq
+	86,  // 75: logic.OpenAPIBridgeService.InstallShadowMember:input_type -> logic.InstallShadowMemberReq
+	88,  // 76: logic.OpenAPIBridgeService.UninstallShadowMember:input_type -> logic.UninstallShadowMemberReq
+	90,  // 77: logic.OpenAPIBridgeService.CreateExternalDirectConversation:input_type -> logic.CreateExternalDirectConversationReq
+	92,  // 78: logic.OpenAPIBridgeService.IngestExternalMessage:input_type -> logic.IngestExternalMessageReq
+	94,  // 79: logic.OpenAPIBridgeService.ListExternalConversations:input_type -> logic.ListExternalConversationsReq
+	96,  // 80: logic.OpenAPIBridgeService.GetExternalConversationHistory:input_type -> logic.GetExternalConversationHistoryReq
+	97,  // 81: logic.OpenAPIBridgeService.GetExternalConversationMessages:input_type -> logic.GetExternalConversationMessagesReq
+	99,  // 82: logic.OpenAPIBridgeService.GetExternalConversationMembers:input_type -> logic.GetExternalConversationMembersReq
+	100, // 83: logic.OpenAPIBridgeService.UpdateExternalReadReceipt:input_type -> logic.UpdateExternalReadReceiptReq
+	101, // 84: logic.OpenAPIBridgeService.ListExternalReadStates:input_type -> logic.ListExternalReadStatesReq
+	102, // 85: logic.MessageService.IngestMessage:input_type -> logic.IngestMessageReq
+	1,   // 86: logic.PermissionService.CheckMessagePermission:output_type -> logic.CheckMessagePermissionResp
+	4,   // 87: logic.UserService.CreateUserInfo:output_type -> logic.CreateUserInfoResp
+	8,   // 88: logic.UserService.GetUserInfo:output_type -> logic.GetUserInfoResp
+	8,   // 89: logic.UserService.GetUserInfoByEmail:output_type -> logic.GetUserInfoResp
+	8,   // 90: logic.UserService.GetUserInfoByNickname:output_type -> logic.GetUserInfoResp
+	10,  // 91: logic.UserService.UpdateUserInfoProfile:output_type -> logic.UpdateUserInfoProfileResp
+	12,  // 92: logic.UserService.UpdateUserInfoStatus:output_type -> logic.UpdateUserInfoStatusResp
+	14,  // 93: logic.UserService.SearchUserInfoByNickname:output_type -> logic.SearchUserInfoByNicknameResp
+	17,  // 94: logic.ConversationService.CreateConversation:output_type -> logic.CreateConversationResp
+	46,  // 95: logic.ConversationService.GetConversationHistory:output_type -> logic.GetConversationHistoryResp
+	48,  // 96: logic.ConversationService.GetConversationTimeline:output_type -> logic.GetConversationTimelineResp
+	19,  // 97: logic.ConversationService.GetConversationMembers:output_type -> logic.GetConversationMembersResp
+	21,  // 98: logic.ConversationService.GetUserConversations:output_type -> logic.GetUserConversationsResp
+	23,  // 99: logic.ConversationService.AddGroupMembers:output_type -> logic.AddGroupMembersResp
+	25,  // 100: logic.ConversationService.RemoveGroupMembers:output_type -> logic.RemoveGroupMembersResp
+	27,  // 101: logic.ConversationService.LeaveGroup:output_type -> logic.LeaveGroupResp
+	29,  // 102: logic.ConversationService.DismissGroup:output_type -> logic.DismissGroupResp
+	31,  // 103: logic.ConversationService.UpdateGroupInfo:output_type -> logic.UpdateGroupInfoResp
+	33,  // 104: logic.ConversationService.GrantGroupAdmin:output_type -> logic.GrantGroupAdminResp
+	35,  // 105: logic.ConversationService.RevokeGroupAdmin:output_type -> logic.RevokeGroupAdminResp
+	37,  // 106: logic.ConversationService.TransferGroupOwner:output_type -> logic.TransferGroupOwnerResp
+	40,  // 107: logic.ConversationService.GetConversationMembersDetail:output_type -> logic.GetConversationMembersDetailResp
+	50,  // 108: logic.ConversationService.UpdateReadReceipt:output_type -> logic.UpdateReadReceiptResp
+	52,  // 109: logic.ConversationService.ListConversationReadStates:output_type -> logic.ListConversationReadStatesResp
+	55,  // 110: logic.FriendshipService.AddFriend:output_type -> logic.AddFriendResp
+	57,  // 111: logic.FriendshipService.ListFriendApplications:output_type -> logic.ListFriendApplicationsResp
+	59,  // 112: logic.FriendshipService.AcceptFriend:output_type -> logic.AcceptFriendResp
+	61,  // 113: logic.FriendshipService.RejectFriend:output_type -> logic.RejectFriendResp
+	63,  // 114: logic.FriendshipService.ListFriends:output_type -> logic.ListFriendsResp
+	66,  // 115: logic.FriendshipService.CreateFriendTag:output_type -> logic.CreateFriendTagResp
+	68,  // 116: logic.FriendshipService.RenameFriendTag:output_type -> logic.RenameFriendTagResp
+	70,  // 117: logic.FriendshipService.DeleteFriendTag:output_type -> logic.DeleteFriendTagResp
+	72,  // 118: logic.FriendshipService.ListFriendTags:output_type -> logic.ListFriendTagsResp
+	74,  // 119: logic.FriendshipService.SetFriendTags:output_type -> logic.SetFriendTagsResp
+	76,  // 120: logic.FriendshipService.RemoveFriendTag:output_type -> logic.RemoveFriendTagResp
+	79,  // 121: logic.SearchProjectionService.GetSearchProjection:output_type -> logic.GetSearchProjectionResp
+	81,  // 122: logic.SearchProjectionService.ListSearchProjections:output_type -> logic.ListSearchProjectionsResp
+	85,  // 123: logic.OpenAPIBridgeService.EnsureShadowIdentity:output_type -> logic.ShadowIdentityResp
+	85,  // 124: logic.OpenAPIBridgeService.SyncShadowProfile:output_type -> logic.ShadowIdentityResp
+	85,  // 125: logic.OpenAPIBridgeService.SetShadowStatus:output_type -> logic.ShadowIdentityResp
+	87,  // 126: logic.OpenAPIBridgeService.InstallShadowMember:output_type -> logic.InstallShadowMemberResp
+	89,  // 127: logic.OpenAPIBridgeService.UninstallShadowMember:output_type -> logic.UninstallShadowMemberResp
+	91,  // 128: logic.OpenAPIBridgeService.CreateExternalDirectConversation:output_type -> logic.CreateExternalDirectConversationResp
+	93,  // 129: logic.OpenAPIBridgeService.IngestExternalMessage:output_type -> logic.IngestExternalMessageResp
+	95,  // 130: logic.OpenAPIBridgeService.ListExternalConversations:output_type -> logic.ListExternalConversationsResp
+	46,  // 131: logic.OpenAPIBridgeService.GetExternalConversationHistory:output_type -> logic.GetConversationHistoryResp
+	98,  // 132: logic.OpenAPIBridgeService.GetExternalConversationMessages:output_type -> logic.GetExternalConversationMessagesResp
+	40,  // 133: logic.OpenAPIBridgeService.GetExternalConversationMembers:output_type -> logic.GetConversationMembersDetailResp
+	50,  // 134: logic.OpenAPIBridgeService.UpdateExternalReadReceipt:output_type -> logic.UpdateReadReceiptResp
+	52,  // 135: logic.OpenAPIBridgeService.ListExternalReadStates:output_type -> logic.ListConversationReadStatesResp
+	103, // 136: logic.MessageService.IngestMessage:output_type -> logic.IngestMessageResp
+	86,  // [86:137] is the sub-list for method output_type
+	35,  // [35:86] is the sub-list for method input_type
+	35,  // [35:35] is the sub-list for extension type_name
+	35,  // [35:35] is the sub-list for extension extendee
+	0,   // [0:35] is the sub-list for field type_name
 }
 
 func init() { file_app_logic_rpc_logic_proto_init() }
@@ -6674,7 +6829,7 @@ func file_app_logic_rpc_logic_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_app_logic_rpc_logic_proto_rawDesc), len(file_app_logic_rpc_logic_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   102,
+			NumMessages:   104,
 			NumExtensions: 0,
 			NumServices:   7,
 		},

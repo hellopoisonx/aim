@@ -295,6 +295,25 @@ class OpenAPIRuntimeClient:
             params=params,
         )
 
+    def get_messages(
+        self,
+        conversation_id: str | int,
+        *,
+        direction: str = "backward",
+        cursor_id: str = "",
+        limit: int = 50,
+    ) -> ApiResponse:
+        params: dict[str, Any] = {
+            "direction": direction,
+            "limit": int(limit),
+        }
+        if cursor_id:
+            params["cursor_id"] = str(cursor_id)
+        return self.http.get(
+            _url(self.prefix, f"/conversations/{conversation_id}/messages"),
+            params=params,
+        )
+
     def get_members(self, conversation_id: str | int) -> ApiResponse:
         return self.http.get(
             _url(self.prefix, f"/conversations/{conversation_id}/members")
@@ -433,21 +452,24 @@ class WebhookDelivery:
         return str((self.json or {}).get("type") or "")
 
     @property
-    def message(self) -> dict[str, Any]:
-        message = (self.json or {}).get("message")
-        return message if isinstance(message, dict) else {}
+    def cursor(self) -> dict[str, Any]:
+        cursor = (self.json or {}).get("cursor")
+        return cursor if isinstance(cursor, dict) else {}
 
     @property
     def conversation_id(self) -> str:
         return str((self.json or {}).get("conversation_id") or "")
 
     @property
-    def message_id(self) -> str:
-        return str(self.message.get("message_id") or "")
+    def cursor_id(self) -> str:
+        return str(self.cursor.get("message_id") or "")
 
     @property
-    def content(self) -> str:
-        return str(self.message.get("content") or "")
+    def cursor_created_at(self) -> int:
+        try:
+            return int(self.cursor.get("created_at") or 0)
+        except (TypeError, ValueError):
+            return 0
 
 
 class _WebhookHandler(BaseHTTPRequestHandler):

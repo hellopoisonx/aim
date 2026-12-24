@@ -5,7 +5,7 @@ package webhooksign
 import "github.com/hellopoisonx/aim/app/shared/openapiwebhook"
 
 type Envelope = openapiwebhook.Envelope
-type Message = openapiwebhook.Message
+type Cursor = openapiwebhook.Cursor
 
 const (
 	SignaturePrefix     = openapiwebhook.SignaturePrefix

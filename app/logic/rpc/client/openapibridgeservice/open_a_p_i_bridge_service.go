@@ -21,6 +21,8 @@ type (
 	GetConversationMembersDetailResp     = pb.GetConversationMembersDetailResp
 	GetExternalConversationHistoryReq    = pb.GetExternalConversationHistoryReq
 	GetExternalConversationMembersReq    = pb.GetExternalConversationMembersReq
+	GetExternalConversationMessagesReq   = pb.GetExternalConversationMessagesReq
+	GetExternalConversationMessagesResp  = pb.GetExternalConversationMessagesResp
 	IngestExternalMessageReq             = pb.IngestExternalMessageReq
 	IngestExternalMessageResp            = pb.IngestExternalMessageResp
 	InstallShadowMemberReq               = pb.InstallShadowMemberReq
@@ -47,6 +49,7 @@ type (
 		IngestExternalMessage(ctx context.Context, in *IngestExternalMessageReq, opts ...grpc.CallOption) (*IngestExternalMessageResp, error)
 		ListExternalConversations(ctx context.Context, in *ListExternalConversationsReq, opts ...grpc.CallOption) (*ListExternalConversationsResp, error)
 		GetExternalConversationHistory(ctx context.Context, in *GetExternalConversationHistoryReq, opts ...grpc.CallOption) (*GetConversationHistoryResp, error)
+		GetExternalConversationMessages(ctx context.Context, in *GetExternalConversationMessagesReq, opts ...grpc.CallOption) (*GetExternalConversationMessagesResp, error)
 		GetExternalConversationMembers(ctx context.Context, in *GetExternalConversationMembersReq, opts ...grpc.CallOption) (*GetConversationMembersDetailResp, error)
 		UpdateExternalReadReceipt(ctx context.Context, in *UpdateExternalReadReceiptReq, opts ...grpc.CallOption) (*UpdateReadReceiptResp, error)
 		ListExternalReadStates(ctx context.Context, in *ListExternalReadStatesReq, opts ...grpc.CallOption) (*ListConversationReadStatesResp, error)
@@ -106,6 +109,11 @@ func (m *defaultOpenAPIBridgeService) ListExternalConversations(ctx context.Cont
 func (m *defaultOpenAPIBridgeService) GetExternalConversationHistory(ctx context.Context, in *GetExternalConversationHistoryReq, opts ...grpc.CallOption) (*GetConversationHistoryResp, error) {
 	client := pb.NewOpenAPIBridgeServiceClient(m.cli.Conn())
 	return client.GetExternalConversationHistory(ctx, in, opts...)
+}
+
+func (m *defaultOpenAPIBridgeService) GetExternalConversationMessages(ctx context.Context, in *GetExternalConversationMessagesReq, opts ...grpc.CallOption) (*GetExternalConversationMessagesResp, error) {
+	client := pb.NewOpenAPIBridgeServiceClient(m.cli.Conn())
+	return client.GetExternalConversationMessages(ctx, in, opts...)
 }
 
 func (m *defaultOpenAPIBridgeService) GetExternalConversationMembers(ctx context.Context, in *GetExternalConversationMembersReq, opts ...grpc.CallOption) (*GetConversationMembersDetailResp, error) {

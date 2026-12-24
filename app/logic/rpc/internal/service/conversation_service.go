@@ -31,6 +31,9 @@ const (
 	ConversationTypeGroup  = sharedconversation.TypeGroup
 
 	MessageTypeSystem = sharedconversation.MessageTypeSystem
+
+	MessageDirectionForward  = "forward"
+	MessageDirectionBackward = "backward"
 )
 
 // Domain errors carry their biz code directly, so RPC handlers return them as-is
@@ -56,6 +59,7 @@ type ConversationQuerier interface {
 	CreateConversation(ctx context.Context, conversationType sharedconversation.Type, creatorID int64, memberIDs []int64, name string, avatar string) (orm.Conversation, error)
 	GetConversationByID(ctx context.Context, id int64) (orm.Conversation, error)
 	GetConversationHistory(ctx context.Context, conversationID int64, cursor sharedconversation.MessageCursor, limit int32) ([]orm.Message, error)
+	GetConversationMessages(ctx context.Context, conversationID int64, direction string, cursorID int64, limit int32) (MessagePage, error)
 	GetConversationTimeline(ctx context.Context, conversationID int64, afterSeq int64, limit int32) (TimelinePage, error)
 	GetConversationMembers(ctx context.Context, conversationID int64) ([]orm.ConversationMember, error)
 	GetUserConversations(ctx context.Context, userID int64) ([]orm.Conversation, error)
@@ -99,6 +103,8 @@ type ConversationStore interface {
 	GetConversationsByUserID(ctx context.Context, userID int64) ([]orm.Conversation, error)
 	ListMessagesByConversation(ctx context.Context, conversationID int64, cursor sharedconversation.MessageCursor, limit int32) ([]orm.Message, error)
 	ListMessagesAfterSeq(ctx context.Context, conversationID, afterSeq int64, limit int32) ([]orm.Message, error)
+	ListMessagesBeforeSeq(ctx context.Context, conversationID, beforeSeq int64, limit int32) ([]orm.Message, error)
+	GetMessageSeq(ctx context.Context, conversationID, messageID int64) (int64, error)
 	CountMessagesByConversation(ctx context.Context, conversationID int64) (int64, error)
 	GetDirectConversationByMembers(ctx context.Context, userID, peerID int64) (orm.Conversation, error)
 	RemoveConversationMembers(ctx context.Context, conversationID int64, userIDs []int64) (int64, error)
@@ -744,12 +750,89 @@ func (s *ConversationService) GetConversationHistory(ctx context.Context, conver
 	return messages, nil
 }
 
+// MessagePage is one cursor-addressed read of a conversation. Messages are
+// always ordered by seq ASC; NextCursorID is the newest message for forward
+// pages and the oldest message for backward pages.
+type MessagePage struct {
+	Messages     []orm.Message
+	NextCursorID int64
+	HasMore      bool
+}
+
 // TimelinePage is one forward read of a conversation timeline.
 type TimelinePage struct {
 	Messages     []orm.Message
 	NextCursor   int64
 	LatestCursor int64
 	HasMore      bool
+}
+
+// GetConversationMessages pages messages relative to cursorID. Forward returns
+// messages newer than the cursor; backward returns messages older than the
+// cursor (or the newest page when cursorID is zero). Both directions return
+// seq ASC so a client can merge pages directly into a local cache.
+func (s *ConversationService) GetConversationMessages(ctx context.Context, conversationID int64, direction string, cursorID int64, limit int32) (MessagePage, error) {
+	if conversationID <= 0 {
+		return MessagePage{}, errorx.NewCodeError(errorx.CodeBadInput, "conversation_id is required and must be positive")
+	}
+	if cursorID < 0 {
+		return MessagePage{}, errorx.NewCodeError(errorx.CodeBadInput, "cursor_id must not be negative")
+	}
+	direction = strings.ToLower(strings.TrimSpace(direction))
+	if direction == "" {
+		direction = MessageDirectionBackward
+	}
+	if direction != MessageDirectionForward && direction != MessageDirectionBackward {
+		return MessagePage{}, errorx.NewCodeError(errorx.CodeBadInput, "direction must be forward or backward")
+	}
+	limit = NormalizeHistoryLimit(limit)
+
+	var cursorSeq int64
+	if cursorID > 0 {
+		seq, err := s.store.GetMessageSeq(ctx, conversationID, cursorID)
+		if err != nil {
+			if errors.Is(err, dao.ErrNotFound) {
+				return MessagePage{}, errorx.NewCodeError(errorx.CodeBadInput, "cursor_id not found in conversation")
+			}
+			return MessagePage{}, err
+		}
+		cursorSeq = seq
+	}
+
+	if direction == MessageDirectionForward {
+		page, err := s.GetConversationTimeline(ctx, conversationID, cursorSeq, limit)
+		if err != nil {
+			return MessagePage{}, err
+		}
+		next := cursorID
+		if len(page.Messages) > 0 {
+			next = page.Messages[len(page.Messages)-1].ID
+		}
+		return MessagePage{Messages: page.Messages, NextCursorID: next, HasMore: page.HasMore}, nil
+	}
+
+	if _, err := s.store.GetConversation(ctx, conversationID); err != nil {
+		if errors.Is(err, dao.ErrNotFound) {
+			return MessagePage{}, ErrConversationNotFound
+		}
+		return MessagePage{}, err
+	}
+	messages, err := s.store.ListMessagesBeforeSeq(ctx, conversationID, cursorSeq, limit+1)
+	if err != nil {
+		return MessagePage{}, err
+	}
+	hasMore := len(messages) > int(limit)
+	if hasMore {
+		messages = messages[:limit]
+	}
+	for i, j := 0, len(messages)-1; i < j; i, j = i+1, j-1 {
+		messages[i], messages[j] = messages[j], messages[i]
+	}
+	next := cursorID
+	if len(messages) > 0 {
+		next = messages[0].ID
+	}
+	return MessagePage{Messages: messages, NextCursorID: next, HasMore: hasMore}, nil
 }
 
 // GetConversationTimeline lists messages archived after afterSeq, oldest first.

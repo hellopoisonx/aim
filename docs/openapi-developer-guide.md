@@ -90,6 +90,7 @@ Authorization: OpenAPI aim_oa_<64 hex>
 | GET | `/api/openapi/v2/me` | 任意有效凭证 |
 | GET | `/api/openapi/v2/conversations` | `conversation.list` |
 | GET | `/api/openapi/v2/conversations/:id/history` | `conversation.history` |
+| GET | `/api/openapi/v2/conversations/:id/messages` | `conversation.history` |
 | GET | `/api/openapi/v2/conversations/:id/members` | `conversation.members` |
 | POST | `/api/openapi/v2/conversations/:id/read-receipt` | `receipt.write` |
 | GET | `/api/openapi/v2/conversations/:id/read-states` | `receipt.read` |
@@ -109,12 +110,20 @@ curl -X POST \
 
 `client_msg_id` 幂等；消息通过 `logic.MessageService.IngestMessage` 进入主 IM 消息链路，主 IM 仍执行成员与权限兜底。
 
+消息分页接口 `GET /api/openapi/v2/conversations/:id/messages`：
+
+- 参数：`cursor_id`（消息 ID，可选）、`direction=forward|backward`（默认 `backward`）、`limit`（默认 50，上限 100）。
+- `forward` 返回 `cursor_id` 之后的消息（省略 `cursor_id` 从最早消息开始）；`backward` 返回 `cursor_id` 之前的消息（省略 `cursor_id` 返回最新一页）。游标本身不包含在结果中。
+- 两种方向都按 `seq` 升序返回 `messages`，响应带 `next_cursor_id`（`forward` 为最新返回消息，`backward` 为最旧返回消息）和 `has_more`，客户端可直接合并增量缓存。
+- 该接口只返回消息，不返回 `read_states`，`read_details` 为空；已读状态使用 `/read-states`。
+- 权限与历史接口一致：需要 `conversation.history` scope、ABAC 允许且应用在当前会话的安装为 `active`。
+
 ## 5. Webhook
 
 - 每个应用一份 Webhook URL，事件当前支持 `message.created`；可通过 `conditions` 指定触发条件：`conversation_ids`（限定会话）、`message_types`（限定消息类型）、`keywords`（内容命中任一关键词，大小写不敏感）、`mention_me`（仅 `@` 本应用）。各条件间为 AND，留空/为 `false` 表示不限制。
 - 请求头：`X-AIM-Signature: sha256=<hmac-sha256 hex>`、`X-AIM-Event-ID`。
 - 签名密钥：服务端存 `secret_hash`，签名计算使用 `HMAC-SHA256(key=sha256(plaintext_secret), body)`（`openapiwebhook`/`openapi_sdk` 已封装）。
-- `event_id = message.created:<message_id>`；消息中不会暴露影子用户映射，外部发送者使用 `sender_app_id`。
+- `event_id = message.created:<message_id>`；payload 只携带消息游标 `cursor: {created_at, message_id}`，不内联消息内容、发送者或 `mentions`，具体消息由外部服务调用 `GET /api/openapi/v2/conversations/:id/messages`（或历史接口）按需拉取。
 - 投递语义为**至少一次**：同一 event_id/delivery ID 会贯穿重试，接收方必须幂等。失败按指数退避重试，超过上限进入 dead，可运维手工重放。
 - 订阅配置与每次投递都会执行 ABAC；应用禁用、安装撤销或策略 deny 后不再投递。
 

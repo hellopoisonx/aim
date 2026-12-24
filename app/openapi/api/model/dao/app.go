@@ -23,14 +23,6 @@ func (s *Store) GetApp(ctx context.Context, appID int64) (orm.OpenAPIApp, error)
 	return app, nil
 }
 
-func (s *Store) GetAppByShadowUserID(ctx context.Context, shadowUserID int64) (orm.OpenAPIApp, error) {
-	var app orm.OpenAPIApp
-	if err := s.db.WithContext(ctx).Where("shadow_user_id = ? AND deleted_at IS NULL", shadowUserID).First(&app).Error; err != nil {
-		return orm.OpenAPIApp{}, err
-	}
-	return app, nil
-}
-
 func (s *Store) ListAppsByOwner(ctx context.Context, ownerUserID int64) ([]orm.OpenAPIApp, error) {
 	var apps []orm.OpenAPIApp
 	err := s.db.WithContext(ctx).

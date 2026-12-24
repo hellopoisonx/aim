@@ -570,6 +570,7 @@ service OpenAPIBridgeService {
   rpc IngestExternalMessage(IngestExternalMessageReq) returns (IngestExternalMessageResp);
   rpc ListExternalConversations(ListExternalConversationsReq) returns (ListExternalConversationsResp);
   rpc GetExternalConversationHistory(GetExternalConversationHistoryReq) returns (GetConversationHistoryResp);
+  rpc GetExternalConversationMessages(GetExternalConversationMessagesReq) returns (GetExternalConversationMessagesResp);
   rpc GetExternalConversationMembers(GetExternalConversationMembersReq) returns (GetConversationMembersDetailResp);
   rpc UpdateExternalReadReceipt(UpdateExternalReadReceiptReq) returns (UpdateReadReceiptResp);
   rpc ListExternalReadStates(ListExternalReadStatesReq) returns (ListConversationReadStatesResp);
@@ -663,6 +664,22 @@ message GetExternalConversationHistoryReq {
   int64 cursor_created_at = 3;
   int64 cursor_id = 4;
   int32 limit = 5;
+}
+
+// GetExternalConversationMessagesReq pages messages by cursor_id in either
+// direction. Messages are returned in ascending seq order for both directions.
+message GetExternalConversationMessagesReq {
+  int64 shadow_user_id = 1;
+  int64 conversation_id = 2;
+  string direction = 3; // forward | backward
+  int64 cursor_id = 4; // message ID; 0 starts at the newest page (backward) or oldest message (forward)
+  int32 limit = 5;
+}
+
+message GetExternalConversationMessagesResp {
+  repeated MessageItem messages = 1; // seq ASC; read_details is left empty
+  int64 next_cursor_id = 2;          // newest message ID for forward, oldest for backward
+  bool has_more = 3;
 }
 
 message GetExternalConversationMembersReq {

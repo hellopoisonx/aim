@@ -97,6 +97,19 @@ type GetConversationMembersResponse struct {
 	Members []MemberDetail `json:"members"`
 }
 
+type GetConversationMessagesRequest struct {
+	Id        string `path:"id" validate:"required"`
+	CursorId  string `form:"cursor_id,optional"`
+	Direction string `form:"direction,default=backward,optional" validate:"omitempty,oneof=forward backward"`
+	Limit     int32  `form:"limit,default=50,optional"`
+}
+
+type GetConversationMessagesResponse struct {
+	Messages     []MessageItem `json:"messages"`
+	NextCursorId string        `json:"next_cursor_id"`
+	HasMore      bool          `json:"has_more"`
+}
+
 type GetPoliciesRequest struct {
 	Id string `path:"id" validate:"required"`
 }

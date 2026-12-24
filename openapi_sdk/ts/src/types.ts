@@ -215,6 +215,16 @@ export interface GetConversationHistoryResponse {
   has_more: boolean;
   read_states: ReadState[];
 }
+export interface GetConversationMessagesRequest {
+  cursorId?: string;
+  direction?: "forward" | "backward";
+  limit?: number;
+}
+export interface GetConversationMessagesResponse {
+  messages: Message[];
+  next_cursor_id: string;
+  has_more: boolean;
+}
 export interface Member {
   user_id: string;
   email: string;

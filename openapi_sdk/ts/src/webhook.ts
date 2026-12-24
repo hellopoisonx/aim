@@ -6,15 +6,9 @@ export const SignaturePrefix = "sha256=";
 
 export const EventMessageCreated = "message.created";
 
-export interface WebhookMessage {
+export interface WebhookCursor {
+  created_at: number;
   message_id: string;
-  sender_app_id?: string;
-  sender_id?: string;
-  message_type: string;
-  content: string;
-  client_msg_id?: string;
-  mentions?: string[];
-  timestamp: number;
 }
 
 export interface WebhookEvent {
@@ -24,7 +18,7 @@ export interface WebhookEvent {
   created_at: number;
   conversation_id: string;
   conversation_type?: string;
-  message: WebhookMessage;
+  cursor: WebhookCursor;
 }
 
 export function hashWebhookSecret(plaintext: string): string {

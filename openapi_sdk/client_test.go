@@ -41,6 +41,27 @@ func TestRuntimeAndManagementAuthSchemesAndBasePath(t *testing.T) {
 	}
 }
 
+func TestGetConversationMessagesQueryParams(t *testing.T) {
+	var gotPath, gotQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotQuery = r.URL.Path, r.URL.RawQuery
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"code":0,"msg":"ok","body":{"messages":[],"next_cursor_id":"m2","has_more":true}}`))
+	}))
+	defer srv.Close()
+
+	client, err := NewClient(srv.URL, "aim_oa_test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.GetConversationMessages(context.Background(), "c 1", GetConversationMessagesRequest{
+		CursorID: "m1", Direction: "forward", Limit: 20,
+	})
+	if err != nil || gotPath != "/api/openapi/v2/conversations/c%201/messages" || gotQuery != "cursor_id=m1&direction=forward&limit=20" || resp.NextCursorID != "m2" || !resp.HasMore {
+		t.Fatalf("messages request: path=%q query=%q resp=%+v err=%v", gotPath, gotQuery, resp, err)
+	}
+}
+
 func TestAPIErrorEnvelope(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
@@ -59,14 +80,14 @@ func TestAPIErrorEnvelope(t *testing.T) {
 }
 
 func TestWebhookParseAndVerify(t *testing.T) {
-	body := []byte(`{"event_id":"message.created:1","type":"message.created","app_id":"7"}`)
+	body := []byte(`{"event_id":"message.created:1","type":"message.created","app_id":"7","conversation_id":"55","cursor":{"created_at":1700000000000,"message_id":"1"}}`)
 	secret := "secret-value"
 	sig := VerifySignature(secret, body, "sha256="+SignForTest(secret, body))
 	if !sig {
 		t.Fatal("signature should verify with shared helper")
 	}
 	ev, err := ParseWebhookEvent(body)
-	if err != nil || ev.EventID != "message.created:1" || ev.AppID != "7" {
+	if err != nil || ev.EventID != "message.created:1" || ev.AppID != "7" || ev.ConversationID != "55" || ev.Cursor.MessageID != "1" || ev.Cursor.CreatedAt != 1700000000000 {
 		t.Fatalf("parse: %+v err=%v", ev, err)
 	}
 	if _, err := ParseWebhookEvent([]byte(`{}`)); err == nil {

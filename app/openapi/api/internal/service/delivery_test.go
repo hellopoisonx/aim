@@ -25,7 +25,6 @@ import (
 type fakeDeliveryStore struct {
 	mu         sync.Mutex
 	apps       map[int64]orm.OpenAPIApp
-	shadowApps map[int64]orm.OpenAPIApp
 	policies   map[int64][]orm.OpenAPIPolicy
 	targets    []dao.WebhookTarget
 	receipts   map[string]bool
@@ -36,7 +35,7 @@ type fakeDeliveryStore struct {
 
 func newFakeDeliveryStore() *fakeDeliveryStore {
 	return &fakeDeliveryStore{
-		apps: map[int64]orm.OpenAPIApp{}, shadowApps: map[int64]orm.OpenAPIApp{},
+		apps:     map[int64]orm.OpenAPIApp{},
 		policies: map[int64][]orm.OpenAPIPolicy{}, receipts: map[string]bool{},
 	}
 }
@@ -52,13 +51,6 @@ func (f *fakeDeliveryStore) ListWebhookTargets(_ context.Context, conversationID
 }
 func (f *fakeDeliveryStore) GetApp(_ context.Context, id int64) (orm.OpenAPIApp, error) {
 	a, ok := f.apps[id]
-	if !ok {
-		return orm.OpenAPIApp{}, dao.ErrNotFound
-	}
-	return a, nil
-}
-func (f *fakeDeliveryStore) GetAppByShadowUserID(_ context.Context, id int64) (orm.OpenAPIApp, error) {
-	a, ok := f.shadowApps[id]
 	if !ok {
 		return orm.OpenAPIApp{}, dao.ErrNotFound
 	}
@@ -120,7 +112,6 @@ func TestHandleTransferEventDeduplicatesAndFiltersTargets(t *testing.T) {
 	now := time.UnixMilli(1_700_000_000_000)
 	st.apps[1] = orm.OpenAPIApp{AppID: 1, OwnerUserID: 10, Kind: orm.KindService, Status: orm.AppStatusActive, ShadowUserID: 101}
 	st.apps[2] = orm.OpenAPIApp{AppID: 2, OwnerUserID: 20, Kind: orm.KindBot, Status: orm.AppStatusActive, ShadowUserID: 102}
-	st.shadowApps[101] = st.apps[1]
 	// app 1 allowed by default; app 2 explicitly denied event delivery.
 	st.policies[1] = encodePolicy(authz.DefaultPolicies(1, 10, orm.KindService))
 	st.policies[2] = encodePolicy(append(authz.DefaultPolicies(2, 20, orm.KindBot), authz.Rule{Subject: "app:2", Resource: authz.ResourceEvent, Action: authz.ActionEventMessageCreated, Effect: authz.EffectDeny}))
@@ -128,8 +119,6 @@ func TestHandleTransferEventDeduplicatesAndFiltersTargets(t *testing.T) {
 		{AppID: 1, ShadowUserID: 101, URL: "https://one.example/hook", SecretHash: "h1", Events: []byte(`["message.created"]`), InstalledAt: now.Add(-time.Hour)},
 		{AppID: 2, ShadowUserID: 102, URL: "https://two.example/hook", SecretHash: "h2", Events: []byte(`["message.created"]`), InstalledAt: now.Add(-time.Hour)},
 	}
-	// remove self target duplicate effect by giving sender a human id in this case
-	st.shadowApps = map[int64]orm.OpenAPIApp{} // sender 999 is a human
 	engine := authz.NewEngine(st, nil)
 	svc := NewDeliveryService(st, engine, config.WebhookConf{MaxAttempts: 3})
 	svc.SetClock(func() time.Time { return now })
@@ -142,7 +131,9 @@ func TestHandleTransferEventDeduplicatesAndFiltersTargets(t *testing.T) {
 	var env webhooksign.Envelope
 	require.NoError(t, json.Unmarshal(st.deliveries[0].Payload, &env))
 	require.Equal(t, "1", env.AppID)
-	require.Equal(t, "999", env.Message.SenderID)
+	require.Equal(t, "77", env.ConversationID)
+	require.Equal(t, "55", env.Cursor.MessageID)
+	require.Equal(t, now.UnixMilli(), env.Cursor.CreatedAt)
 
 	// Broker redelivery must not create new deliveries.
 	require.NoError(t, svc.HandleTransferEvent(context.Background(), "77", string(body)))

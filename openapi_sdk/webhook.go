@@ -8,7 +8,7 @@ import (
 )
 
 type WebhookEvent = openapiwebhook.Envelope
-type WebhookMessage = openapiwebhook.Message
+type WebhookCursor = openapiwebhook.Cursor
 
 func HashWebhookSecret(plaintextSecret string) string {
 	return openapiwebhook.HashSecret(plaintextSecret)

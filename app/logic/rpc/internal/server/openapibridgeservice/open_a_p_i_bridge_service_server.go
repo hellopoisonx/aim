@@ -68,6 +68,11 @@ func (s *OpenAPIBridgeServiceServer) GetExternalConversationHistory(ctx context.
 	return l.GetExternalConversationHistory(in)
 }
 
+func (s *OpenAPIBridgeServiceServer) GetExternalConversationMessages(ctx context.Context, in *pb.GetExternalConversationMessagesReq) (*pb.GetExternalConversationMessagesResp, error) {
+	l := openapibridgeservicelogic.NewGetExternalConversationMessagesLogic(ctx, s.svcCtx)
+	return l.GetExternalConversationMessages(in)
+}
+
 func (s *OpenAPIBridgeServiceServer) GetExternalConversationMembers(ctx context.Context, in *pb.GetExternalConversationMembersReq) (*pb.GetConversationMembersDetailResp, error) {
 	l := openapibridgeservicelogic.NewGetExternalConversationMembersLogic(ctx, s.svcCtx)
 	return l.GetExternalConversationMembers(in)

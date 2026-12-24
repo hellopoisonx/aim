@@ -36,7 +36,7 @@ description: AIM 的 OpenAPI 应用接入平台域（app/openapi/api）。覆盖
 | `app/openapi/api/internal/mqs` | 独立消费组、Webhook 调度器、生命周期对账器 |
 | `app/logic/rpc/logic.proto` | `OpenAPIBridgeService` 内部桥接 RPC |
 | `app/logic/rpc/internal/logic/openapibridgeservice` | 影子身份、安装/direct、消息、历史、成员、已读桥接 |
-| `app/shared/openapiwebhook` | Webhook envelope 与 HMAC-SHA256 共享契约 |
+| `app/shared/openapiwebhook` | Webhook envelope（只携带消息游标）与 HMAC-SHA256 共享契约 |
 | `openapi_sdk` | Go 客户端与异步 Webhook 处理器 |
 
 ## 数据模型（aim_openapi）
@@ -56,7 +56,7 @@ description: AIM 的 OpenAPI 应用接入平台域（app/openapi/api）。覆盖
 3. 用户通过 `/apps/:id/installations` 或 `/direct-conversation` 将应用安装到群/单聊；桥接复用主 IM 会话成员逻辑。
 4. 外部应用使用 `Authorization: OpenAPI aim_oa_...` 调运行 API；消息写入复用 logic `MessageService.IngestMessage`（`device_id=openapi:<app_id>`），主 IM 仍做成员/权限兜底。
 5. 消息/系统事件复用现有 `aim-message-transfer` 与 `aim-conversation-events` topic，OpenAPI 只新增独立消费组，不修改生产者。
-6. Webhook 使用至少一次投递、确定性 event_id、HMAC-SHA256、指数退避、dead/手工重放。
+6. Webhook 使用至少一次投递、确定性 event_id、HMAC-SHA256、指数退避、dead/手工重放；payload 只推送消息游标 `cursor: {created_at, message_id}`，外部服务按需调用 `GET /conversations/:id/messages`（支持 `cursor_id` 前向/后向分页）拉取消息。
 
 ## 错误码
 
@@ -85,7 +85,7 @@ description: AIM 的 OpenAPI 应用接入平台域（app/openapi/api）。覆盖
   覆盖管理面、运行面、错误码负例（40120/40121/40122/40320/40020/40920/40000/40300/40400）、Webhook 投递与 HMAC 验签、与 gateway WS 交叉。
 - 40122 只能通过 `--db-negative`（SQL 把应用置为 `disabled`）覆盖：公开 API 禁用应用会同时撤销全部凭证，返回 40121。
 - Webhook 接收端跑在宿主机，投递方在容器内时用 `--webhook-host`（默认自动探测 `aim-openapi` 所在 docker 网络网关）。
-- 应用发送者不回调自身 Webhook；跨应用投递用 `sender_app_id`，人类发送者用 `sender_id`。
+- 应用发送者不回调自身 Webhook；Webhook 只携带消息游标，不内联发送者、内容或 mentions。
 
 ## 参考资料
 

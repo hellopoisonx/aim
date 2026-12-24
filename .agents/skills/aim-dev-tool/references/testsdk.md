@@ -126,7 +126,7 @@ with TestRun(name="friend-flow") as run:
   `revoke_credential` / `install_app` / `list_installations` / `uninstall_app` / `create_direct_conversation` /
   `get_policies` / `set_policies` / `get_webhook` / `set_webhook` / `delete_webhook`；
   `issue_credential(app_id, ...)` 返回 `(credential_view, OpenAPICredential)`（失败抛 `SdkApiError`）。
-- `OpenAPIRuntimeClient`（OpenAPI 凭证）：`get_me` / `list_conversations` / `get_history` / `get_members` /
+- `OpenAPIRuntimeClient`（OpenAPI 凭证）：`get_me` / `list_conversations` / `get_history` / `get_messages` / `get_members` /
   `mark_read` / `list_read_states` / `send_message` / `download_attachment` / `get_webhook` / `set_webhook` /
   `delete_webhook`。所有方法返回 `ApiResponse`（先留证据再断言）。
 - 错误码常量：`CODE_CREDENTIAL_INVALID` 40120 / `CODE_CREDENTIAL_REVOKED` 40121 / `CODE_APP_DISABLED` 40122 /

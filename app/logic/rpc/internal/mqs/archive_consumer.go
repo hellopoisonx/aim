@@ -120,10 +120,14 @@ func (c *ArchiveConsumer) Consume(ctx context.Context, key string, value string)
 		clientMsgID = &event.ClientMsgID
 	}
 
-	// The archive timestamp is set here so the row in PostgreSQL and the copy in
-	// the timeline window carry the same created_at. The window keeps
-	// milliseconds, so the timestamp is truncated to match.
+	// Use the ingest timestamp when present so history cursors (created_at +
+	// message_id) match the value carried by OpenAPI webhook cursors. Fall back
+	// to archive time when an event has no timestamp; both the row and timeline
+	// window keep millisecond precision.
 	archivedAt := time.Now().UTC().Truncate(time.Millisecond)
+	if event.Timestamp > 0 {
+		archivedAt = time.UnixMilli(event.Timestamp).UTC()
+	}
 
 	seq, conversationType, err := c.store.ArchiveMessage(ctx, orm.Message{
 		ID:             event.MessageID,

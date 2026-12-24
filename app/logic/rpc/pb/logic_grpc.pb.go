@@ -1813,6 +1813,7 @@ const (
 	OpenAPIBridgeService_IngestExternalMessage_FullMethodName            = "/logic.OpenAPIBridgeService/IngestExternalMessage"
 	OpenAPIBridgeService_ListExternalConversations_FullMethodName        = "/logic.OpenAPIBridgeService/ListExternalConversations"
 	OpenAPIBridgeService_GetExternalConversationHistory_FullMethodName   = "/logic.OpenAPIBridgeService/GetExternalConversationHistory"
+	OpenAPIBridgeService_GetExternalConversationMessages_FullMethodName  = "/logic.OpenAPIBridgeService/GetExternalConversationMessages"
 	OpenAPIBridgeService_GetExternalConversationMembers_FullMethodName   = "/logic.OpenAPIBridgeService/GetExternalConversationMembers"
 	OpenAPIBridgeService_UpdateExternalReadReceipt_FullMethodName        = "/logic.OpenAPIBridgeService/UpdateExternalReadReceipt"
 	OpenAPIBridgeService_ListExternalReadStates_FullMethodName           = "/logic.OpenAPIBridgeService/ListExternalReadStates"
@@ -1836,6 +1837,7 @@ type OpenAPIBridgeServiceClient interface {
 	IngestExternalMessage(ctx context.Context, in *IngestExternalMessageReq, opts ...grpc.CallOption) (*IngestExternalMessageResp, error)
 	ListExternalConversations(ctx context.Context, in *ListExternalConversationsReq, opts ...grpc.CallOption) (*ListExternalConversationsResp, error)
 	GetExternalConversationHistory(ctx context.Context, in *GetExternalConversationHistoryReq, opts ...grpc.CallOption) (*GetConversationHistoryResp, error)
+	GetExternalConversationMessages(ctx context.Context, in *GetExternalConversationMessagesReq, opts ...grpc.CallOption) (*GetExternalConversationMessagesResp, error)
 	GetExternalConversationMembers(ctx context.Context, in *GetExternalConversationMembersReq, opts ...grpc.CallOption) (*GetConversationMembersDetailResp, error)
 	UpdateExternalReadReceipt(ctx context.Context, in *UpdateExternalReadReceiptReq, opts ...grpc.CallOption) (*UpdateReadReceiptResp, error)
 	ListExternalReadStates(ctx context.Context, in *ListExternalReadStatesReq, opts ...grpc.CallOption) (*ListConversationReadStatesResp, error)
@@ -1939,6 +1941,16 @@ func (c *openAPIBridgeServiceClient) GetExternalConversationHistory(ctx context.
 	return out, nil
 }
 
+func (c *openAPIBridgeServiceClient) GetExternalConversationMessages(ctx context.Context, in *GetExternalConversationMessagesReq, opts ...grpc.CallOption) (*GetExternalConversationMessagesResp, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetExternalConversationMessagesResp)
+	err := c.cc.Invoke(ctx, OpenAPIBridgeService_GetExternalConversationMessages_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *openAPIBridgeServiceClient) GetExternalConversationMembers(ctx context.Context, in *GetExternalConversationMembersReq, opts ...grpc.CallOption) (*GetConversationMembersDetailResp, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetConversationMembersDetailResp)
@@ -1987,6 +1999,7 @@ type OpenAPIBridgeServiceServer interface {
 	IngestExternalMessage(context.Context, *IngestExternalMessageReq) (*IngestExternalMessageResp, error)
 	ListExternalConversations(context.Context, *ListExternalConversationsReq) (*ListExternalConversationsResp, error)
 	GetExternalConversationHistory(context.Context, *GetExternalConversationHistoryReq) (*GetConversationHistoryResp, error)
+	GetExternalConversationMessages(context.Context, *GetExternalConversationMessagesReq) (*GetExternalConversationMessagesResp, error)
 	GetExternalConversationMembers(context.Context, *GetExternalConversationMembersReq) (*GetConversationMembersDetailResp, error)
 	UpdateExternalReadReceipt(context.Context, *UpdateExternalReadReceiptReq) (*UpdateReadReceiptResp, error)
 	ListExternalReadStates(context.Context, *ListExternalReadStatesReq) (*ListConversationReadStatesResp, error)
@@ -2026,6 +2039,9 @@ func (UnimplementedOpenAPIBridgeServiceServer) ListExternalConversations(context
 }
 func (UnimplementedOpenAPIBridgeServiceServer) GetExternalConversationHistory(context.Context, *GetExternalConversationHistoryReq) (*GetConversationHistoryResp, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetExternalConversationHistory not implemented")
+}
+func (UnimplementedOpenAPIBridgeServiceServer) GetExternalConversationMessages(context.Context, *GetExternalConversationMessagesReq) (*GetExternalConversationMessagesResp, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetExternalConversationMessages not implemented")
 }
 func (UnimplementedOpenAPIBridgeServiceServer) GetExternalConversationMembers(context.Context, *GetExternalConversationMembersReq) (*GetConversationMembersDetailResp, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetExternalConversationMembers not implemented")
@@ -2219,6 +2235,24 @@ func _OpenAPIBridgeService_GetExternalConversationHistory_Handler(srv interface{
 	return interceptor(ctx, in, info, handler)
 }
 
+func _OpenAPIBridgeService_GetExternalConversationMessages_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetExternalConversationMessagesReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OpenAPIBridgeServiceServer).GetExternalConversationMessages(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OpenAPIBridgeService_GetExternalConversationMessages_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OpenAPIBridgeServiceServer).GetExternalConversationMessages(ctx, req.(*GetExternalConversationMessagesReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _OpenAPIBridgeService_GetExternalConversationMembers_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetExternalConversationMembersReq)
 	if err := dec(in); err != nil {
@@ -2315,6 +2349,10 @@ var OpenAPIBridgeService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetExternalConversationHistory",
 			Handler:    _OpenAPIBridgeService_GetExternalConversationHistory_Handler,
+		},
+		{
+			MethodName: "GetExternalConversationMessages",
+			Handler:    _OpenAPIBridgeService_GetExternalConversationMessages_Handler,
 		},
 		{
 			MethodName: "GetExternalConversationMembers",

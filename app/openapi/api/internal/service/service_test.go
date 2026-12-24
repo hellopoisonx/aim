@@ -439,11 +439,14 @@ func TestInstallUninstallAndDriftNeverReaddsMember(t *testing.T) {
 type runtimeBridgeState struct {
 	conversations []*logicpb.ConversationResponse
 	history       *logicpb.GetConversationHistoryResp
+	messages      *logicpb.GetExternalConversationMessagesResp
+	messagesReq   *logicpb.GetExternalConversationMessagesReq
 	members       *logicpb.GetConversationMembersDetailResp
 	reads         *logicpb.ListConversationReadStatesResp
 	ingested      *logicpb.IngestExternalMessageResp
 	ingestCalls   int
 	historyErr    error
+	messagesErr   error
 	membersErr    error
 }
 
@@ -455,6 +458,13 @@ func (f *fakeBridge) GetExternalConversationHistory(context.Context, *logicpb.Ge
 		return nil, f.runtimeState.historyErr
 	}
 	return f.runtimeState.history, nil
+}
+func (f *fakeBridge) GetExternalConversationMessages(_ context.Context, req *logicpb.GetExternalConversationMessagesReq, _ ...grpc.CallOption) (*logicpb.GetExternalConversationMessagesResp, error) {
+	f.runtimeState.messagesReq = req
+	if f.runtimeState.messagesErr != nil {
+		return nil, f.runtimeState.messagesErr
+	}
+	return f.runtimeState.messages, nil
 }
 func (f *fakeBridge) GetExternalConversationMembers(context.Context, *logicpb.GetExternalConversationMembersReq, ...grpc.CallOption) (*logicpb.GetConversationMembersDetailResp, error) {
 	if f.runtimeState.membersErr != nil {
@@ -544,6 +554,47 @@ func TestRuntimeSendMessageAndHistoryMapping(t *testing.T) {
 	require.Equal(t, "1", resp.NextCursorId)
 	require.True(t, resp.HasMore)
 	require.Len(t, resp.ReadStates, 1)
+}
+
+func TestRuntimeGetConversationMessagesMappingAndValidation(t *testing.T) {
+	st := newFakeStore()
+	br := &fakeBridge{}
+	svc := newTestService(st, br)
+	ctx := context.Background()
+	created, err := svc.CreateApp(ctx, 1, &types.CreateAppRequest{Kind: orm.KindBot, Name: "runtime-messages"})
+	require.NoError(t, err)
+	_, err = svc.InstallApp(ctx, 1, &types.InstallAppRequest{Id: created.App.AppId, ConversationId: "404"})
+	require.NoError(t, err)
+	app := st.apps[mustID(t, created.App.AppId)]
+	rctx := runtimeContext(app, 9, defaultRuntimeScopes())
+	br.runtimeState.messages = &logicpb.GetExternalConversationMessagesResp{
+		Messages: []*logicpb.MessageItem{{
+			Id: 21, ConversationId: 404, SenderId: 7, MessageType: "text", Content: "newer",
+			ClientMsgId: "m21", CreatedAt: 30, Seq: 3, SenderInfo: &logicpb.SenderInfo{Name: "sender"},
+		}},
+		NextCursorId: 21,
+		HasMore:      true,
+	}
+
+	resp, err := svc.GetConversationMessages(rctx, &types.GetConversationMessagesRequest{
+		Id: "404", CursorId: "20", Direction: "forward", Limit: 20,
+	})
+	require.NoError(t, err)
+	require.Len(t, resp.Messages, 1)
+	require.Equal(t, "21", resp.Messages[0].Id)
+	require.Equal(t, "21", resp.NextCursorId)
+	require.True(t, resp.HasMore)
+	require.NotNil(t, br.runtimeState.messagesReq)
+	require.Equal(t, app.ShadowUserID, br.runtimeState.messagesReq.ShadowUserId)
+	require.Equal(t, int64(20), br.runtimeState.messagesReq.CursorId)
+	require.Equal(t, "forward", br.runtimeState.messagesReq.Direction)
+
+	_, err = svc.GetConversationMessages(rctx, &types.GetConversationMessagesRequest{Id: "404", Direction: "sideways"})
+	require.Error(t, err)
+	require.Equal(t, errorx.CodeBadInput, bizCodeOf(err).Code)
+	_, err = svc.GetConversationMessages(rctx, &types.GetConversationMessagesRequest{Id: "404", CursorId: "not-an-id"})
+	require.Error(t, err)
+	require.Equal(t, errorx.CodeBadInput, bizCodeOf(err).Code)
 }
 
 func TestRuntimeMembershipDriftMarksInstallationError(t *testing.T) {

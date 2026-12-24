@@ -14,24 +14,20 @@ const SignaturePrefix = "sha256="
 const EventMessageCreated = "message.created"
 
 type Envelope struct {
-	EventID          string  `json:"event_id"`
-	Type             string  `json:"type"`
-	AppID            string  `json:"app_id"`
-	CreatedAt        int64   `json:"created_at"`
-	ConversationID   string  `json:"conversation_id"`
-	ConversationType string  `json:"conversation_type,omitempty"`
-	Message          Message `json:"message"`
+	EventID          string `json:"event_id"`
+	Type             string `json:"type"`
+	AppID            string `json:"app_id"`
+	CreatedAt        int64  `json:"created_at"`
+	ConversationID   string `json:"conversation_id"`
+	ConversationType string `json:"conversation_type,omitempty"`
+	Cursor           Cursor `json:"cursor"`
 }
 
-type Message struct {
-	MessageID   string   `json:"message_id"`
-	SenderAppID string   `json:"sender_app_id,omitempty"`
-	SenderID    string   `json:"sender_id,omitempty"`
-	MessageType string   `json:"message_type"`
-	Content     string   `json:"content"`
-	ClientMsgID string   `json:"client_msg_id,omitempty"`
-	Mentions    []string `json:"mentions,omitempty"`
-	Timestamp   int64    `json:"timestamp"`
+// Cursor locates the triggering message in conversation history; callers pull
+// the message body themselves through the runtime history API.
+type Cursor struct {
+	CreatedAt int64  `json:"created_at"`
+	MessageID string `json:"message_id"`
 }
 
 func HashSecret(plaintext string) string {

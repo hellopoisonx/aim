@@ -1064,7 +1064,7 @@ def main() -> int:
                 a_message_id = str(a_sent.get("message_id") or "")
                 try:
                     a_delivery = peer_receiver.wait_for(
-                        lambda item: item.message_id == a_message_id,
+                        lambda item: item.cursor_id == a_message_id,
                         timeout=args.webhook_timeout,
                     )
                 except TimeoutError as exc:
@@ -1087,21 +1087,18 @@ def main() -> int:
                     )
                     case.equal(a_delivery.type, EVENT_MESSAGE_CREATED, "事件类型一致")
                     case.equal(a_delivery.conversation_id, str(group_id), "会话一致")
-                    case.equal(a_delivery.content, a_content, "消息内容一致")
+                    case.equal(a_delivery.cursor_id, a_message_id, "游标应指向触发消息")
+                    case.truthy(
+                        a_delivery.cursor_created_at > 0, "游标应携带 created_at"
+                    )
+                    case.falsy(
+                        (a_delivery.json or {}).get("message"),
+                        "Webhook 不应内联消息内容",
+                    )
                     case.equal(
                         str((a_delivery.json or {}).get("app_id")),
                         peer_app_id,
                         "投递目标 app_id 应为对端应用",
-                    )
-                    case.equal(
-                        str(a_delivery.message.get("sender_app_id")),
-                        app_id,
-                        "应用发送者应使用 sender_app_id",
-                    )
-                    case.equal(
-                        a_delivery.message.get("sender_id", ""),
-                        "",
-                        "应用发送者不应暴露 sender_id",
                     )
 
                 with ctx.trace_step(
@@ -1112,7 +1109,7 @@ def main() -> int:
                 ) as step:
                     time.sleep(4.0)
                     suppressed = not any(
-                        item.message_id == a_message_id for item in receiver.snapshot()
+                        item.cursor_id == a_message_id for item in receiver.snapshot()
                     )
                     step["ok"] = suppressed
                     step["response_summary"] = {
@@ -1132,7 +1129,7 @@ def main() -> int:
                 b_message_id = str(b_sent.get("message_id") or "")
                 try:
                     b_delivery = receiver.wait_for(
-                        lambda item: item.message_id == b_message_id,
+                        lambda item: item.cursor_id == b_message_id,
                         timeout=args.webhook_timeout,
                     )
                 except TimeoutError as exc:
@@ -1153,12 +1150,7 @@ def main() -> int:
                         f"message.created:{b_message_id}",
                         "event_id 一致",
                     )
-                    case.equal(b_delivery.content, b_content, "消息内容一致")
-                    case.equal(
-                        str(b_delivery.message.get("sender_app_id")),
-                        peer_app_id,
-                        "发送方应用应为对端应用",
-                    )
+                    case.equal(b_delivery.cursor_id, b_message_id, "游标一致")
 
                 # 人类消息 → 应用 Webhook（依赖人类消息链路）
                 if env["misc"].get("human_ingest_ok"):
@@ -1181,7 +1173,7 @@ def main() -> int:
                     human_message_id = int(ack.payload.message_id)
                     try:
                         delivery = receiver.wait_for(
-                            lambda item: item.message_id == str(human_message_id),
+                            lambda item: item.cursor_id == str(human_message_id),
                             timeout=args.webhook_timeout,
                         )
                     except TimeoutError as exc:
@@ -1194,16 +1186,10 @@ def main() -> int:
                             f"message.created:{human_message_id}",
                             "event_id 应为确定性 message.created:<id>",
                         )
-                        case.equal(delivery.content, human_content, "消息内容一致")
                         case.equal(
-                            str(delivery.message.get("sender_id")),
-                            str(alice.user_id),
-                            "人类发送者应使用 sender_id",
-                        )
-                        case.equal(
-                            delivery.message.get("sender_app_id", ""),
-                            "",
-                            "人类发送者不应带 sender_app_id",
+                            delivery.cursor_id,
+                            str(human_message_id),
+                            "游标应指向触发消息",
                         )
                 else:
                     with ctx.trace_step(
@@ -1242,7 +1228,7 @@ def main() -> int:
                 rotate_message_id = str(rotate_sent.get("message_id") or "")
                 try:
                     rotated_delivery = receiver.wait_for(
-                        lambda item: item.message_id == rotate_message_id,
+                        lambda item: item.cursor_id == rotate_message_id,
                         timeout=args.webhook_timeout,
                     )
                     case.truthy(rotated_delivery.verified, "轮换后新 secret 应验签通过")

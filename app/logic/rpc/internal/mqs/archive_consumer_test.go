@@ -116,6 +116,7 @@ func TestArchiveConsumer_Consume_ValidEvent(t *testing.T) {
 	err = consumer.Consume(context.Background(), "200", string(value))
 	require.NoError(t, err)
 	require.Len(t, store.calls, 1)
+	require.Equal(t, int64(1700000000000), store.calls[0].CreatedAt.UnixMilli())
 }
 
 func TestArchiveConsumer_Consume_PropagatesTraceContext(t *testing.T) {

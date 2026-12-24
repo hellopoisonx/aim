@@ -251,6 +251,7 @@ class OpenAPIRuntimeClientTests(unittest.TestCase):
                 ("GET", "/me"),
                 ("GET", "/conversations"),
                 ("GET", "/conversations/55/history"),
+                ("GET", "/conversations/55/messages"),
                 ("GET", "/conversations/55/members"),
                 ("POST", "/conversations/55/read-receipt"),
                 ("GET", "/conversations/55/read-states"),
@@ -273,6 +274,7 @@ class OpenAPIRuntimeClientTests(unittest.TestCase):
             runtime.get_me()
             runtime.list_conversations()
             runtime.get_history(55, limit=10, cursor_created_at=123, cursor_id="9")
+            runtime.get_messages(55, direction="forward", cursor_id="9", limit=20)
             runtime.get_members(55)
             runtime.mark_read(55, 999)
             runtime.list_read_states(55)
@@ -282,16 +284,20 @@ class OpenAPIRuntimeClientTests(unittest.TestCase):
             runtime.set_webhook("http://127.0.0.1:1/hook", enabled=False)
             runtime.delete_webhook()
 
-        self.assertEqual(len(self.requests), 11)
+        self.assertEqual(len(self.requests), 12)
         history = self.requests[2]
         self.assertEqual(history["query"].get("limit"), ["10"])
         self.assertEqual(history["query"].get("cursor_created_at"), ["123"])
         self.assertEqual(history["query"].get("cursor_id"), ["9"])
+        messages = self.requests[3]
+        self.assertEqual(messages["query"].get("cursor_id"), ["9"])
+        self.assertEqual(messages["query"].get("direction"), ["forward"])
+        self.assertEqual(messages["query"].get("limit"), ["20"])
         self.assertEqual(
-            self.requests[4]["json"], {"last_read_message_id": "999"}
+            self.requests[5]["json"], {"last_read_message_id": "999"}
         )
         self.assertEqual(
-            self.requests[6]["json"],
+            self.requests[7]["json"],
             {
                 "conversation_id": "55",
                 "message_type": "text",
@@ -301,7 +307,7 @@ class OpenAPIRuntimeClientTests(unittest.TestCase):
             },
         )
         self.assertEqual(
-            self.requests[9]["json"],
+            self.requests[10]["json"],
             {"url": "http://127.0.0.1:1/hook", "enabled": False},
         )
 
@@ -355,18 +361,16 @@ class WebhookSignatureTests(unittest.TestCase):
 
 
 class WebhookReceiverTests(unittest.TestCase):
-    def _payload(self, event_id="message.created:1", content="hello"):
+    def _payload(self, event_id="message.created:1", message_id="1"):
         return {
             "event_id": event_id,
             "type": "message.created",
             "app_id": "7",
             "created_at": 1,
             "conversation_id": "55",
-            "message": {
-                "message_id": "1",
-                "message_type": "text",
-                "content": content,
-                "timestamp": 1,
+            "cursor": {
+                "created_at": 1,
+                "message_id": message_id,
             },
         }
 
@@ -397,7 +401,8 @@ class WebhookReceiverTests(unittest.TestCase):
         self.assertEqual(delivery.event_id, "message.created:1")
         self.assertEqual(delivery.type, "message.created")
         self.assertEqual(delivery.conversation_id, "55")
-        self.assertEqual(delivery.content, "hello")
+        self.assertEqual(delivery.cursor_id, "1")
+        self.assertEqual(delivery.cursor_created_at, 1)
         self.assertTrue(
             verify_webhook_signature(GO_SECRET, delivery.body, delivery.signature)
         )
@@ -414,17 +419,17 @@ class WebhookReceiverTests(unittest.TestCase):
     def test_wait_for_predicate_and_timeout(self):
         receiver = WebhookReceiver(host="127.0.0.1", secret=GO_SECRET)
         with receiver:
-            self._post(receiver.url, receiver.secret_hash, self._payload(content="first"))
+            self._post(receiver.url, receiver.secret_hash, self._payload(message_id="1"))
             self._post(
                 receiver.url,
                 receiver.secret_hash,
-                self._payload(event_id="message.created:2", content="second"),
+                self._payload(event_id="message.created:2", message_id="2"),
                 event_id="message.created:2",
             )
-            delivery = receiver.wait_for(lambda item: item.content == "second", timeout=5.0)
+            delivery = receiver.wait_for(lambda item: item.cursor_id == "2", timeout=5.0)
             self.assertEqual(delivery.event_id, "message.created:2")
             with self.assertRaises(TimeoutError):
-                receiver.wait_for(lambda item: item.content == "missing", timeout=0.3)
+                receiver.wait_for(lambda item: item.cursor_id == "missing", timeout=0.3)
             self.assertEqual(len(receiver.snapshot()), 2)
             receiver.clear()
             self.assertEqual(receiver.snapshot(), [])
@@ -475,7 +480,7 @@ class TestContextOpenAPITests(unittest.TestCase):
                                 "event_id": "message.created:9",
                                 "type": "message.created",
                                 "conversation_id": "1",
-                                "message": {"message_id": "9", "content": "x"},
+                                "cursor": {"created_at": 1, "message_id": "9"},
                             }
                         ).encode("utf-8")
                         requests.post(

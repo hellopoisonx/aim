@@ -222,6 +222,16 @@ type GetConversationHistoryResponse struct {
 	HasMore             bool        `json:"has_more"`
 	ReadStates          []ReadState `json:"read_states"`
 }
+type GetConversationMessagesRequest struct {
+	CursorID  string
+	Direction string
+	Limit     int32
+}
+type GetConversationMessagesResponse struct {
+	Messages     []Message `json:"messages"`
+	NextCursorID string    `json:"next_cursor_id"`
+	HasMore      bool      `json:"has_more"`
+}
 type Member struct {
 	UserID   string `json:"user_id"`
 	Email    string `json:"email"`

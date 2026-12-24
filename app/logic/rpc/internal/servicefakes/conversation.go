@@ -258,6 +258,34 @@ func (f *ConversationStore) ListMessagesAfterSeq(_ context.Context, conversation
 	return result, nil
 }
 
+func (f *ConversationStore) GetMessageSeq(_ context.Context, conversationID, messageID int64) (int64, error) {
+	for _, msg := range f.Messages[conversationID] {
+		if msg.ID == messageID {
+			return msg.Seq, nil
+		}
+	}
+	return 0, dao.ErrNotFound
+}
+
+func (f *ConversationStore) ListMessagesBeforeSeq(_ context.Context, conversationID, beforeSeq int64, limit int32) ([]orm.Message, error) {
+	if f.ListMessagesErr != nil {
+		return nil, f.ListMessagesErr
+	}
+	msgs := f.Messages[conversationID]
+	result := make([]orm.Message, 0, limit)
+	for i := len(msgs) - 1; i >= 0; i-- {
+		msg := msgs[i]
+		if beforeSeq > 0 && msg.Seq >= beforeSeq {
+			continue
+		}
+		result = append(result, msg)
+		if int64(len(result)) >= int64(limit) {
+			break
+		}
+	}
+	return result, nil
+}
+
 func (f *ConversationStore) UpsertConversationReadState(_ context.Context, conversationID, userID, lastReadMessageID int64) (orm.ConversationReadState, error) {
 	if f.UpsertReadErr != nil {
 		return orm.ConversationReadState{}, f.UpsertReadErr

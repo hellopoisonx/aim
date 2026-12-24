@@ -221,6 +221,17 @@ paths:
         - {name: limit, in: query, schema: {type: integer, default: 50}}
       responses:
         '200': {$ref: '#/components/responses/Envelope200'}
+  /api/openapi/v2/conversations/{id}/messages:
+    get:
+      tags: [Runtime]
+      summary: 按 cursor_id 前向/后向分页拉取消息（seq ASC）
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: cursor_id, in: query, schema: {type: string}}
+        - {name: direction, in: query, schema: {type: string, enum: [forward, backward], default: backward}}
+        - {name: limit, in: query, schema: {type: integer, default: 50, maximum: 100}}
+      responses:
+        '200': {$ref: '#/components/responses/Envelope200'}
   /api/openapi/v2/conversations/{id}/members:
     get:
       tags: [Runtime]
@@ -395,21 +406,15 @@ components:
         rotate_secret: {type: boolean}
     WebhookEnvelope:
       type: object
-      description: Webhook 至少一次投递；X-AIM-Signature 为 sha256=HMAC-SHA256(secret_hash, body)，event_id 形如 message.created:<message_id>。
+      description: Webhook 至少一次投递；X-AIM-Signature 为 sha256=HMAC-SHA256(secret_hash, body)，event_id 形如 message.created:<message_id>。只推送消息游标，具体消息由外部服务调用消息分页接口拉取。
       properties:
         event_id: {type: string}
         type: {type: string}
         app_id: {type: string}
         created_at: {type: integer, format: int64}
         conversation_id: {type: string}
-        message:
+        cursor:
           type: object
           properties:
+            created_at: {type: integer, format: int64}
             message_id: {type: string}
-            sender_app_id: {type: string}
-            sender_id: {type: string}
-            message_type: {type: string}
-            content: {type: string}
-            client_msg_id: {type: string}
-            mentions: {type: array, items: {type: string}}
-            timestamp: {type: integer, format: int64}

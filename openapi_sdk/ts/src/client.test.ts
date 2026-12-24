@@ -91,6 +91,7 @@ test("history query params, escaped ids and JSON bodies", async () => {
       const client = newManagementClient(baseURL, "jwt");
       await client.getConversationHistory("c 1", { cursorCreatedAt: 1700, cursorId: "m2", limit: 20 });
       await client.getConversationHistory("c1");
+      await client.getConversationMessages("c 1", { cursorId: "m2", direction: "forward", limit: 20 });
       await client.installApp("app/1", "conv 2");
       await client.markRead("c1", { last_read_message_id: "m9" });
       await client.setPolicies("a1", [{ resource: "message", action: "send", effect: "allow" }]);
@@ -98,13 +99,14 @@ test("history query params, escaped ids and JSON bodies", async () => {
 
       assert.equal(seen[0].url, "/api/openapi/v2/conversations/c%201/history?cursor_created_at=1700&cursor_id=m2&limit=20");
       assert.equal(seen[1].url, "/api/openapi/v2/conversations/c1/history");
-      assert.equal(seen[2].url, "/api/openapi/v2/apps/app%2F1/installations");
-      assert.deepEqual(JSON.parse(seen[2].body), { conversation_id: "conv 2" });
-      assert.deepEqual(JSON.parse(seen[3].body), { last_read_message_id: "m9" });
-      assert.deepEqual(JSON.parse(seen[4].body), {
+      assert.equal(seen[2].url, "/api/openapi/v2/conversations/c%201/messages?cursor_id=m2&direction=forward&limit=20");
+      assert.equal(seen[3].url, "/api/openapi/v2/apps/app%2F1/installations");
+      assert.deepEqual(JSON.parse(seen[3].body), { conversation_id: "conv 2" });
+      assert.deepEqual(JSON.parse(seen[4].body), { last_read_message_id: "m9" });
+      assert.deepEqual(JSON.parse(seen[5].body), {
         rules: [{ resource: "message", action: "send", effect: "allow" }],
       });
-      assert.equal(JSON.parse(seen[5].body).kind, "service");
+      assert.equal(JSON.parse(seen[6].body).kind, "service");
     },
   );
 });

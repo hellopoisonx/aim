@@ -149,6 +149,11 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 				},
 				{
 					Method:  http.MethodGet,
+					Path:    "/conversations/:id/messages",
+					Handler: runtime.GetConversationMessagesHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodGet,
 					Path:    "/conversations/:id/read-states",
 					Handler: runtime.ListReadStatesHandler(serverCtx),
 				},

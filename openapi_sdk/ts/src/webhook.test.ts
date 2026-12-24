@@ -42,10 +42,13 @@ test("sign, verify and hash", () => {
 });
 
 test("parse webhook event", () => {
-  const body = `{"event_id":"message.created:1","type":"message.created","app_id":"7"}`;
+  const body = `{"event_id":"message.created:1","type":"message.created","app_id":"7","conversation_id":"55","cursor":{"created_at":1700000000000,"message_id":"1"}}`;
   const ev = parseWebhookEvent(body);
   assert.equal(ev.event_id, "message.created:1");
   assert.equal(ev.app_id, "7");
+  assert.equal(ev.conversation_id, "55");
+  assert.equal(ev.cursor.message_id, "1");
+  assert.equal(ev.cursor.created_at, 1700000000000);
   assert.throws(() => parseWebhookEvent("{}"), /event_id is required/);
   assert.throws(() => parseWebhookEvent(`{"event_id":"x"}`), /webhook type is required/);
 });
