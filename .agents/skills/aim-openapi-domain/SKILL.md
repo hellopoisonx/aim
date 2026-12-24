@@ -14,6 +14,7 @@ description: AIM 的 OpenAPI 应用接入平台域（app/openapi/api）。覆盖
 - `aim_openapi` 数据库、`openapi_apps/credentials/installations/policies/webhooks/event_receipts/webhook_deliveries`
 - 独立消费组 `aim-openapi-message-transfer` / `aim-openapi-conversation-events` 与 Webhook 投递
 - Go SDK `openapi_sdk`
+- 用户侧管理控制台由 openapi 服务托管在 `GET /`（`internal/web` 内嵌静态资源）
 
 ## 核心模型
 
@@ -27,7 +28,8 @@ description: AIM 的 OpenAPI 应用接入平台域（app/openapi/api）。覆盖
 
 | 位置 | 职责 |
 | --- | --- |
-| `app/openapi/api` | 独立 HTTP 服务（`:8890`），管理 API + 运行 API + ABAC + consumers + webhook dispatcher + reconciler |
+| `app/openapi/api` | 独立 HTTP 服务（`:8890`），管理 API + 运行 API + ABAC + consumers + webhook dispatcher + reconciler；`GET /` 托管用户侧管理控制台 |
+| `app/openapi/api/internal/web` | 内嵌静态管理前端（`assets/index.html`、`app.js`、`styles.css`），管理应用/凭证/安装/策略/Webhook |
 | `app/openapi/api/model/migrations` | `aim_openapi` 幂等 schema |
 | `app/openapi/api/internal/authz` | ABAC 规则、默认 service/bot 模板、策略版本缓存 |
 | `app/openapi/api/internal/service` | 应用/凭证/安装/策略/Webhook/运行时/投递/对账业务 |
