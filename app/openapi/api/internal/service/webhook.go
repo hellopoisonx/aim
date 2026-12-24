@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/hellopoisonx/aim/app/openapi/api/internal/authz"
 	"github.com/hellopoisonx/aim/app/openapi/api/internal/credential"
@@ -54,8 +56,21 @@ func webhookView(row orm.OpenAPIWebhook) types.OpenAPIWebhookConfig {
 	if events == nil {
 		events = []string{}
 	}
+	var conditions types.WebhookConditions
+	if len(row.Conditions) > 0 {
+		_ = json.Unmarshal(row.Conditions, &conditions)
+	}
+	if conditions.ConversationIds == nil {
+		conditions.ConversationIds = []string{}
+	}
+	if conditions.MessageTypes == nil {
+		conditions.MessageTypes = []string{}
+	}
+	if conditions.Keywords == nil {
+		conditions.Keywords = []string{}
+	}
 	return types.OpenAPIWebhookConfig{
-		Url: row.URL, Events: events, Enabled: row.Enabled, UpdatedAt: row.UpdatedAt.UnixMilli(),
+		Url: row.URL, Events: events, Conditions: conditions, Enabled: row.Enabled, UpdatedAt: row.UpdatedAt.UnixMilli(),
 	}
 }
 
@@ -68,7 +83,7 @@ func (s *Service) SetManagementWebhook(ctx context.Context, ownerID int64, req *
 	if err != nil {
 		return nil, err
 	}
-	return s.setWebhook(ctx, app, req.Url, req.Events, req.Enabled, req.Secret, req.RotateSecret)
+	return s.setWebhook(ctx, app, req.Url, req.Events, req.Conditions, req.Enabled, req.Secret, req.RotateSecret)
 }
 
 func (s *Service) SetRuntimeWebhook(ctx context.Context, req *types.SetWebhookRequest) (*types.SetWebhookResponse, error) {
@@ -76,10 +91,10 @@ func (s *Service) SetRuntimeWebhook(ctx context.Context, req *types.SetWebhookRe
 	if err != nil {
 		return nil, err
 	}
-	return s.setWebhook(ctx, app, req.Url, req.Events, req.Enabled, req.Secret, req.RotateSecret)
+	return s.setWebhook(ctx, app, req.Url, req.Events, req.Conditions, req.Enabled, req.Secret, req.RotateSecret)
 }
 
-func (s *Service) setWebhook(ctx context.Context, app orm.OpenAPIApp, rawURL string, rawEvents []string, enabledPtr *bool, secret string, rotate bool) (*types.SetWebhookResponse, error) {
+func (s *Service) setWebhook(ctx context.Context, app orm.OpenAPIApp, rawURL string, rawEvents []string, rawConditions types.WebhookConditions, enabledPtr *bool, secret string, rotate bool) (*types.SetWebhookResponse, error) {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return nil, errorx.NewCodeError(errorx.CodeOpenAPIWebhookInvalid, "webhook url must be a valid http(s) URL")
@@ -103,6 +118,10 @@ func (s *Service) setWebhook(ctx context.Context, app orm.OpenAPIApp, rawURL str
 		}
 		seen[event] = struct{}{}
 		normalized = append(normalized, event)
+	}
+	conditions, err := normalizeWebhookConditions(rawConditions)
+	if err != nil {
+		return nil, err
 	}
 	if err := s.authorizeAppEvent(ctx, app, authz.ActionEventMessageCreated); err != nil {
 		return nil, err
@@ -145,14 +164,75 @@ func (s *Service) setWebhook(ctx context.Context, app orm.OpenAPIApp, rawURL str
 	if err != nil {
 		return nil, errorx.NewCodeError(errorx.CodeInternal, "encode webhook events failed")
 	}
+	conditionsJSON, err := json.Marshal(conditions)
+	if err != nil {
+		return nil, errorx.NewCodeError(errorx.CodeInternal, "encode webhook conditions failed")
+	}
 	row, err := s.store.UpsertWebhook(ctx, orm.OpenAPIWebhook{
 		AppID: app.AppID, URL: strings.TrimSpace(rawURL), SecretHash: secretHash,
-		Events: eventsJSON, Enabled: enabled, UpdatedAt: s.now(),
+		Events: eventsJSON, Conditions: conditionsJSON, Enabled: enabled, UpdatedAt: s.now(),
 	})
 	if err != nil {
 		return nil, errorx.NewCodeError(errorx.CodeInternal, "save webhook failed")
 	}
 	return &types.SetWebhookResponse{Webhook: webhookView(row), PlaintextSecret: plaintext}, nil
+}
+
+func normalizeWebhookConditions(in types.WebhookConditions) (types.WebhookConditions, error) {
+	out := types.WebhookConditions{
+		ConversationIds: make([]string, 0, len(in.ConversationIds)),
+		MessageTypes:    make([]string, 0, len(in.MessageTypes)),
+		Keywords:        make([]string, 0, len(in.Keywords)),
+		MentionMe:       in.MentionMe,
+	}
+	if len(in.ConversationIds) > 100 {
+		return out, errorx.NewCodeError(errorx.CodeOpenAPIWebhookInvalid, "too many condition conversation_ids (max 100)")
+	}
+	seen := make(map[string]struct{}, len(in.ConversationIds))
+	for _, raw := range in.ConversationIds {
+		id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+		if err != nil || id <= 0 {
+			return out, errorx.NewCodeErrorf(errorx.CodeOpenAPIWebhookInvalid, "invalid condition conversation_id: %s", raw)
+		}
+		value := strconv.FormatInt(id, 10)
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		out.ConversationIds = append(out.ConversationIds, value)
+	}
+	if len(in.MessageTypes) > 32 {
+		return out, errorx.NewCodeError(errorx.CodeOpenAPIWebhookInvalid, "too many condition message_types (max 32)")
+	}
+	seen = make(map[string]struct{}, len(in.MessageTypes))
+	for _, raw := range in.MessageTypes {
+		value := strings.TrimSpace(raw)
+		if value == "" || utf8.RuneCountInString(value) > 64 {
+			return out, errorx.NewCodeErrorf(errorx.CodeOpenAPIWebhookInvalid, "invalid condition message_type: %s", raw)
+		}
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		out.MessageTypes = append(out.MessageTypes, value)
+	}
+	if len(in.Keywords) > 20 {
+		return out, errorx.NewCodeError(errorx.CodeOpenAPIWebhookInvalid, "too many condition keywords (max 20)")
+	}
+	seen = make(map[string]struct{}, len(in.Keywords))
+	for _, raw := range in.Keywords {
+		value := strings.TrimSpace(raw)
+		if value == "" || utf8.RuneCountInString(value) > 64 {
+			return out, errorx.NewCodeErrorf(errorx.CodeOpenAPIWebhookInvalid, "invalid condition keyword: %s", raw)
+		}
+		key := strings.ToLower(value)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		out.Keywords = append(out.Keywords, value)
+	}
+	return out, nil
 }
 
 func (s *Service) DeleteManagementWebhook(ctx context.Context, ownerID int64, rawID string) (*types.DeleteWebhookResponse, error) {

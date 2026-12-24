@@ -14,6 +14,7 @@ import (
 
 	"github.com/hellopoisonx/aim/app/openapi/api/internal/authz"
 	"github.com/hellopoisonx/aim/app/openapi/api/internal/config"
+	"github.com/hellopoisonx/aim/app/openapi/api/internal/types"
 	"github.com/hellopoisonx/aim/app/openapi/api/internal/webhooksign"
 	"github.com/hellopoisonx/aim/app/openapi/api/model/dao"
 	"github.com/hellopoisonx/aim/app/openapi/api/model/orm"
@@ -101,6 +102,9 @@ func (d *DeliveryService) HandleTransferEvent(ctx context.Context, _ string, val
 			continue // never call back the sender application's own webhook
 		}
 		if !jsonContainsString(target.Events, deliveryEventMessageCreated) {
+			continue
+		}
+		if !webhookConditionsMatch(target, event) {
 			continue
 		}
 		app, err := d.store.GetApp(ctx, target.AppID)
@@ -261,6 +265,48 @@ func truncateError(s string) string {
 		return s[:512]
 	}
 	return s
+}
+
+func webhookConditionsMatch(target dao.WebhookTarget, event events.TransferEvent) bool {
+	if len(target.Conditions) == 0 {
+		return true
+	}
+	var conditions types.WebhookConditions
+	if err := json.Unmarshal(target.Conditions, &conditions); err != nil {
+		return false
+	}
+	if len(conditions.ConversationIds) > 0 && !containsString(conditions.ConversationIds, strconv.FormatInt(event.ConversationID, 10)) {
+		return false
+	}
+	if len(conditions.MessageTypes) > 0 && !containsString(conditions.MessageTypes, event.MessageType) {
+		return false
+	}
+	if conditions.MentionMe && !containsString(event.Mentions, strconv.FormatInt(target.ShadowUserID, 10)) {
+		return false
+	}
+	if len(conditions.Keywords) > 0 {
+		content := strings.ToLower(event.Content)
+		matched := false
+		for _, keyword := range conditions.Keywords {
+			if keyword != "" && strings.Contains(content, strings.ToLower(keyword)) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	return true
+}
+
+func containsString(values []string, want string) bool {
+	for _, value := range values {
+		if strings.TrimSpace(value) == want {
+			return true
+		}
+	}
+	return false
 }
 
 func jsonContainsString(raw []byte, want string) bool {

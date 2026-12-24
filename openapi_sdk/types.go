@@ -247,22 +247,30 @@ type DownloadAttachmentResponse struct {
 	Headers   map[string]string `json:"headers,omitempty"`
 	ExpiresAt int64             `json:"expires_at"`
 }
+type WebhookConditions struct {
+	ConversationIDs []string `json:"conversation_ids,omitempty"`
+	MessageTypes    []string `json:"message_types,omitempty"`
+	Keywords        []string `json:"keywords,omitempty"`
+	MentionMe       bool     `json:"mention_me,omitempty"`
+}
 type WebhookConfig struct {
-	URL       string   `json:"url"`
-	Events    []string `json:"events"`
-	Enabled   bool     `json:"enabled"`
-	UpdatedAt int64    `json:"updated_at"`
+	URL        string            `json:"url"`
+	Events     []string          `json:"events"`
+	Conditions WebhookConditions `json:"conditions"`
+	Enabled    bool              `json:"enabled"`
+	UpdatedAt  int64             `json:"updated_at"`
 }
 type GetWebhookResponse struct {
 	Configured bool          `json:"configured"`
 	Webhook    WebhookConfig `json:"webhook"`
 }
 type SetWebhookRequest struct {
-	URL          string   `json:"url"`
-	Events       []string `json:"events,omitempty"`
-	Enabled      *bool    `json:"enabled,omitempty"`
-	Secret       string   `json:"secret,omitempty"`
-	RotateSecret bool     `json:"rotate_secret,omitempty"`
+	URL          string             `json:"url"`
+	Events       []string           `json:"events,omitempty"`
+	Conditions   *WebhookConditions `json:"conditions,omitempty"`
+	Enabled      *bool              `json:"enabled,omitempty"`
+	Secret       string             `json:"secret,omitempty"`
+	RotateSecret bool               `json:"rotate_secret,omitempty"`
 }
 type SetWebhookResponse struct {
 	Webhook         WebhookConfig `json:"webhook"`

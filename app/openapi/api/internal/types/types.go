@@ -253,10 +253,11 @@ type OpenAPIMeResponse struct {
 }
 
 type OpenAPIWebhookConfig struct {
-	Url       string   `json:"url"`
-	Events    []string `json:"events"`
-	Enabled   bool     `json:"enabled"`
-	UpdatedAt int64    `json:"updated_at"`
+	Url        string            `json:"url"`
+	Events     []string          `json:"events"`
+	Conditions WebhookConditions `json:"conditions"`
+	Enabled    bool              `json:"enabled"`
+	UpdatedAt  int64             `json:"updated_at"`
 }
 
 type PolicyCondition struct {
@@ -312,12 +313,13 @@ type SenderInfo struct {
 }
 
 type SetAppWebhookRequest struct {
-	Id           string   `path:"id" validate:"required"`
-	Url          string   `json:"url" validate:"required,url"`
-	Events       []string `json:"events,optional"`
-	Enabled      *bool    `json:"enabled,optional"`
-	Secret       string   `json:"secret,optional"`
-	RotateSecret bool     `json:"rotate_secret,optional"`
+	Id           string            `path:"id" validate:"required"`
+	Url          string            `json:"url" validate:"required,url"`
+	Events       []string          `json:"events,optional"`
+	Conditions   WebhookConditions `json:"conditions,optional"`
+	Enabled      *bool             `json:"enabled,optional"`
+	Secret       string            `json:"secret,optional"`
+	RotateSecret bool              `json:"rotate_secret,optional"`
 }
 
 type SetPoliciesRequest struct {
@@ -331,11 +333,12 @@ type SetPoliciesResponse struct {
 }
 
 type SetWebhookRequest struct {
-	Url          string   `json:"url" validate:"required,url"`
-	Events       []string `json:"events,optional"`
-	Enabled      *bool    `json:"enabled,optional"`
-	Secret       string   `json:"secret,optional"`
-	RotateSecret bool     `json:"rotate_secret,optional"`
+	Url          string            `json:"url" validate:"required,url"`
+	Events       []string          `json:"events,optional"`
+	Conditions   WebhookConditions `json:"conditions,optional"`
+	Enabled      *bool             `json:"enabled,optional"`
+	Secret       string            `json:"secret,optional"`
+	RotateSecret bool              `json:"rotate_secret,optional"`
 }
 
 type SetWebhookResponse struct {
@@ -362,4 +365,11 @@ type UpdateAppRequest struct {
 
 type UpdateAppResponse struct {
 	App OpenAPIApp `json:"app"`
+}
+
+type WebhookConditions struct {
+	ConversationIds []string `json:"conversation_ids,optional"`
+	MessageTypes    []string `json:"message_types,optional"`
+	Keywords        []string `json:"keywords,optional"`
+	MentionMe       bool     `json:"mention_me,optional"`
 }

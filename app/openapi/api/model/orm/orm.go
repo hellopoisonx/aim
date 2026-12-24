@@ -100,6 +100,7 @@ type OpenAPIWebhook struct {
 	URL        string       `gorm:"column:url;not null" json:"url"`
 	SecretHash string       `gorm:"column:secret_hash;not null" json:"secret_hash"`
 	Events     pgtypes.JSON `gorm:"column:events;type:jsonb;not null" json:"events"`
+	Conditions pgtypes.JSON `gorm:"column:conditions;type:jsonb;not null" json:"conditions"`
 	Enabled    bool         `gorm:"column:enabled;not null;default:true" json:"enabled"`
 	CreatedAt  time.Time    `gorm:"column:created_at;not null" json:"created_at"`
 	UpdatedAt  time.Time    `gorm:"column:updated_at;not null" json:"updated_at"`

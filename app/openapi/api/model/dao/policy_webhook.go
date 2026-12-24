@@ -60,6 +60,7 @@ func (s *Store) UpsertWebhook(ctx context.Context, row orm.OpenAPIWebhook) (orm.
 			"url":           row.URL,
 			"secret_hash":   row.SecretHash,
 			"events":        row.Events,
+			"conditions":    row.Conditions,
 			"enabled":       row.Enabled,
 			columnUpdatedAt: now,
 		}),

@@ -111,7 +111,7 @@ curl -X POST \
 
 ## 5. Webhook
 
-- 每个应用一份 Webhook URL，事件当前支持 `message.created`。
+- 每个应用一份 Webhook URL，事件当前支持 `message.created`；可通过 `conditions` 指定触发条件：`conversation_ids`（限定会话）、`message_types`（限定消息类型）、`keywords`（内容命中任一关键词，大小写不敏感）、`mention_me`（仅 `@` 本应用）。各条件间为 AND，留空/为 `false` 表示不限制。
 - 请求头：`X-AIM-Signature: sha256=<hmac-sha256 hex>`、`X-AIM-Event-ID`。
 - 签名密钥：服务端存 `secret_hash`，签名计算使用 `HMAC-SHA256(key=sha256(plaintext_secret), body)`（`openapiwebhook`/`openapi_sdk` 已封装）。
 - `event_id = message.created:<message_id>`；消息中不会暴露影子用户映射，外部发送者使用 `sender_app_id`。

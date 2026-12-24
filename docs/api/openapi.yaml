@@ -364,6 +364,23 @@ components:
         mentions:
           type: array
           items: {type: string}
+    WebhookConditions:
+      type: object
+      description: 触发条件，各字段留空/为 false 表示不限制；多个字段之间为 AND，keywords 内部为 OR（大小写不敏感）。
+      properties:
+        conversation_ids:
+          type: array
+          description: 仅投递这些会话的消息，最多 100 个
+          items: {type: string}
+        message_types:
+          type: array
+          description: 仅投递这些消息类型，最多 32 个
+          items: {type: string}
+        keywords:
+          type: array
+          description: 消息内容命中任一关键词才投递，最多 20 个，每个最多 64 字符
+          items: {type: string}
+        mention_me: {type: boolean, description: 仅当消息 mentions 包含本应用影子用户时投递}
     SetWebhookRequest:
       type: object
       required: [url]
@@ -372,6 +389,7 @@ components:
         events:
           type: array
           items: {type: string, enum: [message.created]}
+        conditions: {$ref: '#/components/schemas/WebhookConditions'}
         enabled: {type: boolean}
         secret: {type: string}
         rotate_secret: {type: boolean}

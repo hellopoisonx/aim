@@ -103,6 +103,7 @@ type WebhookTarget struct {
 	URL          string
 	SecretHash   string
 	Events       []byte
+	Conditions   []byte
 	InstalledAt  time.Time
 }
 
@@ -112,7 +113,7 @@ func (s *Store) ListWebhookTargets(ctx context.Context, conversationID int64, ar
 	var rows []WebhookTarget
 	err := s.db.WithContext(ctx).Raw(`
 SELECT a.app_id, a.owner_user_id, a.policy_version, a.shadow_user_id, a.kind, w.url, w.secret_hash,
-       w.events::text AS events, i.installed_at
+       w.events::text AS events, w.conditions::text AS conditions, i.installed_at
 FROM openapi_installations i
 JOIN openapi_apps a ON a.app_id = i.app_id
 JOIN openapi_webhooks w ON w.app_id = a.app_id

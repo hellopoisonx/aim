@@ -1413,6 +1413,7 @@ function renderWebhookTab() {
   const configured = Boolean(data.configured)
   const hook = data.webhook || {}
   const events = hook.events?.length ? hook.events : WEBHOOK_EVENTS
+  const conditions = hook.conditions || {}
   const enabled = configured ? Boolean(hook.enabled) : true
   return h(
     "div",
@@ -1421,8 +1422,8 @@ function renderWebhookTab() {
       "p",
       { class: "hint" },
       configured
-        ? `当前 Webhook 更新于 ${formatTime(hook.updated_at)}。签名请求头：X-AIM-Signature、X-AIM-Event-ID。`
-        : "尚未配置 Webhook。保存后将生成签名密钥（仅显示一次）；事件支持 message.created。"
+        ? `当前 Webhook 更新于 ${formatTime(hook.updated_at)}。签名请求头：X-AIM-Signature、X-AIM-Event-ID。触发条件留空表示不限。`
+        : "尚未配置 Webhook。保存后将生成签名密钥（仅显示一次）；事件支持 message.created，可配置触发条件。"
     ),
     h(
       "form",
@@ -1457,6 +1458,43 @@ function renderWebhookTab() {
             event
           )
         )
+      ),
+      textareaField(
+        "触发条件：仅这些会话 ID（逗号或换行分隔，留空不限）",
+        "conversation_ids",
+        {
+          rows: 2,
+          value: (conditions.conversation_ids || []).join(", "),
+          placeholder: "例如 101, 102",
+        }
+      ),
+      textareaField(
+        "触发条件：仅这些消息类型（逗号或换行分隔，留空不限）",
+        "message_types",
+        {
+          rows: 2,
+          value: (conditions.message_types || []).join(", "),
+          placeholder: "例如 text, image",
+        }
+      ),
+      textareaField(
+        "触发条件：任一关键词命中（逗号或换行分隔，留空不限）",
+        "keywords",
+        {
+          rows: 2,
+          value: (conditions.keywords || []).join(", "),
+          placeholder: "例如 订单, 告警",
+        }
+      ),
+      h(
+        "label",
+        { class: "check" },
+        h("input", {
+          type: "checkbox",
+          name: "mention_me",
+          checked: Boolean(conditions.mention_me),
+        }),
+        "仅当消息 @ 本应用时触发"
       ),
       h(
         "label",
@@ -1494,6 +1532,17 @@ function renderWebhookTab() {
   )
 }
 
+function parseCsv(value) {
+  return [
+    ...new Set(
+      String(value || "")
+        .split(/[,，\n]/)
+        .map((item) => item.trim())
+        .filter(Boolean)
+    ),
+  ]
+}
+
 async function saveWebhook(rotate) {
   const app = currentApp()
   if (!app) return
@@ -1503,6 +1552,12 @@ async function saveWebhook(rotate) {
   const payload = {
     url: String(fd.get("url") || "").trim(),
     events: fd.getAll("events"),
+    conditions: {
+      conversation_ids: parseCsv(fd.get("conversation_ids")),
+      message_types: parseCsv(fd.get("message_types")),
+      keywords: parseCsv(fd.get("keywords")),
+      mention_me: fd.get("mention_me") === "on",
+    },
     enabled: fd.get("enabled") === "on",
   }
   if (!payload.url) {
