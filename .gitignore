@@ -32,3 +32,5 @@ scorecard.png
 /frontend/dist/
 
 /test-artifacts/
+
+/openapi_sdk/ts/node_modules/
