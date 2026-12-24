@@ -89,6 +89,8 @@ def _placeholder_header_value(name: str, value: Any, redactor: Redactor) -> str:
                 return "Bearer $AIM_ACCESS_TOKEN"
             if scheme.lower() == "bot":
                 return "Bot $AIM_BOT_TOKEN"
+            if scheme.lower() == "openapi":
+                return "OpenAPI $AIM_OPENAPI_CREDENTIAL"
             if scheme.lower() == "basic":
                 return "Basic $AIM_BASIC_AUTH"
         if "cookie" in lowered_name:

@@ -11,6 +11,7 @@ class SDKConfig:
     artifacts_root: str = "test-artifacts"
     timeout: float = 15.0
     tempo_url: str = "http://127.0.0.1:3200"
+    openapi_url: str = "http://127.0.0.1:8890"
 
     @classmethod
     def from_env(cls, **overrides: object) -> "SDKConfig":
@@ -20,6 +21,7 @@ class SDKConfig:
             "artifacts_root": os.environ.get("AIM_TEST_ARTIFACTS", cls.artifacts_root),
             "timeout": float(os.environ.get("AIM_TEST_TIMEOUT", cls.timeout)),
             "tempo_url": os.environ.get("AIM_TEMPO_URL", cls.tempo_url),
+            "openapi_url": os.environ.get("AIM_OPENAPI_HTTP", cls.openapi_url),
         }
         values.update(overrides)
         return cls(**values)

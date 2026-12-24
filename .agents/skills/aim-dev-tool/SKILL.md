@@ -19,6 +19,7 @@ description: AIM 开发测试工具（dev-tool）。Python CLI，覆盖 gateway 
 | 基础测试 SDK | `dev-tool/testsdk/` | 接口测试原语：产物/报告、trace、脱敏、状态 diff、断言、REST/WS 客户端、Tempo 查询 |
 | 链路冒烟 | `dev-tool/e2e/ws_trace_smoke.py` | 基于 SDK 的 WS 发送→推送→ACK/已读 trace 关联与 Tempo 校验 |
 | 限流验收 | `dev-tool/e2e/rl_smoke.py` | 基于 SDK 的限流验收测试（T1-T5，自建独立用户池） |
+| OpenAPI 端到端 | `dev-tool/e2e/openapi_e2e.py` | 基于 SDK 的 `app/openapi/api` 全链路测试：管理面 / 运行面 / 错误码负例 / Webhook 验签 / 与 gateway WS 交叉 |
 测试脚本与压测脚本共享 `dev-tool/testsdk` 的 HTTP/WS/账户/指标/报告原语与 Protobuf 编解码层；
 `aim_test.py` 仅保留为交互调试 CLI。
 新编写的接口测试脚本必须基于 `dev-tool/testsdk`（见 `references/testsdk.md`），自动产出
@@ -33,6 +34,7 @@ description: AIM 开发测试工具（dev-tool）。Python CLI，覆盖 gateway 
 - 端到端测试：`dev-tool/.venv/bin/python dev-tool/e2e/e2e_suite.py`（全量 REST/WS/Bot/附件，产出 `test-artifacts/<run_id>/`）。
 - 前端自动化测试：`node dev-tool/e2e/frontend_e2e.mjs`（需前端 `http://localhost:5173` 与后端测试环境已启动；默认无头 Chromium，`--headed` 可观察；详见 `references/frontend-e2e.md`）。
 - 限流验收：`dev-tool/.venv/bin/python dev-tool/e2e/rl_smoke.py all`（T1-T5）。
+- OpenAPI 端到端：`dev-tool/.venv/bin/python dev-tool/e2e/openapi_e2e.py`（需 `aim-openapi:8890` + gateway；`--db-negative` 额外覆盖 40122）。
 - 压测时：`python dev-tool/bench/benchmark.py <scenario>`，详见下方 "压力测试" 段落。
 - 压测跑完出图表：`python dev-tool/bench/round_report.py --results-dir <导出的 JSON 目录>`，
   汇总成 `test-artifacts/<run_id>/report.html`（内联 SVG 单文件）+ `summary.md` + `trace.jsonl`。
@@ -801,6 +803,7 @@ python dev-tool/fixtures/generate_fixtures.py --count 5000   # 自定义数量
 ## 最近变更
 
 ## 最近变更
+- 2026-12-24: `app/openapi/api` 接入 `testsdk`：新增 `testsdk/openapi.py`（`OpenAPIManagementClient` / `OpenAPIRuntimeClient` / 错误码常量 / Webhook 签名契约 / `WebhookReceiver`）、`testsdk.auth.OpenAPICredential`、`SDKConfig.openapi_url`（`AIM_OPENAPI_HTTP`，顺带修复 `e2e_suite.py`、`rl_smoke.py` 引用缺失字段的崩溃）、`OpenAPI`/`aim_oa_` 脱敏与 `TestContext.openapi_management/openapi_runtime/webhook_receiver`；新增 `dev-tool/e2e/openapi_e2e.py`（9 用例：管理面、凭证、鉴权负例、安装、运行面、Webhook 应用互发投递+验签、与 gateway WS 交叉、状态冲突与清理）与 `dev-tool/tests/test_openapi.py`（20 个 unittest，含与 Go `openapiwebhook` 对齐的签名向量）。113 个 unittest 通过。
 - 2026-12-23: 修复 `frontend_e2e.mjs` 在 `--headed` 慢速执行下的两处假失败：`RawWsClient` 增加 Node 侧 20s 自动心跳（携带已 ACK 的最大 `last_seq`，`autoAck=false` 时暂停）避免 60s 无心跳被 gateway reaper 摘除；T12 群设置关闭改为先等待确认弹窗 `detached`，再操作群设置弹窗并等待其关闭，避免 Radix 双弹窗切换竞态。
 - 2026-12-22: 新增聚合搜索压测与基准：`dev-tool/bench/search_bench.py`（自动造数/等索引、分 scope 阶段、热/混合/空查询、游标分页、引用-only 契约校验、每用户配额预限速、三件产物与 JSON 导出）与 `dev-tool/tests/test_search_bench.py`（8 个 unittest）；Go 微基准 `app/search/rpc/service/search_bench_test.go`、`unified_search_logic` 与真实 SQL 路径 `dao/search_bench_test.go`（`AIM_TEST_SEARCH_POSTGRES_DSN`）。
 

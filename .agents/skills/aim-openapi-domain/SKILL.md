@@ -77,6 +77,14 @@ description: AIM 的 OpenAPI 应用接入平台域（app/openapi/api）。覆盖
 - 不要在 `aim_logic` 对账时擅自把已被主 IM 管理员移除的影子成员重新加回；应标记安装 `error` 并告警。
 - 不要让策略加载/评估失败时放行；必须 fail-closed。
 
+## 测试
+
+- 端到端套件：`dev-tool/e2e/openapi_e2e.py`（基于 `dev-tool/testsdk` 的 OpenAPI 原语，见 `skills/aim-dev-tool/references/testsdk.md`）。
+  覆盖管理面、运行面、错误码负例（40120/40121/40122/40320/40020/40920/40000/40300/40400）、Webhook 投递与 HMAC 验签、与 gateway WS 交叉。
+- 40122 只能通过 `--db-negative`（SQL 把应用置为 `disabled`）覆盖：公开 API 禁用应用会同时撤销全部凭证，返回 40121。
+- Webhook 接收端跑在宿主机，投递方在容器内时用 `--webhook-host`（默认自动探测 `aim-openapi` 所在 docker 网络网关）。
+- 应用发送者不回调自身 Webhook；跨应用投递用 `sender_app_id`，人类发送者用 `sender_id`。
+
 ## 参考资料
 
 - 开发者指南：`docs/openapi-developer-guide.md`

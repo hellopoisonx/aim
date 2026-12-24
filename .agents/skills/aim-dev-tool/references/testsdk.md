@@ -21,6 +21,7 @@
 - `AIM_GATEWAY_HTTP` / `AIM_GATEWAY_WS`：gateway REST / WS 地址，默认 `http://127.0.0.1:8888`、`ws://127.0.0.1:8888/ws`。
 - `AIM_TEST_TIMEOUT`：HTTP / WS 默认超时秒数，默认 `15`。
 - `AIM_TEMPO_URL`：Tempo HTTP API 地址，默认 `http://127.0.0.1:3200`（dev compose 已映射）。
+- `AIM_OPENAPI_HTTP`：OpenAPI v2 服务地址（`SDKConfig.openapi_url`），默认 `http://127.0.0.1:8890`。
 
 ## 最小示例
 
@@ -112,6 +113,46 @@ with TestRun(name="friend-flow") as run:
 - `HttpClient(..., capture=False)` 与 `WsClient(..., capture=False)` 为压测提供低开销传输层；`TestContext.http/ws` 同步支持这些参数。
 - 报告构建保留全部 `cases` / `checks` / `records`，不会因 Redactor 的集合截断上限丢失检查结果或步骤。
 - `HttpClient` 会把响应头/响应体中的敏感字段（`access_token`、`plaintext_token`、`password`、`Set-Cookie` 等）自动登记进 Redactor，后续断言证据与报告同样脱敏。
+
+### OpenAPI v2 原语（`testsdk.openapi`）
+
+`app/openapi/api` 是独立服务（`:8890`，前缀 `/api/openapi/v2`），管理与运行两个面共用 AIM 信封 `{code,msg,body}`，
+因此 `ApiResponse.is_api_ok()`、`Checks` 断言、trace 与脱敏全部复用，不需要第二套传输层。
+
+- `OpenAPICredential`（`testsdk.auth`）：`Authorization: OpenAPI aim_oa_...`；`repr`/`str` 不输出明文。
+  直接传给 `ctx.http(token=...)` / `ctx.openapi_runtime(...)`。
+- `OpenAPIManagementClient`（Bearer JWT，`/apps*`）：`create_app` / `list_apps` / `get_app` / `update_app` /
+  `delete_app` / `enable_app` / `disable_app` / `create_credential` / `list_credentials` / `rotate_credential` /
+  `revoke_credential` / `install_app` / `list_installations` / `uninstall_app` / `create_direct_conversation` /
+  `get_policies` / `set_policies` / `get_webhook` / `set_webhook` / `delete_webhook`；
+  `issue_credential(app_id, ...)` 返回 `(credential_view, OpenAPICredential)`（失败抛 `SdkApiError`）。
+- `OpenAPIRuntimeClient`（OpenAPI 凭证）：`get_me` / `list_conversations` / `get_history` / `get_members` /
+  `mark_read` / `list_read_states` / `send_message` / `download_attachment` / `get_webhook` / `set_webhook` /
+  `delete_webhook`。所有方法返回 `ApiResponse`（先留证据再断言）。
+- 错误码常量：`CODE_CREDENTIAL_INVALID` 40120 / `CODE_CREDENTIAL_REVOKED` 40121 / `CODE_APP_DISABLED` 40122 /
+  `CODE_SCOPE_DENIED` 40320 / `CODE_WEBHOOK_INVALID` 40020 / `CODE_APP_INVALID` 40021 /
+  `CODE_STATE_CONFLICT` 40920，以及 `CODE_BAD_INPUT` / `CODE_FORBIDDEN` / `CODE_NOT_FOUND` / `CODE_RATE_LIMIT`；
+  `openapi_error_codes()` 返回命名映射，`DEFAULT_RUNTIME_SCOPES` 为默认运行 scope 集合。
+- Webhook 契约（对齐 `app/shared/openapiwebhook`）：`hash_webhook_secret(plaintext)`、
+  `sign_webhook_payload(secret_hash, body)`、`webhook_signature_header(...)`、
+  `verify_webhook_signature(plaintext, body, header)` / `verify_webhook_signature_with_hash(...)`；
+  头为 `X-AIM-Signature: sha256=<hmac hex>` 与 `X-AIM-Event-ID`。
+- `WebhookReceiver`：线程化接收端，`secret`/`secret_hash` 已知时自动验签；`deliveries` /
+  `wait_for(predicate, timeout=...)` / `snapshot()` / `clear()`；投递会写入 `trace.jsonl` 的 `WEBHOOK_RECV` 步骤。
+  `url` 是宿主回环地址；容器内投递方（如 `aim-openapi`）用 `url_for(<docker 网关 IP>)`。
+- `TestContext` 便捷方法：`ctx.openapi_url`、`ctx.openapi_management(token=...)`、
+  `ctx.openapi_runtime(credential=...)`、`ctx.webhook_receiver(...)`（`ctx.close()` 会停止接收端）。
+- 脱敏：`OpenAPI <credential>` 与 `aim_oa_<hex>` 会被 `Redactor` 掩码，curl 用 `OpenAPI $AIM_OPENAPI_CREDENTIAL` 占位。
+
+`dev-tool/e2e/openapi_e2e.py` 是基于这些原语的 OpenAPI 端到端套件（管理面 / 运行面 / 负例 / Webhook / WS 交叉）：
+
+```bash
+dev-tool/.venv/bin/python dev-tool/e2e/openapi_e2e.py
+dev-tool/.venv/bin/python dev-tool/e2e/openapi_e2e.py --db-negative   # 额外用 SQL 覆盖 40122
+```
+
+需要 `aim-openapi`（`:8890`）与 gateway 同时可用；`--webhook-host` 默认自动探测 `aim-openapi` 所在 docker 网络网关。
+套件启动时会做「人类消息链路预检」，预检失败时跳过依赖人类发消息的断言并记录 `blocked` 事件。
 ## 与现有 Trace 体系（OTel → Tempo）接入
 
 现有后端使用 W3C TraceContext：gateway REST 的 go-zero `TraceHandler` 从请求头提取

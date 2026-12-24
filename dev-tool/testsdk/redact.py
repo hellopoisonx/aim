@@ -41,6 +41,8 @@ _QUERY_SENSITIVE_KEYS = {
 }
 
 _BEARER_RE = re.compile(r"(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+")
+_OPENAPI_SCHEME_RE = re.compile(r"(?i)\bOpenAPI\s+[A-Za-z0-9._~+/=-]{8,}")
+_OPENAPI_CREDENTIAL_RE = re.compile(r"\baim_oa_[0-9A-Fa-f]{16,}\b")
 _PHONE_RE = re.compile(r"(?<!\d)(?:\+?86[-\s]?)?1[3-9]\d{9}(?!\d)")
 _URL_RE = re.compile(r"https?://[^\s'\"<>]+")
 
@@ -60,6 +62,8 @@ def is_sensitive_key(key: Any) -> bool:
 
 def redact_string(value: str) -> str:
     masked = _BEARER_RE.sub(lambda m: f"{m.group(1)} {REDACTED}", value)
+    masked = _OPENAPI_SCHEME_RE.sub(lambda m: f"OpenAPI {REDACTED}", masked)
+    masked = _OPENAPI_CREDENTIAL_RE.sub(REDACTED, masked)
     masked = _PHONE_RE.sub(REDACTED, masked)
     return masked
 
@@ -135,7 +139,9 @@ class Redactor:
                     for cookie_part in text.split(";"):
                         if "=" in cookie_part:
                             self.add_secret(cookie_part.split("=", 1)[1])
-                if "token" in key_text and text.lower().startswith(("bearer ", "bot ")):
+                if "token" in key_text and text.lower().startswith(
+                    ("bearer ", "bot ", "openapi ")
+                ):
                     self.add_secret(text.split(" ", 1)[1])
             return
         if isinstance(value, Mapping):

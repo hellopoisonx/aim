@@ -5,6 +5,11 @@ from typing import Any, Iterator, Mapping
 
 from .config import SDKConfig
 from .http import HttpClient
+from .openapi import (
+    OpenAPIManagementClient,
+    OpenAPIRuntimeClient,
+    WebhookReceiver,
+)
 from .run import CaseHandle, TestRun
 from .state import StateTracker
 from .tempo import TempoClient
@@ -30,6 +35,7 @@ class TestContext:
         self._http_clients: list[HttpClient] = []
         self._ws_clients: list[WsClient] = []
         self._tempo_clients: list[TempoClient] = []
+        self._webhook_receivers: list[WebhookReceiver] = []
 
     @property
     def state(self) -> StateTracker:
@@ -91,6 +97,56 @@ class TestContext:
         self._http_clients.append(client)
         return client
 
+    @property
+    def openapi_url(self) -> str:
+        return self.config.openapi_url
+
+    def openapi_management(
+        self,
+        token: Any = None,
+        *,
+        base_url: str | None = None,
+        name: str = "openapi-mgmt",
+        **kwargs: Any,
+    ) -> OpenAPIManagementClient:
+        """Management client (``/api/openapi/v2/apps*``, user Bearer token)."""
+
+        http = self.http(
+            base_url=base_url or self.config.openapi_url,
+            token=token,
+            name=name,
+            **kwargs,
+        )
+        return OpenAPIManagementClient(http)
+
+    def openapi_runtime(
+        self,
+        credential: Any = None,
+        *,
+        base_url: str | None = None,
+        name: str = "openapi-runtime",
+        **kwargs: Any,
+    ) -> OpenAPIRuntimeClient:
+        """Runtime client (``Authorization: OpenAPI <credential>``)."""
+
+        http = self.http(
+            base_url=base_url or self.config.openapi_url,
+            token=credential,
+            name=name,
+            **kwargs,
+        )
+        return OpenAPIRuntimeClient(http)
+
+    def webhook_receiver(self, **kwargs: Any) -> WebhookReceiver:
+        """Webhook receiver bound to this run's recorder/state/redactor."""
+
+        kwargs.setdefault("recorder", self.run.recorder)
+        kwargs.setdefault("state", self.run.state)
+        kwargs.setdefault("redactor", self.run.redactor)
+        receiver = WebhookReceiver(**kwargs)
+        self._webhook_receivers.append(receiver)
+        return receiver
+
     def ws(
         self,
         *,
@@ -147,6 +203,9 @@ class TestContext:
             yield holder
 
     def close(self) -> None:
+        for receiver in self._webhook_receivers:
+            receiver.stop()
+        self._webhook_receivers.clear()
         for client in self._tempo_clients:
             client.close()
         self._tempo_clients.clear()
