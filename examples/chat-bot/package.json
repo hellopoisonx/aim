@@ -1,0 +1,21 @@
+{
+  "name": "aim-chat-bot-example",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "bun src/index.ts",
+    "test": "bun test src/*.test.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@earendil-works/chord": "^1.11.0",
+    "@earendil-works/pi-ai": "^1.11.0",
+    "@earendil-works/pi-durable": "^1.11.0",
+    "@earendil-works/pi-schema": "^1.11.0",
+    "aim-openapi-sdk": "file:../../openapi_sdk/ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12"
+  }
+}
