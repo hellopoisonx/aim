@@ -6,10 +6,10 @@ import (
 
 	"github.com/hellopoisonx/aim/app/logic/rpc/internal/config"
 	"github.com/hellopoisonx/aim/app/logic/rpc/internal/mqs"
-	serverbotservice "github.com/hellopoisonx/aim/app/logic/rpc/internal/server/botservice"
 	serverconversationservice "github.com/hellopoisonx/aim/app/logic/rpc/internal/server/conversationservice"
 	serverfriendshipservice "github.com/hellopoisonx/aim/app/logic/rpc/internal/server/friendshipservice"
 	servermessageservice "github.com/hellopoisonx/aim/app/logic/rpc/internal/server/messageservice"
+	serveropenapibridgeservice "github.com/hellopoisonx/aim/app/logic/rpc/internal/server/openapibridgeservice"
 	serverpermissionservice "github.com/hellopoisonx/aim/app/logic/rpc/internal/server/permissionservice"
 	serversearchprojectionservice "github.com/hellopoisonx/aim/app/logic/rpc/internal/server/searchprojectionservice"
 	serveruserservice "github.com/hellopoisonx/aim/app/logic/rpc/internal/server/userservice"
@@ -36,9 +36,11 @@ func main() {
 	ctx.StartEventProducer()
 	ctx.StartTransferProducer()
 	ctx.StartTimelineProducer()
+	ctx.StartReadReceiptProducer()
 	proc.AddWrapUpListener(ctx.StopEventProducer)
 	proc.AddWrapUpListener(ctx.StopTransferProducer)
 	proc.AddWrapUpListener(ctx.StopTimelineProducer)
+	proc.AddWrapUpListener(ctx.StopReadReceiptProducer)
 
 	rpcutil.Run(c.RpcServerConf, func(grpcServer *grpc.Server) {
 		registerLogicServers(grpcServer, ctx)
@@ -51,6 +53,6 @@ func registerLogicServers(grpcServer *grpc.Server, ctx *svc.ServiceContext) {
 	pb.RegisterConversationServiceServer(grpcServer, serverconversationservice.NewConversationServiceServer(ctx))
 	pb.RegisterFriendshipServiceServer(grpcServer, serverfriendshipservice.NewFriendshipServiceServer(ctx))
 	pb.RegisterSearchProjectionServiceServer(grpcServer, serversearchprojectionservice.NewSearchProjectionServiceServer(ctx))
-	pb.RegisterBotServiceServer(grpcServer, serverbotservice.NewBotServiceServer(ctx))
+	pb.RegisterOpenAPIBridgeServiceServer(grpcServer, serveropenapibridgeservice.NewOpenAPIBridgeServiceServer(ctx))
 	pb.RegisterMessageServiceServer(grpcServer, servermessageservice.NewMessageServiceServer(ctx))
 }

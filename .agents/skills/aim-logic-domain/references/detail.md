@@ -139,7 +139,7 @@ ConversationEventProducerConf:
 - `GetConversationTimelineLogic` 填 `sender_info`（复用 `senderInfoForUser`）与 `seq`，不填 `read_details`（大群下 O(成员数×消息数)）；`is_system` 判定与 history 一致。
 - 配置：`TimelineProducerConf`（Group `aim-logic-timeline`，Topic `aim-timeline-events`），`ServiceContext.StartTimelineProducer/StopTimelineProducer` 在 `logic.go` 挂接生命周期，未配置时 producer 为 nil 只记录 alert。
 
-- 配置：`SystemMessageConsumerConf`（Group `aim-logic-system-message`，Topic `aim-conversation-events`）注册同一 `ArchiveConsumer`；`app/logic/rpc/etc/logic.yaml`、`deploy/config/{local,bench,prod.example}/logic.yaml` 与 `bot_sdk/testdata/integration/etc/logic.yaml` 均已配置。
+- 配置：`SystemMessageConsumerConf`（Group `aim-logic-system-message`，Topic `aim-conversation-events`）注册同一 `ArchiveConsumer`；`app/logic/rpc/etc/logic.yaml`、`deploy/config/{local,bench,prod.example}/logic.yaml` 均已配置。Bot/OpenAPI 接入见独立 `app/openapi/api` 与 `OpenAPIBridgeService`。
 
 
 ## 搜索权威投影与 source change 事件

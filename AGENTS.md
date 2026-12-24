@@ -40,7 +40,7 @@ aim/
 ├── app/rtc/rpc/         # LiveKit 音视频控制面
 ├── app/data_parsing/    # 数据解析
 ├── app/shared/          # 共享库
-├── bot_sdk/             # Bot Go SDK
+├── openapi_sdk/         # OpenAPI 外部应用 Go SDK / Webhook helpers
 ├── dev-tool/            # 调试压测工具（e2e/ bench/ fixtures/ pb/）
 ├── deploy/              # 部署编排
 ├── docs/                # 文档与协议规范
@@ -56,11 +56,11 @@ aim/
 - aim-repo-mapping: 仓库路由
 - aim-auth-domain: 认证域
 - aim-core-domain: 消息投递域
-- aim-gateway-domain: 网关域
+- aim-gateway-domain: 网关域（人类 REST/WS；OpenAPI v2 由独立 app/openapi/api 直接对外）
 - aim-logic-domain: 业务上下文域
 - aim-shared-domain: 共享包域
 - aim-proto-domain: Protobuf 协议域
-- aim-bot-domain: Bot OpenAPI 域（第三方 Bot 接入、Token、Webhook）
+- aim-openapi-domain: OpenAPI 应用接入平台（外部应用、凭证、安装、ABAC、Webhook；Bot 为 kind=bot）
 - aim-database-migration: 数据库迁移
 - aim-dev-tool: 开发测试工具
 - zero-skills: go-zero 框架
@@ -80,7 +80,7 @@ aim/
 - core 可以通过 gRPC 调 logic；logic 绝不导入 core，也不负责消息投递。
 - 有序投递靠 FIFO topic + `conversation_id` 作为 MessageGroup/ShardingKey；跨消息链路通过 payload 中的 `traceparent`/`tracestate` 传播。
 - 需要与数据库事务一致的事件走 RocketMQ 事务消息（`app/shared/rocketmq`）：本地事务同时写 `event_journal`，broker 回查据此决定 commit/rollback；不要再引入发件箱轮询。
-- 客户端只和 gateway 通信；客户端通过 REST/WS client 调用 gateway。
+- 人类客户端只和 gateway 通信；外部应用/OpenAPI 客户端只和独立 `app/openapi/api`（`/api/openapi/v2/*`，默认 `:8890`）通信。
 - 日志统一用 go-zero 的 `core/logc`（ctx 优先），不要直接用 `logx`；警告/降级用 `logc.Alert`，只有真实失败才用 `logc.Errorf`。详见 `skills/aim-logging`。
 
 ## 反模式

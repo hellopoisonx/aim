@@ -8,13 +8,11 @@ import (
 
 	attachments "github.com/hellopoisonx/aim/app/gateway/api/internal/handler/attachments"
 	auth "github.com/hellopoisonx/aim/app/gateway/api/internal/handler/auth"
-	bot "github.com/hellopoisonx/aim/app/gateway/api/internal/handler/bot"
 	conversations "github.com/hellopoisonx/aim/app/gateway/api/internal/handler/conversations"
 	friends "github.com/hellopoisonx/aim/app/gateway/api/internal/handler/friends"
 	presence "github.com/hellopoisonx/aim/app/gateway/api/internal/handler/presence"
 	rtc "github.com/hellopoisonx/aim/app/gateway/api/internal/handler/rtc"
 	search "github.com/hellopoisonx/aim/app/gateway/api/internal/handler/search"
-	userbots "github.com/hellopoisonx/aim/app/gateway/api/internal/handler/userbots"
 	users "github.com/hellopoisonx/aim/app/gateway/api/internal/handler/users"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/svc"
 
@@ -84,79 +82,6 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 			}...,
 		),
 		rest.WithPrefix("/api/auth"),
-	)
-
-	server.AddRoutes(
-		rest.WithMiddlewares(
-			[]rest.Middleware{serverCtx.BotAuth},
-			[]rest.Route{
-				{
-					Method:  http.MethodGet,
-					Path:    "/attachments/:id/download",
-					Handler: bot.BotDownloadAttachmentHandler(serverCtx),
-				},
-				{
-					Method:  http.MethodGet,
-					Path:    "/conversations",
-					Handler: bot.BotListConversationsHandler(serverCtx),
-				},
-				{
-					Method:  http.MethodGet,
-					Path:    "/conversations/:id/history",
-					Handler: bot.BotGetConversationHistoryHandler(serverCtx),
-				},
-				{
-					Method:  http.MethodGet,
-					Path:    "/conversations/:id/members",
-					Handler: bot.BotGetConversationMembersHandler(serverCtx),
-				},
-				{
-					Method:  http.MethodPost,
-					Path:    "/conversations/:id/read-receipt",
-					Handler: bot.BotMarkReadHandler(serverCtx),
-				},
-				{
-					Method:  http.MethodGet,
-					Path:    "/conversations/:id/read-states",
-					Handler: bot.BotListReadStatesHandler(serverCtx),
-				},
-				{
-					Method:  http.MethodGet,
-					Path:    "/me",
-					Handler: bot.BotGetMeHandler(serverCtx),
-				},
-				{
-					Method:  http.MethodGet,
-					Path:    "/webhook",
-					Handler: bot.BotGetWebhookHandler(serverCtx),
-				},
-				{
-					Method:  http.MethodPut,
-					Path:    "/webhook",
-					Handler: bot.BotSetWebhookHandler(serverCtx),
-				},
-				{
-					Method:  http.MethodDelete,
-					Path:    "/webhook",
-					Handler: bot.BotDeleteWebhookHandler(serverCtx),
-				},
-			}...,
-		),
-		rest.WithPrefix("/api/bot/v1"),
-	)
-
-	server.AddRoutes(
-		rest.WithMiddlewares(
-			[]rest.Middleware{serverCtx.BotAuth, serverCtx.BotRateLimit},
-			[]rest.Route{
-				{
-					Method:  http.MethodPost,
-					Path:    "/messages",
-					Handler: bot.BotSendMessageHandler(serverCtx),
-				},
-			}...,
-		),
-		rest.WithPrefix("/api/bot/v1"),
 	)
 
 	server.AddRoutes(
@@ -368,104 +293,6 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 			}...,
 		),
 		rest.WithPrefix("/api/search"),
-	)
-
-	server.AddRoutes(
-		rest.WithMiddlewares(
-			[]rest.Middleware{serverCtx.Auth, serverCtx.UserRateLimit},
-			[]rest.Route{
-				{
-					Method:  http.MethodPost,
-					Path:    "/",
-					Handler: userbots.CreateUserBotHandler(serverCtx),
-				},
-				{
-					Method:  http.MethodGet,
-					Path:    "/",
-					Handler: userbots.ListUserBotsHandler(serverCtx),
-				},
-				{
-					Method:  http.MethodGet,
-					Path:    "/:id",
-					Handler: userbots.GetUserBotHandler(serverCtx),
-				},
-				{
-					Method:  http.MethodPut,
-					Path:    "/:id",
-					Handler: userbots.UpdateUserBotProfileHandler(serverCtx),
-				},
-				{
-					Method:  http.MethodDelete,
-					Path:    "/:id",
-					Handler: userbots.DeleteUserBotHandler(serverCtx),
-				},
-				{
-					Method:  http.MethodPost,
-					Path:    "/:id/conversations/:conversation_id",
-					Handler: userbots.AddUserBotToConversationHandler(serverCtx),
-				},
-				{
-					Method:  http.MethodPost,
-					Path:    "/:id/direct-conversation",
-					Handler: userbots.CreateUserBotDirectConversationHandler(serverCtx),
-				},
-				{
-					Method:  http.MethodPost,
-					Path:    "/:id/disable",
-					Handler: userbots.DisableUserBotHandler(serverCtx),
-				},
-				{
-					Method:  http.MethodPost,
-					Path:    "/:id/enable",
-					Handler: userbots.EnableUserBotHandler(serverCtx),
-				},
-				{
-					Method:  http.MethodPost,
-					Path:    "/:id/tokens",
-					Handler: userbots.CreateUserBotTokenHandler(serverCtx),
-				},
-				{
-					Method:  http.MethodGet,
-					Path:    "/:id/tokens",
-					Handler: userbots.ListUserBotTokensHandler(serverCtx),
-				},
-				{
-					Method:  http.MethodPut,
-					Path:    "/:id/tokens/:token_id",
-					Handler: userbots.UpdateUserBotTokenHandler(serverCtx),
-				},
-				{
-					Method:  http.MethodDelete,
-					Path:    "/:id/tokens/:token_id",
-					Handler: userbots.RevokeUserBotTokenHandler(serverCtx),
-				},
-				{
-					Method:  http.MethodPost,
-					Path:    "/:id/tokens/:token_id/rotate",
-					Handler: userbots.RotateUserBotTokenHandler(serverCtx),
-				},
-			}...,
-		),
-		rest.WithPrefix("/api/user/bots"),
-	)
-
-	server.AddRoutes(
-		rest.WithMiddlewares(
-			[]rest.Middleware{serverCtx.Auth, serverCtx.UserRateLimit},
-			[]rest.Route{
-				{
-					Method:  http.MethodGet,
-					Path:    "/bot-actions",
-					Handler: userbots.ListBotActionsHandler(serverCtx),
-				},
-				{
-					Method:  http.MethodGet,
-					Path:    "/bot-events",
-					Handler: userbots.ListBotEventsHandler(serverCtx),
-				},
-			}...,
-		),
-		rest.WithPrefix("/api/user"),
 	)
 
 	server.AddRoutes(

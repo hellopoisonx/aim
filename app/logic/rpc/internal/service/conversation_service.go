@@ -444,7 +444,7 @@ func (s *ConversationService) isBot(ctx context.Context, userID int64) (bool, er
 		return false, err
 	}
 
-	return userType == shareduser.TypeBot, nil
+	return userType == shareduser.TypeBot || userType == shareduser.TypeExternal, nil
 }
 
 func (s *ConversationService) rbacSubject(ctx context.Context, userID int64) (string, error) {
@@ -1124,6 +1124,41 @@ func (s *ConversationService) LeaveGroup(ctx context.Context, conversationID, us
 		return err
 	}
 	return nil
+}
+
+// RemoveDirectExternalMember removes an external shadow member from a direct
+// conversation. It is idempotent: an already-removed shadow returns nil.
+func (s *ConversationService) RemoveDirectExternalMember(ctx context.Context, conversationID, shadowUserID, operatorID int64) error {
+	if conversationID <= 0 || shadowUserID <= 0 || operatorID <= 0 {
+		return errorx.NewCodeError(errorx.CodeBadInput, "conversation_id, shadow_user_id and operator_id are required")
+	}
+	conv, err := s.GetConversationByID(ctx, conversationID)
+	if err != nil {
+		return err
+	}
+	if conv.ConversationType != ConversationTypeDirect {
+		return ErrNotGroupConversation
+	}
+	if shadowUserID == operatorID {
+		return errorx.NewCodeError(errorx.CodeBadInput, "operator must not be the external identity")
+	}
+	if _, err := s.memberRole(ctx, conversationID, operatorID); err != nil {
+		return err
+	}
+	if _, err := s.memberRole(ctx, conversationID, shadowUserID); err != nil {
+		if errors.Is(err, ErrNotMember) {
+			return nil
+		}
+		return err
+	}
+	err = s.withStore(ctx, func(store ConversationStore) error {
+		_, removeErr := store.RemoveConversationMembers(ctx, conversationID, []int64{shadowUserID})
+		return removeErr
+	})
+	if err != nil {
+		return err
+	}
+	return s.postCommit(ctx, conversationID, rolesFromMembers)
 }
 
 func (s *ConversationService) DismissGroup(ctx context.Context, conversationID, operatorID int64) error {

@@ -12,6 +12,10 @@ services:
     ports:
       # 8081 belongs to the RocketMQ gRPC proxy on the host.
       - "127.0.0.1:8085:8080"
+  aim-openapi:
+    ports:
+      - "127.0.0.1:8890:8890"
+
   aim-search:
     ports:
       - "127.0.0.1:8083:8083"

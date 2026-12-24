@@ -10,6 +10,11 @@ services:
     ports:
       - "127.0.0.1:8888:8888"
 
+  # OpenAPI v2 HTTP 仅供宿主反向代理访问。
+  aim-openapi:
+    ports:
+      - "127.0.0.1:8890:8890"
+
   # 附件 SeaweedFS S3 (8333) — 客户端用预签名 URL 直连,绕过 gateway
   seaweed-s3:
     ports:

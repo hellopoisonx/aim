@@ -326,3 +326,13 @@ func TestReplaceConversationRolesFailsClosedOnBatchWriteError(t *testing.T) {
 		t.Fatal("persisted old role survived a failed replace")
 	}
 }
+
+func TestExternalSubjectMapsToExternalPrincipal(t *testing.T) {
+	sub, err := Subject(shareduser.TypeExternal, 12)
+	if err != nil {
+		t.Fatalf("subject: %v", err)
+	}
+	if sub != "external:12" {
+		t.Fatalf("subject = %q, want external:12", sub)
+	}
+}

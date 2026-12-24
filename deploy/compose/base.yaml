@@ -90,6 +90,41 @@ services:
       - aim-network
       - aim_shared
 
+  aim-openapi:
+    build:
+      context: ../..
+      dockerfile: app/openapi/api/Dockerfile
+    container_name: aim-openapi
+    expose:
+      - "8890"  # external OpenAPI v2 HTTP surface
+      - "9199"  # Prometheus metrics
+    environment:
+      AIM_OPENAPI_MACHINE_ID: ${AIM_OPENAPI_MACHINE_ID:-7}
+    volumes:
+      - ${AIM_CONFIG_DIR:-../config/local}/openapi.yaml:/app/etc/openapi.yaml:ro
+      - openapi_log:/app/log
+    depends_on:
+      openapi-migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rocketmq-proxy:
+        condition: service_started
+      rocketmq-init:
+        condition: service_completed_successfully
+      etcd:
+        condition: service_healthy
+      tempo:
+        condition: service_started
+      aim-logic:
+        condition: service_started
+      aim-attachment:
+        condition: service_started
+    networks:
+      - aim-network
+      - aim_shared
   aim-logic:
     build:
       context: ../..
@@ -130,6 +165,23 @@ services:
       AIM_MIGRATIONS_DIR: /migrations
     volumes:
       - ../../app/logic/rpc/model/migrations:/migrations:ro
+      - ../scripts/migrate-postgres.sh:/scripts/migrate-postgres.sh:ro
+    command: ["/bin/sh", "/scripts/migrate-postgres.sh"]
+    networks:
+      - aim-network
+
+  openapi-migrate:
+    image: postgres:17-alpine
+    container_name: aim-openapi-migrate
+    env_file: *aim-env-file
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      AIM_DATABASE: aim_openapi
+      AIM_MIGRATIONS_DIR: /migrations
+    volumes:
+      - ../../app/openapi/api/model/migrations:/migrations:ro
       - ../scripts/migrate-postgres.sh:/scripts/migrate-postgres.sh:ro
     command: ["/bin/sh", "/scripts/migrate-postgres.sh"]
     networks:
@@ -604,6 +656,7 @@ networks:
     driver: bridge
 
 volumes:
+  openapi_log:
   rocketmq_broker_store:
   postgres_data:
   redis_data:

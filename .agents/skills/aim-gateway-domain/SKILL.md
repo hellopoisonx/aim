@@ -12,7 +12,7 @@ description: aim 的网关域。对应 `gateway` 模块。
 
 ## 外部接口边界
 
-- 只有 gateway 可以面向客户端/公网暴露 REST API 和 WebSocket 入口；客户端（含 Desktop、第三方 Bot）只能访问 `app/gateway/api` 下的 `/api/*` 与 `/ws`。
+- 人类客户端只能访问 gateway 的 `/api/*` 与 `/ws`。外部应用/Bot 的 OpenAPI v2 由独立 `app/openapi/api` 直接对外提供 `/api/openapi/v2/*`（默认 `:8890`，明确例外），不再经 gateway 代理。
 - auth/core/logic/attachment/data_parsing 等非 gateway 模块不得新增对外 REST/WS 端口、`.api` 服务或 WebSocket handler；如需客户端能力，先在 `app/gateway/api/gateway.api` 声明，由 gateway 调内部 gRPC/RocketMQ。
 - 允许的例外仅限服务间内部接口（如 GatewayService gRPC、attachment.rpc gRPC），Docker Compose 中不得将这些内部端口 publish 到宿主机；使用内部网络 `expose` 或仅容器名/etcd 访问。
 
@@ -24,6 +24,7 @@ description: aim 的网关域。对应 `gateway` 模块。
 - `references/ws-internals.md`
 
 ## 最近变更
+- 2026-12-24: 移除全部旧 Bot v1 路由（`/api/bot/v1/*`）与用户侧 Bot 管理路由（`/api/user/bots/*`），删除 `BotAuth`/`BotRateLimit` 中间件与 logic `BotService` 客户端；外部应用接入迁移到独立 `app/openapi/api` 与 ABAC 权限模型。
 
 - 2026-12-23: 好友在线快照 `GET /api/presence/friends` 的 `PresenceItem.updated_at` 改为快照生成时的服务端毫秒时间戳（原为 0），供前端与 `PUSH_PRESENCE` 按时间戳合并，忽略乱序旧事件。
 

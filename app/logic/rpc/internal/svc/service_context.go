@@ -29,7 +29,6 @@ type ServiceContext struct {
 	PermissionChecker       service.PermissionChecker
 	UserInfoService         service.UserInfoQuerier
 	ConversationService     service.ConversationQuerier
-	BotService              *service.BotService
 	FriendTagService        *service.FriendshipTagService
 	FriendshipService       *service.FriendshipService
 	SearchProjectionService *service.SearchProjectionService
@@ -43,7 +42,6 @@ type ServiceContext struct {
 	UserCache        *sharedcache.TypedCache[orm.UserInfo]
 	UserTypeCache    *sharedcache.TypedCache[string]
 	FriendshipCache  *sharedcache.TypedCache[[]orm.Friendship]
-	BotTokenCache    *sharedcache.TypedCache[dao.BotTokenWithUser]
 	// TimelineCache keeps the recent messages of a conversation in Redis. Nil
 	// without Redis: the timeline read then falls back to PostgreSQL.
 	TimelineCache service.TimelineCache
@@ -57,7 +55,8 @@ type ServiceContext struct {
 	TransferProducer *rocketmq.Producer
 	// TimelineProducer publishes timeline events for archived group messages.
 	// Nil when RocketMQ is not configured.
-	TimelineProducer *rocketmq.Producer
+	TimelineProducer    *rocketmq.Producer
+	ReadReceiptProducer *rocketmq.Producer
 	// RedisClient backs both the cache invalidation stream and the message
 	// idempotency store. Nil when CacheRedis is not configured; Close owns it.
 	RedisClient *redis.Client
@@ -160,12 +159,6 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		service.WithUserInfoIDGenerator(idGen),
 		service.WithSenderInfoCacheInvalidator(svcCtx.CacheManager),
 	)
-	svcCtx.BotService = service.NewBotService(store, store,
-		service.WithBotTokenCache(svcCtx.BotTokenCache),
-		service.WithBotTxRunner(botTxRunner{store: store}),
-		service.WithBotSearchTxRunner(botSearchTxRunner{svc: svcCtx}),
-		service.WithBotIDGenerator(idGen),
-	)
 	svcCtx.FriendTagService = service.NewFriendshipTagService(
 		store, idGen,
 		service.WithFriendTagSearchTxRunner(friendTagSearchTxRunner{svc: svcCtx}),
@@ -202,6 +195,7 @@ func NewServiceContext(c config.Config) *ServiceContext {
 
 	initMessageService(svcCtx, c)
 	initTimelineProducer(svcCtx, c)
+	initReadReceiptProducer(svcCtx, c)
 
 	return svcCtx
 }
@@ -316,12 +310,6 @@ func (r userInfoSearchTxRunner) WithUserInfoSearchTx(ctx context.Context, evts [
 	return r.svc.runSearchEventsTx(ctx, evts, func(tx *dao.Store) error { return fn(tx) })
 }
 
-type botSearchTxRunner struct{ svc *ServiceContext }
-
-func (r botSearchTxRunner) WithBotSearchTx(ctx context.Context, evts []events.SearchSourceChangedEvent, fn func(service.BotManagementQuerier) error) error {
-	return r.svc.runSearchEventsTx(ctx, evts, func(tx *dao.Store) error { return fn(tx) })
-}
-
 type friendTagSearchTxRunner struct{ svc *ServiceContext }
 
 func (r friendTagSearchTxRunner) WithFriendTagSearchTx(ctx context.Context, evts []events.SearchSourceChangedEvent, fn func(service.FriendTagStore) error) error {
@@ -332,16 +320,6 @@ type friendshipSearchTxRunner struct{ svc *ServiceContext }
 
 func (r friendshipSearchTxRunner) WithFriendshipSearchTx(ctx context.Context, evts []events.SearchSourceChangedEvent, fn func(service.FriendshipStore) error) error {
 	return r.svc.runSearchEventsTx(ctx, evts, func(tx *dao.Store) error { return fn(tx) })
-}
-
-type botTxRunner struct {
-	store *dao.Store
-}
-
-func (r botTxRunner) WithTx(ctx context.Context, fn func(tx service.BotManagementQuerier) error) error {
-	return r.store.WithTx(ctx, func(tx *dao.Store) error {
-		return fn(tx)
-	})
 }
 
 func (s *ServiceContext) StartEventProducer() {
@@ -433,5 +411,31 @@ func initSharedCaches(svcCtx *ServiceContext, c config.Config, rds *redis.Client
 	svcCtx.UserCache = sharedcache.MustTyped[orm.UserInfo](manager, sharedcache.NameUser, l1TTL, 10*time.Minute, max(conf.L1Capacity, 2000))
 	svcCtx.UserTypeCache = sharedcache.MustTyped[string](manager, sharedcache.NameUserType, l1TTL, l2TTL, conf.L1Capacity)
 	svcCtx.FriendshipCache = sharedcache.MustTyped[[]orm.Friendship](manager, sharedcache.NameFriendship, l1TTL, l2TTL, conf.L1Capacity)
-	svcCtx.BotTokenCache = sharedcache.MustTyped[dao.BotTokenWithUser](manager, sharedcache.NameBotToken, 15*time.Second, 3*time.Minute, min(conf.L1Capacity, 500))
+}
+
+func initReadReceiptProducer(svcCtx *ServiceContext, c config.Config) {
+	if !c.ReadReceiptProducerConf.IsConfigured() {
+		logc.Alert(context.Background(), "bridge read receipt events disabled: read receipt producer is not configured")
+		return
+	}
+	producer, err := rocketmq.NewProducer(c.ReadReceiptProducerConf)
+	if err != nil {
+		logc.Errorf(context.Background(), "failed to create read receipt producer: %v", err)
+		return
+	}
+	svcCtx.ReadReceiptProducer = producer
+}
+
+func (s *ServiceContext) StartReadReceiptProducer() {
+	if s == nil {
+		return
+	}
+	rocketmq.StartProducer(context.Background(), s.ReadReceiptProducer, "rocketmq read receipt producer")
+}
+
+func (s *ServiceContext) StopReadReceiptProducer() {
+	if s == nil {
+		return
+	}
+	rocketmq.StopProducer(context.Background(), s.ReadReceiptProducer, "rocketmq read receipt producer")
 }

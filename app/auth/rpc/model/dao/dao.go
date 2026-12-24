@@ -54,11 +54,6 @@ func (s *Store) CreateUser(ctx context.Context, id int64, email, passwordHash, n
 	return s.createCredential(ctx, id, email, passwordHash, name, 1)
 }
 
-// CreateBotCredential inserts a disabled credential used as a Bot identity.
-func (s *Store) CreateBotCredential(ctx context.Context, id int64, email, passwordHash, name string) (orm.UserCredential, error) {
-	return s.createCredential(ctx, id, email, passwordHash, name, 0)
-}
-
 func (s *Store) createCredential(ctx context.Context, id int64, email, passwordHash, name string, status int16) (orm.UserCredential, error) {
 	user := orm.UserCredential{
 		ID:           id,

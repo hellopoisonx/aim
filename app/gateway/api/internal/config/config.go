@@ -111,9 +111,6 @@ type Config struct {
 	// RateLimitQuota configures the per-(device_id, user_id) sliding-window
 	// rate limit applied at the gateway entry point.
 	RateLimitQuota RateLimitQuotaConf `json:",optional"`
-	// BotRateLimitQuota configures the per-TokenID rate limit applied to Bot
-	// OpenAPI endpoints. The two buckets are kept disjoint by KeyPrefix.
-	BotRateLimitQuota RateLimitQuotaConf `json:",optional"`
 	// Cors configures cross-origin resource sharing for the REST server.
 	Cors CorsConf `json:",optional"`
 }

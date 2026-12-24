@@ -29,6 +29,13 @@ func (s *Store) createUserInfo(ctx context.Context, id int64, email, nickname, a
 	return info, nil
 }
 
+// CreateExternalUserProfile inserts a generic external application shadow
+// identity. The ID is allocated by the OpenAPI service so provisioning is
+// idempotent across the two databases.
+func (s *Store) CreateExternalUserProfile(ctx context.Context, id int64, email, nickname, avatar string) (orm.UserInfo, error) {
+	return s.createUserInfo(ctx, id, email, nickname, avatar, shareduser.TypeExternal)
+}
+
 // GetUserInfoByID loads a profile by id.
 func (s *Store) GetUserInfoByID(ctx context.Context, id int64) (orm.UserInfo, error) {
 	var info orm.UserInfo

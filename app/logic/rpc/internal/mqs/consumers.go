@@ -22,15 +22,5 @@ func Consumers(ctx context.Context, svcCtx *svc.ServiceContext) []service.Servic
 	services = rocketmq.RegisterConsumer(ctx, services, "system message archive", cfg.SystemMessageConsumerConf, NewArchiveConsumer(ctx, svcCtx).Consume)
 	services = rocketmq.RegisterConsumer(ctx, services, "user created", cfg.UserCreatedConsumerConf, NewUserCreatedConsumer(ctx, svcCtx).Consume)
 
-	// The bot-webhook consumer shares the delivery topic with the archive
-	// consumer but uses its own group. Its handler owns a worker pool, so it
-	// joins the service group as well: the group's Stop drains accepted
-	// deliveries.
-	if cfg.IsBotWebhookConsumerConfigured() {
-		webhookConsumer := NewBotWebhookConsumer(ctx, svcCtx)
-		services = append(services, webhookConsumer)
-		services = rocketmq.RegisterConsumer(ctx, services, "bot webhook", cfg.BotWebhookConsumerConf, webhookConsumer.Consume)
-	}
-
 	return services
 }

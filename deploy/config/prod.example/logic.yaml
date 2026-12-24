@@ -32,14 +32,6 @@ UserCreatedConsumerConf:
   Group: aim-logic-user-created
   Topic: aim-user-events
   Concurrency: 1
-# Bot Webhook 投递消费者：与 ArchiveConsumer 共用 topic，但独立消费组，
-# 确保 webhook 投递失败不会拖慢消息归档 offset。
-BotWebhookConsumerConf:
-  Name: logic-bot-webhook-consumer
-  Endpoint: rocketmq-proxy:8081
-  Group: aim-logic-bot-webhook
-  Topic: aim-message-transfer
-  Concurrency: 1
 # 群管理系统消息消费者：复用 ArchiveConsumer 与用户消息走同一条归档路径
 #（系统消息由事务消息发布到独立的 aim-conversation-events，因为事务 topic 不能是 FIFO），
 # 负责落库、预热时间线窗口并发布时间线事件。
@@ -71,6 +63,10 @@ TimelineProducerConf:
   Endpoint: rocketmq-proxy:8081
   Group: aim-logic-timeline
   Topic: aim-timeline-events
+ReadReceiptProducerConf:
+  Endpoint: rocketmq-proxy:8081
+  Group: aim-logic-read-receipt
+  Topic: aim-read-receipt-events
 # 附件消息引用校验（image/file/voice/video）。
 AttachmentRpc:
   Etcd:

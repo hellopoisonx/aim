@@ -24,11 +24,6 @@ type AddGroupMembersRequest struct {
 	MemberIds []int64 `json:"member_ids" validate:"required,min=1"`
 }
 
-type AddUserBotToConversationRequest struct {
-	Id             int64 `path:"id" validate:"required"`
-	ConversationId int64 `path:"conversation_id" validate:"required"`
-}
-
 type AttachmentFileInfo struct {
 	FileId             string                 `json:"file_id"`
 	OwnerId            int64                  `json:"owner_id"`
@@ -47,181 +42,6 @@ type AttachmentFileInfo struct {
 	Width              int32                  `json:"width,optional"`
 	Height             int32                  `json:"height,optional"`
 	Metadata           map[string]interface{} `json:"metadata,optional"`
-}
-
-type BotActionItem struct {
-	Id          int64  `json:"id"`
-	Action      string `json:"action"`
-	Description string `json:"description"`
-}
-
-type BotConversationItem struct {
-	ConversationId   string `json:"conversation_id"`
-	ConversationType string `json:"conversation_type"`
-	Name             string `json:"name"`
-	Avatar           string `json:"avatar"`
-	CreatedAt        int64  `json:"created_at"`
-}
-
-type BotDeleteWebhookResponse struct {
-	Deleted bool `json:"deleted"`
-}
-
-type BotDownloadAttachmentRequest struct {
-	Id string `path:"id" validate:"required"`
-}
-
-type BotDownloadAttachmentResponse struct {
-	Url       string            `json:"url"`
-	Headers   map[string]string `json:"headers,optional"`
-	ExpiresAt int64             `json:"expires_at"`
-}
-
-type BotEventItem struct {
-	Event       string `json:"event"`
-	Action      string `json:"action"`
-	Description string `json:"description"`
-}
-
-type BotGetConversationHistoryRequest struct {
-	Id              string `path:"id" validate:"required"`
-	CursorCreatedAt int64  `form:"cursor_created_at,optional"`
-	CursorId        string `form:"cursor_id,optional"`
-	Limit           int32  `form:"limit,default=50,optional"`
-}
-
-type BotGetConversationHistoryResponse struct {
-	Messages            []BotMessageItem   `json:"messages"`
-	NextCursorCreatedAt int64              `json:"next_cursor_created_at"`
-	NextCursorId        string             `json:"next_cursor_id"`
-	HasMore             bool               `json:"has_more"`
-	ReadStates          []BotReadStateItem `json:"read_states"`
-}
-
-type BotGetConversationMembersRequest struct {
-	Id string `path:"id" validate:"required"`
-}
-
-type BotGetConversationMembersResponse struct {
-	Members []BotMemberDetailItem `json:"members"`
-}
-
-type BotGetWebhookResponse struct {
-	Configured bool             `json:"configured"`
-	Webhook    BotWebhookConfig `json:"webhook"`
-}
-
-type BotListConversationsResponse struct {
-	Conversations []BotConversationItem `json:"conversations"`
-}
-
-type BotListReadStatesRequest struct {
-	Id string `path:"id" validate:"required"`
-}
-
-type BotListReadStatesResponse struct {
-	ReadStates []BotReadStateItem `json:"read_states"`
-}
-
-type BotMarkReadRequest struct {
-	Id                string `path:"id" validate:"required"`
-	LastReadMessageId string `json:"last_read_message_id" validate:"required"`
-}
-
-type BotMarkReadResponse struct {
-	ReadState BotReadStateItem `json:"read_state"`
-}
-
-type BotMe struct {
-	BotUserId string   `json:"bot_user_id"`
-	Nickname  string   `json:"nickname"`
-	Avatar    string   `json:"avatar"`
-	Status    int32    `json:"status"`
-	Scopes    []string `json:"scopes"`
-}
-
-type BotMeResponse struct {
-	Bot BotMe `json:"bot"`
-}
-
-type BotMemberDetailItem struct {
-	UserId   string `json:"user_id"`
-	Email    string `json:"email"`
-	Avatar   string `json:"avatar"`
-	Role     string `json:"role"`
-	JoinedAt int64  `json:"joined_at"`
-	Name     string `json:"name,optional"`
-}
-
-type BotMessageItem struct {
-	Id             string                     `json:"id"`
-	ConversationId string                     `json:"conversation_id"`
-	SenderId       string                     `json:"sender_id"`
-	SenderInfo     BotSenderInfo              `json:"sender_info"`
-	MessageType    string                     `json:"message_type"`
-	Content        string                     `json:"content"`
-	ClientMsgId    string                     `json:"client_msg_id"`
-	CreatedAt      int64                      `json:"created_at"`
-	IsSystem       bool                       `json:"is_system,optional"`
-	Mentions       []string                   `json:"mentions,optional"`
-	ReadDetails    []BotMessageReadDetailItem `json:"read_details"`
-}
-
-type BotMessageReadDetailItem struct {
-	UserId            string `json:"user_id"`
-	IsRead            bool   `json:"is_read"`
-	LastReadMessageId string `json:"last_read_message_id"`
-	UpdatedAt         int64  `json:"updated_at"`
-	Email             string `json:"email"`
-	Avatar            string `json:"avatar"`
-}
-
-type BotReadStateItem struct {
-	UserId            string `json:"user_id"`
-	LastReadMessageId string `json:"last_read_message_id"`
-	UpdatedAt         int64  `json:"updated_at"`
-	Email             string `json:"email,optional"`
-	Avatar            string `json:"avatar,optional"`
-	Name              string `json:"name,optional"`
-}
-
-type BotSendMessageRequest struct {
-	ConversationId string   `json:"conversation_id" validate:"required"`
-	MessageType    string   `json:"message_type" validate:"required,max=32"`
-	Content        string   `json:"content" validate:"required"`
-	ClientMsgId    string   `json:"client_msg_id" validate:"required"`
-	Mentions       []string `json:"mentions,optional"`
-}
-
-type BotSendMessageResponse struct {
-	MessageId   string `json:"message_id"`
-	ClientMsgId string `json:"client_msg_id"`
-	AcceptedAt  int64  `json:"accepted_at"`
-}
-
-type BotSenderInfo struct {
-	Name  string `json:"name"`
-	Email string `json:"email"`
-}
-
-type BotSetWebhookRequest struct {
-	Url          string   `json:"url" validate:"required,url"`
-	Events       []string `json:"events,optional"`
-	Enabled      *bool    `json:"enabled,optional"`
-	Secret       string   `json:"secret,optional"`
-	RotateSecret bool     `json:"rotate_secret,optional"`
-}
-
-type BotSetWebhookResponse struct {
-	Webhook         BotWebhookConfig `json:"webhook"`
-	PlaintextSecret string           `json:"plaintext_secret,omitempty"`
-}
-
-type BotWebhookConfig struct {
-	Url       string   `json:"url"`
-	Events    []string `json:"events"`
-	Enabled   bool     `json:"enabled"`
-	UpdatedAt int64    `json:"updated_at"`
 }
 
 type CompleteAttachmentUploadRequest struct {
@@ -262,54 +82,12 @@ type CreateGroupRequest struct {
 	Avatar    string  `json:"avatar,optional"`
 }
 
-type CreateUserBotDirectConversationRequest struct {
-	Id int64 `path:"id" validate:"required"`
-}
-
-type CreateUserBotRequest struct {
-	Email    string `json:"email"`
-	Nickname string `json:"nickname" validate:"required"`
-	Avatar   string `json:"avatar,optional"`
-}
-
-type CreateUserBotResponse struct {
-	Bot UserBotInfo `json:"bot"`
-}
-
-type CreateUserBotTokenRequest struct {
-	Id        int64    `path:"id" validate:"required"`
-	Name      string   `json:"name,optional"`
-	ExpiresAt int64    `json:"expires_at,optional"`
-	Actions   []string `json:"actions" validate:"required,min=1"`
-}
-
-type CreateUserBotTokenResponse struct {
-	Token          UserBotTokenInfo `json:"token"`
-	PlaintextToken string           `json:"plaintext_token"`
-}
-
 type DeleteFriendTagRequest struct {
 	Id int64 `path:"id" validate:"required"`
 }
 
 type DeleteFriendTagResponse struct {
 	Deleted bool `json:"deleted"`
-}
-
-type DeleteUserBotRequest struct {
-	Id int64 `path:"id" validate:"required"`
-}
-
-type DeleteUserBotResponse struct {
-	Deleted bool `json:"deleted"`
-}
-
-type DisableUserBotRequest struct {
-	Id int64 `path:"id" validate:"required"`
-}
-
-type DisableUserBotResponse struct {
-	Bot UserBotInfo `json:"bot"`
 }
 
 type DismissGroupRequest struct {
@@ -324,14 +102,6 @@ type DownloadAttachmentResponse struct {
 	Url       string            `json:"url"`
 	Headers   map[string]string `json:"headers,optional"`
 	ExpiresAt int64             `json:"expires_at"`
-}
-
-type EnableUserBotRequest struct {
-	Id int64 `path:"id" validate:"required"`
-}
-
-type EnableUserBotResponse struct {
-	Bot UserBotInfo `json:"bot"`
 }
 
 type EndCallRequest struct {
@@ -406,14 +176,6 @@ type GetFriendsPresenceResponse struct {
 	Presences []PresenceItem `json:"presences"`
 }
 
-type GetUserBotRequest struct {
-	Id int64 `path:"id" validate:"required"`
-}
-
-type GetUserBotResponse struct {
-	Bot UserBotInfo `json:"bot"`
-}
-
 type GetUserByIdRequest struct {
 	Id int64 `path:"id" validate:"required"`
 }
@@ -467,14 +229,6 @@ type LeaveGroupRequest struct {
 	Id int64 `path:"id" validate:"required"`
 }
 
-type ListBotActionsResponse struct {
-	Actions []BotActionItem `json:"actions"`
-}
-
-type ListBotEventsResponse struct {
-	Events []BotEventItem `json:"events"`
-}
-
 type ListConversationsResponse struct {
 	Conversations []ConversationItem `json:"conversations"`
 }
@@ -489,18 +243,6 @@ type ListFriendTagsResponse struct {
 
 type ListFriendsResponse struct {
 	Friends []FriendshipItem `json:"friends"`
-}
-
-type ListUserBotTokensRequest struct {
-	Id int64 `path:"id" validate:"required"`
-}
-
-type ListUserBotTokensResponse struct {
-	Tokens []UserBotTokenInfo `json:"tokens"`
-}
-
-type ListUserBotsResponse struct {
-	Bots []UserBotInfo `json:"bots"`
 }
 
 type LoginRequest struct {
@@ -632,25 +374,6 @@ type RevokeGroupAdminRequest struct {
 	UserId int64 `path:"user_id" validate:"required"`
 }
 
-type RevokeUserBotTokenRequest struct {
-	Id      int64 `path:"id" validate:"required"`
-	TokenId int64 `path:"token_id" validate:"required"`
-}
-
-type RevokeUserBotTokenResponse struct {
-	Revoked bool `json:"revoked"`
-}
-
-type RotateUserBotTokenRequest struct {
-	Id      int64 `path:"id" validate:"required"`
-	TokenId int64 `path:"token_id" validate:"required"`
-}
-
-type RotateUserBotTokenResponse struct {
-	Token          UserBotTokenInfo `json:"token"`
-	PlaintextToken string           `json:"plaintext_token"`
-}
-
 type RtcCallItem struct {
 	CallId          int64                `json:"call_id"`
 	ConversationId  int64                `json:"conversation_id"`
@@ -757,49 +480,6 @@ type UpdateGroupInfoRequest struct {
 	Id     int64   `path:"id" validate:"required"`
 	Name   *string `json:"name,optional"`
 	Avatar *string `json:"avatar,optional"`
-}
-
-type UpdateUserBotProfileRequest struct {
-	Id       int64  `path:"id" validate:"required"`
-	Nickname string `json:"nickname" validate:"required"`
-	Avatar   string `json:"avatar,optional"`
-}
-
-type UpdateUserBotProfileResponse struct {
-	Bot UserBotInfo `json:"bot"`
-}
-
-type UpdateUserBotTokenRequest struct {
-	Id        int64    `path:"id" validate:"required"`
-	TokenId   int64    `path:"token_id" validate:"required"`
-	Name      string   `json:"name,optional"`
-	ExpiresAt int64    `json:"expires_at,optional"`
-	Actions   []string `json:"actions" validate:"required,min=1"`
-}
-
-type UpdateUserBotTokenResponse struct {
-	Token UserBotTokenInfo `json:"token"`
-}
-
-type UserBotInfo struct {
-	BotUserId   int64  `json:"bot_user_id"`
-	OwnerUserId int64  `json:"owner_user_id"`
-	Email       string `json:"email"`
-	Nickname    string `json:"nickname"`
-	Avatar      string `json:"avatar"`
-	Status      int32  `json:"status"`
-	CreatedAt   int64  `json:"created_at"`
-	UpdatedAt   int64  `json:"updated_at"`
-}
-
-type UserBotTokenInfo struct {
-	TokenId   int64    `json:"token_id"`
-	BotUserId int64    `json:"bot_user_id"`
-	Name      string   `json:"name"`
-	Actions   []string `json:"actions"`
-	ExpiresAt int64    `json:"expires_at"`
-	RevokedAt int64    `json:"revoked_at"`
-	CreatedAt int64    `json:"created_at"`
 }
 
 type UserInfo struct {

@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -25,7 +24,6 @@ const (
 
 type UserStore interface {
 	CreateUser(ctx context.Context, email, passwordHash, name string) (UserCredential, error)
-	CreateBotCredential(ctx context.Context, email, passwordHash, name string) (UserCredential, error)
 	GetUserByEmail(ctx context.Context, email string) (UserCredential, error)
 }
 
@@ -50,7 +48,6 @@ type UserCredential struct {
 // userDAO is the DAO slice used by DAOUserStore.
 type userDAO interface {
 	CreateUser(ctx context.Context, id int64, email, passwordHash, name string) (orm.UserCredential, error)
-	CreateBotCredential(ctx context.Context, id int64, email, passwordHash, name string) (orm.UserCredential, error)
 	GetUserByEmail(ctx context.Context, email string) (orm.UserCredential, error)
 }
 
@@ -70,25 +67,6 @@ func (s *DAOUserStore) CreateUser(ctx context.Context, email, passwordHash, name
 	}
 
 	user, err := s.store.CreateUser(ctx, id, email, passwordHash, name)
-	if err != nil {
-		return UserCredential{}, err
-	}
-
-	return userCredentialFromORM(user), nil
-}
-
-func (s *DAOUserStore) CreateBotCredential(ctx context.Context, email, passwordHash, name string) (UserCredential, error) {
-	id, err := s.ids.NextID()
-	if err != nil {
-		return UserCredential{}, err
-	}
-
-	email = NormalizeEmail(email)
-	if email == "" {
-		email = DefaultBotEmail(id)
-	}
-
-	user, err := s.store.CreateBotCredential(ctx, id, email, passwordHash, name)
 	if err != nil {
 		return UserCredential{}, err
 	}
@@ -213,10 +191,6 @@ func CheckPassword(hash, password string) bool {
 
 func NormalizeEmail(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
-}
-
-func DefaultBotEmail(userID int64) string {
-	return fmt.Sprintf("bot-%d@bots.aim.local", userID)
 }
 
 func IsDuplicateEmail(err error) bool {

@@ -95,19 +95,6 @@ func TestIntegrationCreateUserRoundTrip(t *testing.T) {
 	require.EqualValues(t, 1, found.Status)
 }
 
-func TestIntegrationCreateBotCredentialIsDisabled(t *testing.T) {
-	store := openTestStore(t)
-	ctx := context.Background()
-
-	created, err := store.CreateBotCredential(ctx, 202, "bot@example.com", "hash", "Bot")
-	require.NoError(t, err)
-	require.EqualValues(t, 0, created.Status)
-
-	found, err := store.GetUserByEmail(ctx, "bot@example.com")
-	require.NoError(t, err)
-	require.EqualValues(t, 0, found.Status)
-}
-
 func TestIntegrationDuplicateEmailAndMissingUser(t *testing.T) {
 	store := openTestStore(t)
 	ctx := context.Background()

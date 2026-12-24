@@ -7,14 +7,15 @@ import "fmt"
 type Type string
 
 const (
-	TypeHuman Type = "human"
-	TypeBot   Type = "bot"
+	TypeHuman    Type = "human"
+	TypeBot      Type = "bot"
+	TypeExternal Type = "external"
 )
 
 // ParseType validates a stored user_type instead of guessing a default.
 func ParseType(s string) (Type, error) {
 	switch t := Type(s); t {
-	case TypeHuman, TypeBot:
+	case TypeHuman, TypeBot, TypeExternal:
 		return t, nil
 	}
 

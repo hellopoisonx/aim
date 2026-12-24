@@ -859,137 +859,138 @@ def main() -> int:
                 case.equal(get_resp.status_code, 200, "预签名下载应返回 200")
                 case.equal(get_resp.content, content, "下载内容应与上传一致")
 
-            # ── 7. User bots + Bot OpenAPI ─────────────────────────────
-            with ctx.case("bots: 个人 Bot 管理 + Bot OpenAPI 消息/已读/Webhook/附件下载") as case:
+            # ── 7. OpenAPI 平台（service + bot）────────────
+            with ctx.case("openapi: 外部应用管理 + 凭证/ABAC/安装 + 消息/已读/Webhook/附件") as case:
                 alice_http = env["clients"]["alice"]
                 alice_id = env["ids"]["alice"]
                 bob_id = env["ids"]["bob"]
-                bot_email = f"e2e_bot_{suffix}@aim.dev"
-                bot_nick = _unique("bot")
+                mgmt = ctx.http(
+                    base_url=config.openapi_url,
+                    token=env["accounts"]["alice"],
+                    name="openapi-mgmt",
+                )
 
+                # 通用 service 应用：与 Bot 共用全部链路
+                service_name = _unique("service")
+                service_created = _ok(
+                    case,
+                    mgmt.post("/api/openapi/v2/apps", json={"kind": "service", "name": service_name}),
+                    "创建 service 应用",
+                )
+                service_id = str(service_created["app"]["app_id"])
+                service_shadow = str(service_created["app"]["shadow_user_id"])
+                case.equal(service_created["app"].get("kind"), "service", "service kind 一致")
+                case.equal(service_created["app"].get("status"), "active", "service 应用应已激活")
+                service_cred_resp = _ok(
+                    case,
+                    mgmt.post(f"/api/openapi/v2/apps/{service_id}/credentials", json={"name": "e2e-service"}),
+                    "签发 service 凭证",
+                )
+                service_cred = str(service_cred_resp.get("plaintext_secret") or "")
+                case.truthy(service_cred.startswith("aim_oa_"), "service 凭证前缀应为 aim_oa_")
+                service_http = ctx.http(
+                    base_url=config.openapi_url,
+                    headers={"Authorization": f"OpenAPI {service_cred}"},
+                    name="openapi-service",
+                )
+                service_me = _ok(case, service_http.get("/api/openapi/v2/me"), "service me")
+                case.equal(service_me["app"].get("kind"), "service", "me 返回 service kind")
+                service_direct = _ok(
+                    case,
+                    mgmt.post(f"/api/openapi/v2/apps/{service_id}/direct-conversation"),
+                    "创建 service 直聊",
+                )
+                service_direct_id = str(service_direct["conversation"]["conversation_id"])
+                service_sent = _ok(
+                    case,
+                    service_http.post(
+                        "/api/openapi/v2/messages",
+                        json={
+                            "conversation_id": service_direct_id,
+                            "message_type": "text",
+                            "content": f"hello from service {suffix}",
+                            "client_msg_id": str(uuid.uuid4()),
+                        },
+                    ),
+                    "service 发送消息",
+                )
+                case.truthy(service_sent.get("message_id"), "service 发送应返回 message_id")
+
+                bot_nick = _unique("bot")
                 created_bot = _ok(
                     case,
-                    alice_http.post(
-                        "/api/user/bots", json={"email": bot_email, "nickname": bot_nick}
+                    mgmt.post(
+                        "/api/openapi/v2/apps",
+                        json={"kind": "bot", "name": bot_nick, "nickname": bot_nick},
                     ),
-                    "创建个人 Bot",
+                    "创建 Bot 应用",
                 )
-                bot_id = int(created_bot["bot"]["bot_user_id"])
-                case.equal(
-                    int(created_bot["bot"].get("owner_user_id", 0)),
-                    alice_id,
-                    "Bot owner 应为 Alice",
-                )
-                case.equal(created_bot["bot"].get("nickname"), bot_nick, "Bot 昵称一致")
+                bot_id = str(created_bot["app"]["app_id"])
+                bot_shadow_id = str(created_bot["app"]["shadow_user_id"])
+                case.equal(created_bot["app"].get("owner_user_id"), str(alice_id), "Bot owner 应为 Alice")
+                case.equal(created_bot["app"].get("kind"), "bot", "Bot kind 一致")
                 env["misc"]["bot_id"] = bot_id
 
-                bots = _ok(case, alice_http.get("/api/user/bots"), "Bot 列表")
-                case.contains(
-                    [int(item.get("bot_user_id", 0)) for item in bots.get("bots") or []],
-                    bot_id,
-                    "Bot 列表应包含新 Bot",
-                )
-
-                bot_detail = _ok(
-                    case, alice_http.get(f"/api/user/bots/{bot_id}"), "Bot 详情"
-                )
-                case.equal(bot_detail["bot"].get("nickname"), bot_nick, "Bot 详情昵称一致")
+                apps = _ok(case, mgmt.get("/api/openapi/v2/apps"), "应用列表")
+                case.contains([str(item.get("app_id")) for item in apps.get("apps") or []], bot_id, "应用列表应包含新 Bot")
 
                 new_nick = _unique("botv2")
                 updated = _ok(
                     case,
-                    alice_http.put(
-                        f"/api/user/bots/{bot_id}",
-                        json={"nickname": new_nick, "avatar": "https://example.com/bot.png"},
+                    mgmt.put(
+                        f"/api/openapi/v2/apps/{bot_id}",
+                        json={"name": new_nick, "nickname": new_nick, "avatar": "https://example.com/bot.png"},
                     ),
                     "更新 Bot 资料",
                 )
-                case.equal(updated["bot"].get("nickname"), new_nick, "Bot 昵称更新生效")
+                case.equal(updated["app"].get("nickname"), new_nick, "Bot 昵称更新生效")
 
-                disabled = _ok(
-                    case,
-                    alice_http.post(f"/api/user/bots/{bot_id}/disable"),
-                    "禁用 Bot",
-                )
-                case.not_equal(disabled["bot"].get("status"), 1, "禁用后 status 不应为启用")
-                enabled = _ok(
-                    case,
-                    alice_http.post(f"/api/user/bots/{bot_id}/enable"),
-                    "启用 Bot",
-                )
-                case.equal(enabled["bot"].get("status"), 1, "启用后 status 应为 1")
+                disabled = _ok(case, mgmt.post(f"/api/openapi/v2/apps/{bot_id}/disable"), "禁用应用")
+                case.equal(disabled["app"].get("status"), "disabled", "禁用后 status 应为 disabled")
+                enabled = _ok(case, mgmt.post(f"/api/openapi/v2/apps/{bot_id}/enable"), "启用应用")
+                case.equal(enabled["app"].get("status"), "active", "启用后 status 应为 active")
 
-                token_resp = _ok(
+                cred_resp = _ok(
                     case,
-                    alice_http.post(
-                        f"/api/user/bots/{bot_id}/tokens",
-                        json={
-                            "name": "e2e-token",
-                            "actions": BOT_ACTIONS,
-                        },
-                    ),
-                    "创建 Bot Token",
+                    mgmt.post(f"/api/openapi/v2/apps/{bot_id}/credentials", json={"name": "e2e-credential"}),
+                    "创建凭证",
                 )
-                token_id = int(token_resp["token"]["token_id"])
-                bot_token = str(token_resp.get("plaintext_token") or "")
-                case.truthy(bot_token, "创建 Token 应返回明文")
-                case.equal(len(token_resp["token"].get("actions") or []), len(BOT_ACTIONS), "Token action 数一致")
+                cred_id = str(cred_resp["credential"]["credential_id"])
+                bot_cred = str(cred_resp.get("plaintext_secret") or "")
+                case.truthy(bot_cred.startswith("aim_oa_"), "凭证明文前缀应为 aim_oa_")
+                case.equal(cred_resp["credential"].get("status"), "active", "凭证状态 active")
 
-                tokens = _ok(
-                    case,
-                    alice_http.get(f"/api/user/bots/{bot_id}/tokens"),
-                    "Bot Token 列表",
-                )
-                case.contains(
-                    [int(item.get("token_id", 0)) for item in tokens.get("tokens") or []],
-                    token_id,
-                    "Token 列表应包含新建 Token",
-                )
-
-                token_updated = _ok(
-                    case,
-                    alice_http.put(
-                        f"/api/user/bots/{bot_id}/tokens/{token_id}",
-                        json={"name": "e2e-token-updated", "actions": BOT_ACTIONS},
-                    ),
-                    "更新 Bot Token",
-                )
-                case.equal(
-                    token_updated["token"].get("name"),
-                    "e2e-token-updated",
-                    "Token 名称更新生效",
-                )
+                creds = _ok(case, mgmt.get(f"/api/openapi/v2/apps/{bot_id}/credentials"), "凭证列表")
+                case.contains([str(item.get("credential_id")) for item in creds.get("credentials") or []], cred_id, "凭证列表应包含新凭证")
 
                 rotated = _ok(
                     case,
-                    alice_http.post(
-                        f"/api/user/bots/{bot_id}/tokens/{token_id}/rotate"
-                    ),
-                    "轮换 Bot Token",
+                    mgmt.post(f"/api/openapi/v2/apps/{bot_id}/credentials/{cred_id}/rotate"),
+                    "轮换凭证",
                 )
-                new_token_id = int(rotated["token"]["token_id"])
-                new_bot_token = str(rotated.get("plaintext_token") or "")
-                case.not_equal(new_token_id, token_id, "轮换后 token_id 应变化")
-                case.truthy(new_bot_token, "轮换应返回新明文")
+                new_cred_id = str(rotated["credential"]["credential_id"])
+                new_bot_cred = str(rotated.get("plaintext_secret") or "")
+                case.not_equal(new_cred_id, cred_id, "轮换后 credential_id 应变化")
+                case.truthy(new_bot_cred, "轮换应返回新明文")
 
-                # 旧 token 应失效
                 old_bot_http = ctx.http(
-                    headers={"Authorization": f"Bot {bot_token}"}, name="bot-old"
+                    base_url=config.openapi_url,
+                    headers={"Authorization": f"OpenAPI {bot_cred}"},
+                    name="openapi-bot-old",
                 )
-                old_me = old_bot_http.get("/api/bot/v1/me")
-                case.api_error(old_me, code=40111, message="轮换后旧 Bot Token 应失效")
+                old_me = old_bot_http.get("/api/openapi/v2/me")
+                case.api_error(old_me, code=40121, message="轮换后旧凭证应失效")
 
                 bot_http = ctx.http(
-                    headers={"Authorization": f"Bot {new_bot_token}"}, name="bot"
+                    base_url=config.openapi_url,
+                    headers={"Authorization": f"OpenAPI {new_bot_cred}"},
+                    name="openapi-bot",
                 )
-                me = _ok(case, bot_http.get("/api/bot/v1/me"), "Bot 获取自身信息")
-                case.equal(
-                    me["bot"].get("bot_user_id"), str(bot_id), "bot_user_id 一致"
-                )
-                case.equal(me["bot"].get("nickname"), new_nick, "Bot 昵称一致")
-                case.contains(me["bot"].get("scopes") or [], "bot.self.read", "包含 self.read scope")
+                me = _ok(case, bot_http.get("/api/openapi/v2/me"), "Bot 获取自身信息")
+                case.equal(me["app"].get("app_id"), bot_id, "app_id 一致")
+                case.equal(me["app"].get("kind"), "bot", "me 返回 bot kind")
+                case.equal(me["app"].get("nickname"), new_nick, "Bot 昵称一致")
 
-                # 群聊 + 添加 Bot（用于 Bot OpenAPI 消息/附件）
                 bot_group = _ok(
                     case,
                     alice_http.post(
@@ -999,58 +1000,44 @@ def main() -> int:
                     "创建含 Bot 的群聊",
                 )
                 bot_group_id = int(bot_group["conversation_id"])
-                _ok(
+                installed = _ok(
                     case,
-                    alice_http.post(
-                        f"/api/user/bots/{bot_id}/conversations/{bot_group_id}"
+                    mgmt.post(
+                        f"/api/openapi/v2/apps/{bot_id}/installations",
+                        json={"conversation_id": str(bot_group_id)},
                     ),
-                    "将 Bot 加入群聊",
+                    "安装应用到群聊",
                 )
+                case.equal(installed["installation"].get("status"), "active", "安装状态 active")
                 bot_group_members = _ok(
                     case,
                     alice_http.get(f"/api/conversations/{bot_group_id}/members"),
-                    "Bot 群聊成员列表",
+                    "群聊成员列表",
                 )
                 case.contains(
-                    [
-                        int(item.get("user_id", 0))
-                        for item in bot_group_members.get("members") or []
-                    ],
-                    bot_id,
-                    "群成员应包含 Bot",
+                    [str(item.get("user_id", 0)) for item in bot_group_members.get("members") or []],
+                    bot_shadow_id,
+                    "群成员应包含外部应用影子身份",
                 )
 
                 direct_bot = _ok(
                     case,
-                    alice_http.post(f"/api/user/bots/{bot_id}/direct-conversation"),
+                    mgmt.post(f"/api/openapi/v2/apps/{bot_id}/direct-conversation"),
                     "创建 Bot 单聊",
                 )
-                bot_direct_id = int(direct_bot["conversation_id"])
-                case.equal(direct_bot.get("conversation_type"), "direct", "Bot 单聊类型正确")
+                bot_direct_id = int(direct_bot["conversation"]["conversation_id"])
+                case.equal(direct_bot["conversation"].get("conversation_type"), "direct", "Bot 单聊类型正确")
 
-                actions = _ok(case, alice_http.get("/api/user/bot-actions"), "Bot actions 列表")
-                case.truthy(actions.get("actions"), "Bot actions 应非空")
-                events = _ok(case, alice_http.get("/api/user/bot-events"), "Bot events 列表")
-                event_names = [item.get("event") for item in events.get("events") or []]
-                case.contains(event_names, "message.created", "Bot events 应包含 message.created")
-
-                # Bot 会话列表
-                bot_convs = _ok(
-                    case, bot_http.get("/api/bot/v1/conversations"), "Bot 会话列表"
-                )
-                bot_conv_ids = [
-                    str(item.get("conversation_id"))
-                    for item in bot_convs.get("conversations") or []
-                ]
+                bot_convs = _ok(case, bot_http.get("/api/openapi/v2/conversations"), "Bot 会话列表")
+                bot_conv_ids = [str(item.get("conversation_id")) for item in bot_convs.get("conversations") or []]
                 case.contains(bot_conv_ids, str(bot_group_id), "Bot 会话列表应包含群聊")
                 case.contains(bot_conv_ids, str(bot_direct_id), "Bot 会话列表应包含单聊")
 
-                # Bot 发送消息 → 历史/已读
                 bot_client_msg_id = str(uuid.uuid4())
                 sent = _ok(
                     case,
                     bot_http.post(
-                        "/api/bot/v1/messages",
+                        "/api/openapi/v2/messages",
                         json={
                             "conversation_id": str(bot_direct_id),
                             "message_type": "text",
@@ -1060,86 +1047,61 @@ def main() -> int:
                     ),
                     "Bot 发送消息",
                 )
-                case.equal(
-                    sent.get("client_msg_id"),
-                    bot_client_msg_id,
-                    "Bot 发送返回 client_msg_id 一致",
-                )
+                case.equal(sent.get("client_msg_id"), bot_client_msg_id, "发送返回 client_msg_id 一致")
                 bot_message_id = str(sent.get("message_id") or "")
-                case.truthy(bot_message_id, "Bot 发送应返回 message_id")
+                case.truthy(bot_message_id, "发送应返回 message_id")
 
                 def bot_history_ready():
                     resp = bot_http.get(
-                        f"/api/bot/v1/conversations/{bot_direct_id}/history",
+                        f"/api/openapi/v2/conversations/{bot_direct_id}/history",
                         params={"limit": 50},
                     )
                     if not resp.is_api_ok():
                         return False, {"status": resp.status_code, "body": resp.body}
                     messages = (resp.data or {}).get("messages") or []
-                    matched = [
-                        item
-                        for item in messages
-                        if item.get("client_msg_id") == bot_client_msg_id
-                    ]
+                    matched = [item for item in messages if item.get("client_msg_id") == bot_client_msg_id]
                     return bool(matched), {"matched": matched[:1]}
 
-                case.eventually(
-                    bot_history_ready,
-                    timeout=8.0,
-                    interval=0.4,
-                    description="Bot 消息落库历史",
-                )
+                case.eventually(bot_history_ready, timeout=8.0, interval=0.4, description="Bot 消息落库历史")
 
                 members = _ok(
                     case,
-                    bot_http.get(f"/api/bot/v1/conversations/{bot_direct_id}/members"),
+                    bot_http.get(f"/api/openapi/v2/conversations/{bot_direct_id}/members"),
                     "Bot 查看会话成员",
                 )
-                member_user_ids = [
-                    str(item.get("user_id"))
-                    for item in members.get("members") or []
-                ]
-                case.contains(member_user_ids, str(alice_id), "Bot 会话成员应包含 Alice")
-                case.contains(member_user_ids, str(bot_id), "Bot 会话成员应包含 Bot")
+                member_user_ids = [str(item.get("user_id")) for item in members.get("members") or []]
+                case.contains(member_user_ids, str(alice_id), "会话成员应包含 Alice")
+                case.contains(member_user_ids, bot_shadow_id, "会话成员应包含 Bot 影子身份")
 
                 mark = _ok(
                     case,
                     bot_http.post(
-                        f"/api/bot/v1/conversations/{bot_direct_id}/read-receipt",
+                        f"/api/openapi/v2/conversations/{bot_direct_id}/read-receipt",
                         json={"last_read_message_id": bot_message_id},
                     ),
                     "Bot 上报已读",
                 )
-                case.equal(
-                    str(mark.get("read_state", {}).get("last_read_message_id")),
-                    bot_message_id,
-                    "Bot 已读游标一致",
-                )
+                case.equal(str(mark.get("read_state", {}).get("last_read_message_id")), bot_message_id, "已读游标一致")
                 read_states = _ok(
                     case,
-                    bot_http.get(
-                        f"/api/bot/v1/conversations/{bot_direct_id}/read-states"
-                    ),
-                    "Bot 读取已读状态",
+                    bot_http.get(f"/api/openapi/v2/conversations/{bot_direct_id}/read-states"),
+                    "读取已读状态",
                 )
                 case.truthy(
                     any(
-                        str(item.get("user_id")) == str(bot_id)
+                        str(item.get("user_id")) == bot_shadow_id
                         and str(item.get("last_read_message_id")) == bot_message_id
                         for item in read_states.get("read_states") or []
                     ),
-                    "Bot 已读状态应包含自身游标",
+                    "已读状态应包含应用自身游标",
                 )
 
-                # Webhook 生命周期
-                webhook_get = _ok(
-                    case, bot_http.get("/api/bot/v1/webhook"), "获取 Webhook 配置"
-                )
+                webhook_get = _ok(case, bot_http.get("/api/openapi/v2/webhook"), "获取 Webhook 配置")
                 case.equal(webhook_get.get("configured"), False, "初始未配置 Webhook")
                 webhook_set = _ok(
                     case,
                     bot_http.put(
-                        "/api/bot/v1/webhook",
+                        "/api/openapi/v2/webhook",
                         json={
                             "url": "https://example.com/aim/webhook",
                             "events": ["message.created"],
@@ -1148,81 +1110,51 @@ def main() -> int:
                     ),
                     "设置 Webhook",
                 )
-                case.equal(
-                    webhook_set["webhook"].get("url"),
-                    "https://example.com/aim/webhook",
-                    "Webhook URL 一致",
-                )
-                case.contains(
-                    webhook_set["webhook"].get("events") or [],
-                    "message.created",
-                    "Webhook 订阅 message.created",
-                )
-                case.truthy(
-                    webhook_set.get("plaintext_secret"), "设置 Webhook 应返回明文 secret"
-                )
-                webhook_after = _ok(
-                    case, bot_http.get("/api/bot/v1/webhook"), "读取已配置 Webhook"
-                )
+                case.equal(webhook_set["webhook"].get("url"), "https://example.com/aim/webhook", "Webhook URL 一致")
+                case.contains(webhook_set["webhook"].get("events") or [], "message.created", "Webhook 订阅 message.created")
+                case.truthy(webhook_set.get("plaintext_secret"), "设置 Webhook 应返回明文 secret")
+                webhook_after = _ok(case, bot_http.get("/api/openapi/v2/webhook"), "读取已配置 Webhook")
                 case.equal(webhook_after.get("configured"), True, "Webhook 已配置")
-                webhook_deleted = _ok(
-                    case, bot_http.delete("/api/bot/v1/webhook"), "删除 Webhook"
-                )
+                webhook_deleted = _ok(case, bot_http.delete("/api/openapi/v2/webhook"), "删除 Webhook")
                 case.equal(webhook_deleted.get("deleted"), True, "Webhook 删除成功")
 
-                # Bot 附件下载（群内上传附件，Bot 是群成员）
-                attachment_bytes = ("bot attachment " + suffix).encode("utf-8")
+                attachment_bytes = ("openapi attachment " + suffix).encode("utf-8")
                 bot_file_id, _ = _upload_and_complete(
-                    case, ctx, alice_http, bot_group_id, attachment_bytes, f"bot_{suffix}.txt"
+                    case, ctx, alice_http, bot_group_id, attachment_bytes, f"openapi_{suffix}.txt"
                 )
                 bot_download = _ok(
                     case,
-                    bot_http.get(f"/api/bot/v1/attachments/{bot_file_id}/download"),
+                    bot_http.get(f"/api/openapi/v2/attachments/{bot_file_id}/download"),
                     "Bot 获取附件下载授权",
                 )
-                case.truthy(bot_download.get("url"), "Bot 下载授权应返回 url")
+                case.truthy(bot_download.get("url"), "下载授权应返回 url")
                 with ctx.trace_step(
-                    "GET bot presigned download url",
+                    "GET openapi presigned download url",
                     method="GET",
-                    url="presigned://s3/bot-download",
+                    url="presigned://s3/openapi-download",
                     request_summary={"file_id": bot_file_id},
                 ) as step:
-                    bot_get = requests.get(
-                        bot_download["url"],
-                        headers=bot_download.get("headers") or {},
-                        timeout=10,
-                    )
+                    bot_get = requests.get(bot_download["url"], headers=bot_download.get("headers") or {}, timeout=10)
                     step["status"] = bot_get.status_code
                     step["response_summary"] = {"bytes": len(bot_get.content)}
                     step["ok"] = bot_get.status_code == 200
-                case.equal(bot_get.status_code, 200, "Bot 预签名下载应返回 200")
-                case.equal(bot_get.content, attachment_bytes, "Bot 下载内容一致")
+                case.equal(bot_get.status_code, 200, "预签名下载应返回 200")
+                case.equal(bot_get.content, attachment_bytes, "下载内容一致")
 
-                # 撤销 Token 后失效，删除 Bot
                 revoked = _ok(
                     case,
-                    alice_http.delete(
-                        f"/api/user/bots/{bot_id}/tokens/{new_token_id}"
-                    ),
-                    "撤销 Bot Token",
+                    mgmt.delete(f"/api/openapi/v2/apps/{bot_id}/credentials/{new_cred_id}"),
+                    "撤销凭证",
                 )
-                case.equal(revoked.get("revoked"), True, "撤销 Token 应返回 revoked=true")
-                revoked_me = bot_http.get("/api/bot/v1/me")
-                case.api_error(revoked_me, code=40111, message="撤销后 Bot Token 应失效")
+                case.equal(revoked.get("revoked"), True, "撤销凭证应返回 revoked=true")
+                revoked_me = bot_http.get("/api/openapi/v2/me")
+                case.api_error(revoked_me, code=40121, message="撤销后凭证应失效")
 
-                dismissed = _ok(
-                    case,
-                    alice_http.delete(f"/api/conversations/{bot_group_id}"),
-                    "清理 Bot 群聊",
-                )
+                dismissed = _ok(case, alice_http.delete(f"/api/conversations/{bot_group_id}"), "清理 Bot 群聊")
                 case.equal(dismissed.get("success"), True, "清理群聊成功")
-
-                deleted_bot = _ok(
-                    case,
-                    alice_http.delete(f"/api/user/bots/{bot_id}"),
-                    "删除 Bot",
-                )
-                case.equal(deleted_bot.get("deleted"), True, "删除 Bot 成功")
+                for app_id in (bot_id, service_id):
+                    deleted = _ok(case, mgmt.delete(f"/api/openapi/v2/apps/{app_id}"), f"删除应用 {app_id}")
+                    case.equal(deleted.get("deleted"), True, "删除应用成功")
 
             # ── 8. Logout cleanup ──────────────────────────────────────
             if not args.no_logout:

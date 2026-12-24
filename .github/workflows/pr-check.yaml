@@ -34,7 +34,7 @@ jobs:
           cache: true
 
       - name: Build
-        run: go build ./app/... ./shared/... ./bot_sdk/...
+        run: go build ./app/... ./shared/... ./openapi_sdk/...
 
       # AGENTS.md 要求 "代码更改后必须执行测试、覆盖率测试、lint"
       # coverage 软门禁: < 50% 时仅 ::warning::, 不阻断 PR
@@ -47,7 +47,7 @@ jobs:
       - name: Test (with coverage)
         run: |
           mkdir -p coverage
-          go test -coverprofile=coverage/coverage.out ./app/... ./shared/... ./bot_sdk/...
+          go test -coverprofile=coverage/coverage.out ./app/... ./shared/... ./openapi_sdk/...
           grep -vE '/pb/' coverage/coverage.out > coverage/handwritten.out
           total=$(go tool cover -func=coverage/handwritten.out | tail -1)
           echo "手写代码覆盖率: $total"
@@ -58,11 +58,7 @@ jobs:
             echo "✓ 手写代码覆盖率 ${pct}% ≥ 50% 软门禁"
           fi
 
-      # bot_sdk 的 integration 套件用 httptest 起内存网关, 不需要外部服务
-      - name: Test bot_sdk integration suite
-        run: go test -tags=integration -count=1 ./bot_sdk/...
-
-      - name: Upload coverage artifact
+            - name: Upload coverage artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:

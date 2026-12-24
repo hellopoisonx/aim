@@ -12,7 +12,6 @@ type Config struct {
 	ArchiveConsumerConf       rocketmq.ConsumerConf `json:",optional"`
 	UserCreatedConsumerConf   rocketmq.ConsumerConf `json:",optional"`
 	SystemMessageConsumerConf rocketmq.ConsumerConf `json:",optional"`
-	BotWebhookConsumerConf    rocketmq.ConsumerConf `json:",optional"`
 	// ConversationEventProducerConf publishes group system messages as
 	// transactional transfer events; logic's archive consumer and core's
 	// delivery consumer handle them on the same path as user messages.
@@ -26,6 +25,9 @@ type Config struct {
 	// TimelineProducerConf publishes one event per archived group message so
 	// core can push a cursor to large groups. Nil-safe: archive works without it.
 	TimelineProducerConf rocketmq.ProducerConf `json:",optional"`
+	// ReadReceiptProducerConf publishes bridge read-receipt advances to the
+	// existing FIFO read-receipt topic.
+	ReadReceiptProducerConf rocketmq.ProducerConf `json:",optional"`
 	// AttachmentRpc validates attachment message references.
 	AttachmentRpc zrpc.RpcClientConf `json:",optional"`
 	CacheRedis    RedisConf          `json:",optional"`
@@ -70,9 +72,4 @@ type DevConf struct {
 // IsUserCreatedConsumerConfigured returns true if the user-created consumer is properly configured.
 func (c *Config) IsUserCreatedConsumerConfigured() bool {
 	return c.UserCreatedConsumerConf.IsConfigured()
-}
-
-// IsBotWebhookConsumerConfigured returns true if the bot-webhook consumer is properly configured.
-func (c *Config) IsBotWebhookConsumerConfigured() bool {
-	return c.BotWebhookConsumerConf.IsConfigured()
 }

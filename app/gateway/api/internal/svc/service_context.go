@@ -16,7 +16,6 @@ import (
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/config"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/middleware"
 	"github.com/hellopoisonx/aim/app/gateway/api/internal/ws"
-	"github.com/hellopoisonx/aim/app/logic/rpc/client/botservice"
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/conversationservice"
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/friendshipservice"
 	"github.com/hellopoisonx/aim/app/logic/rpc/client/messageservice"
@@ -171,16 +170,12 @@ type ServiceContext struct {
 	LogicUserClient         userservice.UserService
 	LogicConversationClient conversationservice.ConversationService
 	LogicFriendshipClient   friendshipservice.FriendshipService
-	LogicBotClient          botservice.BotService
 	SearchClient            searchservice.SearchService
 	RtcClient               rtcservice.RtcService
 	AttachmentClient        attachmentpb.AttachmentServiceClient
 	Auth                    rest.Middleware
-	BotAuth                 rest.Middleware
 	UserRateLimit           rest.Middleware
-	BotRateLimit            rest.Middleware
 	RateLimitQuota          *quota.QuotaStore
-	BotRateLimitQuota       *quota.QuotaStore
 
 	RedisClient *redis.Client
 
@@ -259,10 +254,8 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		logc.Infof(context.Background(), "Redis connected at %s", c.Redis.Addr)
 	}
 
-	// Build rate-limit quota stores. The "aim:gateway:quota" namespace covers
-	// human (device_id, user_id) buckets; "aim:gateway:quota:bot" covers Bot
-	// per-TokenID buckets. Both stores are nil when MaxRequests <= 0, which
-	// makes the middlewares no-ops.
+	// Build the human rate-limit quota store. A nil store (MaxRequests <= 0)
+	// makes the middleware a no-op.
 	rateLimitQuota, err := quota.New(redisClient, quota.Options{
 		KeyPrefix:   "aim:gateway:quota",
 		Window:      time.Duration(c.RateLimitQuota.WindowSeconds) * time.Second,
@@ -271,20 +264,10 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	if err != nil {
 		logc.Errorf(context.Background(), "failed to create gateway rate limit store: %v", err)
 	}
-	botRateLimitQuota, err := quota.New(redisClient, quota.Options{
-		KeyPrefix:   "aim:gateway:quota:bot",
-		Window:      time.Duration(c.BotRateLimitQuota.WindowSeconds) * time.Second,
-		MaxRequests: c.BotRateLimitQuota.MaxRequests,
-	})
-	if err != nil {
-		logc.Errorf(context.Background(), "failed to create bot rate limit store: %v", err)
-	}
 
 	// Create WebSocket connection manager shared by HTTP handler and gRPC server.
 	// Use presence-aware manager when Redis and node ID are available.
 	wsManager := ws.NewManager(ws.WithPresence(redisClient, c.GatewayNodeID, c.Redis.PresenceTTL), ws.WithFocusTTL(c.Redis.FocusTTL))
-
-	logicBotClient := botservice.NewBotService(logicClient)
 
 	eventProducer := newEventProducer(c)
 	presenceTopic, typingTopic, readReceiptTopic := c.EventTopics()
@@ -296,16 +279,12 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		LogicUserClient:         userservice.NewUserService(logicClient),
 		LogicConversationClient: conversationservice.NewConversationService(logicClient),
 		LogicFriendshipClient:   friendshipservice.NewFriendshipService(logicClient),
-		LogicBotClient:          logicBotClient,
 		SearchClient:            searchservice.NewSearchService(searchClient),
 		RtcClient:               rtcservice.NewRtcService(rtcClient),
 		AttachmentClient:        attachmentpb.NewAttachmentServiceClient(attachmentClient.Conn()),
 		Auth:                    middleware.NewAuthMiddleware(c.Auth.AccessSecret).Handle,
-		BotAuth:                 middleware.NewBotAuthMiddleware(logicBotClient).Handle,
 		UserRateLimit:           middleware.NewUserRateLimitMiddleware(rateLimitQuota).Handle,
-		BotRateLimit:            middleware.NewBotRateLimitMiddleware(botRateLimitQuota).Handle,
 		RateLimitQuota:          rateLimitQuota,
-		BotRateLimitQuota:       botRateLimitQuota,
 
 		RedisClient:    redisClient,
 		EventProducer:  eventProducer,

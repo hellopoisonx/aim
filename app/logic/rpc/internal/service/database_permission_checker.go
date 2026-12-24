@@ -237,7 +237,7 @@ func (c *DatabasePermissionChecker) directConversationHasBot(ctx context.Context
 			return false, err
 		}
 
-		if userType == shareduser.TypeBot {
+		if userType == shareduser.TypeBot || userType == shareduser.TypeExternal {
 			return true, nil
 		}
 	}

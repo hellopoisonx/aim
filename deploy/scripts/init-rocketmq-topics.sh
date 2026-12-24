@@ -96,6 +96,8 @@ aim-logic-archive
 aim-logic-system-message
 aim-logic-user-created
 aim-logic-bot-webhook
+aim-openapi-message-transfer
+aim-openapi-conversation-events
 aim-data-parsing-uploaded
 aim-search-message-transfer
 aim-search-system-messages
@@ -110,6 +112,7 @@ aim-core-delivery
 aim-core-read-receipt
 aim-logic-archive
 aim-logic-bot-webhook
+aim-openapi-message-transfer
 aim-search-message-transfer
 "
 

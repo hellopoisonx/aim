@@ -1,0 +1,397 @@
+openapi: 3.0.3
+info:
+  title: AIM OpenAPI v2
+  version: 2.0.0
+  description: AIM 外部应用接入平台。kind=service 与 kind=bot 共用同一 API、凭证、安装、ABAC 与事件链路。
+servers:
+  - url: http://127.0.0.1:8890
+    description: 本地独立 OpenAPI 服务
+security:
+  - OpenAPICredential: []
+paths:
+  /api/openapi/v2/apps:
+    get:
+      tags: [Management]
+      summary: 列出当前用户应用
+      security: [{BearerAuth: []}]
+      responses:
+        '200': {$ref: '#/components/responses/Envelope200'}
+    post:
+      tags: [Management]
+      summary: 创建应用
+      security: [{BearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateAppRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/Envelope200'}
+  /api/openapi/v2/apps/{id}:
+    parameters: [{$ref: '#/components/parameters/AppId'}]
+    get:
+      tags: [Management]
+      summary: 获取应用
+      security: [{BearerAuth: []}]
+      responses:
+        '200': {$ref: '#/components/responses/Envelope200'}
+    put:
+      tags: [Management]
+      summary: 更新应用
+      security: [{BearerAuth: []}]
+      responses:
+        '200': {$ref: '#/components/responses/Envelope200'}
+    delete:
+      tags: [Management]
+      summary: 删除应用
+      security: [{BearerAuth: []}]
+      responses:
+        '200': {$ref: '#/components/responses/Envelope200'}
+  /api/openapi/v2/apps/{id}/enable:
+    post:
+      tags: [Management]
+      summary: 启用应用
+      security: [{BearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/AppId'}]
+      responses:
+        '200': {$ref: '#/components/responses/Envelope200'}
+  /api/openapi/v2/apps/{id}/disable:
+    post:
+      tags: [Management]
+      summary: 禁用应用并撤销凭证
+      security: [{BearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/AppId'}]
+      responses:
+        '200': {$ref: '#/components/responses/Envelope200'}
+  /api/openapi/v2/apps/{id}/credentials:
+    parameters: [{$ref: '#/components/parameters/AppId'}]
+    get:
+      tags: [Management]
+      summary: 列出凭证
+      security: [{BearerAuth: []}]
+      responses:
+        '200': {$ref: '#/components/responses/Envelope200'}
+    post:
+      tags: [Management]
+      summary: 签发凭证（明文仅返回一次）
+      security: [{BearerAuth: []}]
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateCredentialRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/Envelope200'}
+  /api/openapi/v2/apps/{id}/credentials/{credential_id}:
+    parameters:
+      - {$ref: '#/components/parameters/AppId'}
+      - name: credential_id
+        in: path
+        required: true
+        schema: {type: string}
+    delete:
+      tags: [Management]
+      summary: 撤销凭证
+      security: [{BearerAuth: []}]
+      responses:
+        '200': {$ref: '#/components/responses/Envelope200'}
+  /api/openapi/v2/apps/{id}/credentials/{credential_id}/rotate:
+    parameters:
+      - {$ref: '#/components/parameters/AppId'}
+      - name: credential_id
+        in: path
+        required: true
+        schema: {type: string}
+    post:
+      tags: [Management]
+      summary: 轮换凭证
+      security: [{BearerAuth: []}]
+      responses:
+        '200': {$ref: '#/components/responses/Envelope200'}
+  /api/openapi/v2/apps/{id}/installations:
+    parameters: [{$ref: '#/components/parameters/AppId'}]
+    get:
+      tags: [Management]
+      summary: 列出安装
+      security: [{BearerAuth: []}]
+      responses:
+        '200': {$ref: '#/components/responses/Envelope200'}
+    post:
+      tags: [Management]
+      summary: 安装到群聊
+      security: [{BearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [conversation_id]
+              properties:
+                conversation_id: {type: string}
+      responses:
+        '200': {$ref: '#/components/responses/Envelope200'}
+  /api/openapi/v2/apps/{id}/installations/{conversation_id}:
+    parameters:
+      - {$ref: '#/components/parameters/AppId'}
+      - name: conversation_id
+        in: path
+        required: true
+        schema: {type: string}
+    delete:
+      tags: [Management]
+      summary: 卸载
+      security: [{BearerAuth: []}]
+      responses:
+        '200': {$ref: '#/components/responses/Envelope200'}
+  /api/openapi/v2/apps/{id}/direct-conversation:
+    post:
+      tags: [Management]
+      summary: 创建与应用直聊会话并安装
+      security: [{BearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/AppId'}]
+      responses:
+        '200': {$ref: '#/components/responses/Envelope200'}
+  /api/openapi/v2/apps/{id}/policies:
+    parameters: [{$ref: '#/components/parameters/AppId'}]
+    get:
+      tags: [Management]
+      summary: 读取 ABAC 策略
+      security: [{BearerAuth: []}]
+      responses:
+        '200': {$ref: '#/components/responses/Envelope200'}
+    put:
+      tags: [Management]
+      summary: 替换 ABAC 策略
+      security: [{BearerAuth: []}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                rules:
+                  type: array
+                  items: {$ref: '#/components/schemas/PolicyRule'}
+      responses:
+        '200': {$ref: '#/components/responses/Envelope200'}
+  /api/openapi/v2/apps/{id}/webhook:
+    parameters: [{$ref: '#/components/parameters/AppId'}]
+    get:
+      tags: [Management, Webhook]
+      summary: 读取 Webhook
+      security: [{BearerAuth: []}]
+      responses:
+        '200': {$ref: '#/components/responses/Envelope200'}
+    put:
+      tags: [Management, Webhook]
+      summary: 设置 Webhook
+      security: [{BearerAuth: []}]
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SetWebhookRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/Envelope200'}
+    delete:
+      tags: [Management, Webhook]
+      summary: 删除 Webhook
+      security: [{BearerAuth: []}]
+      responses:
+        '200': {$ref: '#/components/responses/Envelope200'}
+  /api/openapi/v2/me:
+    get:
+      tags: [Runtime]
+      summary: 获取当前外部应用信息
+      responses:
+        '200': {$ref: '#/components/responses/Envelope200'}
+  /api/openapi/v2/conversations:
+    get:
+      tags: [Runtime]
+      summary: 列出已安装会话
+      responses:
+        '200': {$ref: '#/components/responses/Envelope200'}
+  /api/openapi/v2/conversations/{id}/history:
+    get:
+      tags: [Runtime]
+      summary: 读取会话历史
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: cursor_created_at, in: query, schema: {type: integer, format: int64}}
+        - {name: cursor_id, in: query, schema: {type: string}}
+        - {name: limit, in: query, schema: {type: integer, default: 50}}
+      responses:
+        '200': {$ref: '#/components/responses/Envelope200'}
+  /api/openapi/v2/conversations/{id}/members:
+    get:
+      tags: [Runtime]
+      summary: 读取会话成员
+      parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+      responses:
+        '200': {$ref: '#/components/responses/Envelope200'}
+  /api/openapi/v2/conversations/{id}/read-receipt:
+    post:
+      tags: [Runtime]
+      summary: 上报已读游标
+      parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [last_read_message_id]
+              properties:
+                last_read_message_id: {type: string}
+      responses:
+        '200': {$ref: '#/components/responses/Envelope200'}
+  /api/openapi/v2/conversations/{id}/read-states:
+    get:
+      tags: [Runtime]
+      summary: 读取会话已读状态
+      parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+      responses:
+        '200': {$ref: '#/components/responses/Envelope200'}
+  /api/openapi/v2/messages:
+    post:
+      tags: [Runtime]
+      summary: 发送消息
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SendMessageRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/Envelope200'}
+  /api/openapi/v2/attachments/{id}/download:
+    get:
+      tags: [Runtime]
+      summary: 获取附件下载授权
+      parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+      responses:
+        '200': {$ref: '#/components/responses/Envelope200'}
+  /api/openapi/v2/webhook:
+    get:
+      tags: [Runtime, Webhook]
+      summary: 读取当前应用 Webhook
+      responses:
+        '200': {$ref: '#/components/responses/Envelope200'}
+    put:
+      tags: [Runtime, Webhook]
+      summary: 设置当前应用 Webhook
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SetWebhookRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/Envelope200'}
+    delete:
+      tags: [Runtime, Webhook]
+      summary: 删除当前应用 Webhook
+      responses:
+        '200': {$ref: '#/components/responses/Envelope200'}
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    OpenAPICredential:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: '格式：Authorization: OpenAPI aim_oa_<64 hex>'
+  parameters:
+    AppId:
+      name: id
+      in: path
+      required: true
+      schema: {type: string}
+  responses:
+    Envelope200:
+      description: AIM 统一响应封装 {code,msg,body}
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              code: {type: integer, example: 0}
+              msg: {type: string, example: ok}
+              body: {type: object}
+  schemas:
+    CreateAppRequest:
+      type: object
+      required: [name]
+      properties:
+        kind: {type: string, enum: [service, bot], default: service}
+        name: {type: string}
+        nickname: {type: string}
+        avatar: {type: string}
+        description: {type: string}
+    CreateCredentialRequest:
+      type: object
+      properties:
+        name: {type: string}
+        scopes:
+          type: array
+          items: {type: string}
+        expires_at: {type: integer, format: int64}
+    PolicyRule:
+      type: object
+      required: [resource, action, effect]
+      properties:
+        subject: {type: string, default: '*'}
+        resource: {type: string}
+        action: {type: string}
+        effect: {type: string, enum: [allow, deny]}
+        priority: {type: integer}
+        conditions:
+          type: array
+          items:
+            type: object
+            required: [attribute, operator, value]
+            properties:
+              attribute: {type: string}
+              operator: {type: string}
+              value: {type: string}
+    SendMessageRequest:
+      type: object
+      required: [conversation_id, message_type, content, client_msg_id]
+      properties:
+        conversation_id: {type: string}
+        message_type: {type: string}
+        content: {type: string}
+        client_msg_id: {type: string}
+        mentions:
+          type: array
+          items: {type: string}
+    SetWebhookRequest:
+      type: object
+      required: [url]
+      properties:
+        url: {type: string, format: uri}
+        events:
+          type: array
+          items: {type: string, enum: [message.created]}
+        enabled: {type: boolean}
+        secret: {type: string}
+        rotate_secret: {type: boolean}
+    WebhookEnvelope:
+      type: object
+      description: Webhook 至少一次投递；X-AIM-Signature 为 sha256=HMAC-SHA256(secret_hash, body)，event_id 形如 message.created:<message_id>。
+      properties:
+        event_id: {type: string}
+        type: {type: string}
+        app_id: {type: string}
+        created_at: {type: integer, format: int64}
+        conversation_id: {type: string}
+        message:
+          type: object
+          properties:
+            message_id: {type: string}
+            sender_app_id: {type: string}
+            sender_id: {type: string}
+            message_type: {type: string}
+            content: {type: string}
+            client_msg_id: {type: string}
+            mentions: {type: array, items: {type: string}}
+            timestamp: {type: integer, format: int64}

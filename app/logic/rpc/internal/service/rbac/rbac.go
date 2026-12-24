@@ -97,6 +97,8 @@ func Subject(userType shareduser.Type, userID int64) (string, error) {
 		return "user:" + strconv.FormatInt(userID, 10), nil
 	case shareduser.TypeBot:
 		return "bot:" + strconv.FormatInt(userID, 10), nil
+	case shareduser.TypeExternal:
+		return "external:" + strconv.FormatInt(userID, 10), nil
 	}
 
 	return "", fmt.Errorf("rbac: unknown user type %q", userType)

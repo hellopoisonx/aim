@@ -24,7 +24,6 @@ const (
 	NameUser                   = "user"
 	NameFriendship             = "friendship"
 	NameUserType               = "user_type"
-	NameBotToken               = "bot_token"
 	NamePresence               = "presence"
 	NameWsReplay               = "ws_replay"
 	NameSearchResults          = "search_results"
@@ -77,10 +76,6 @@ func FriendshipKey(userID1, userID2 int64) string {
 	return fmt.Sprintf("%s:%d:%d", prefixFriendship, userID1, userID2)
 }
 
-// BotTokenKey is the Redis/L1 key of a bot token lookup by hash.
-func BotTokenKey(tokenHash string) string {
-	return fmt.Sprintf("%s:token:%s", prefixBot, tokenHash)
-}
 
 // PresenceKey is the Redis/L1 key of a user's presence set.
 func PresenceKey(userID int64) string {

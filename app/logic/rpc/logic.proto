@@ -556,331 +556,129 @@ message ListSearchProjectionsResp {
   bool has_more = 3;
 }
 
-// BotService manages OpenAPI bots: token validation, profile lookup,
-// conversation listing for the authenticated bot, and webhook configuration.
-// gateway calls these RPCs after the BotAuth middleware has resolved a
-// `Authorization: Bot <token>` header into a bot identity.
-service BotService {
-  // ValidateBotToken resolves a plaintext token into a bot identity.
-  // Returns NotFound when the token hash does not match an active row.
-  // Used by the gateway BotAuth middleware on every Bot OpenAPI request.
-  rpc ValidateBotToken(ValidateBotTokenReq) returns (ValidateBotTokenResp);
-  // GetBotProfile returns the bot's user_info snapshot for `/api/bot/v1/me`.
-  rpc GetBotProfile(GetBotProfileReq) returns (GetBotProfileResp);
-  // ListBotConversations returns every conversation the bot is a member of.
-  rpc ListBotConversations(ListBotConversationsReq) returns (ListBotConversationsResp);
-  // GetBotWebhook returns the bot's webhook configuration without the
-  // plaintext signing secret (only secret_hash is stored server-side).
-  rpc GetBotWebhook(GetBotWebhookReq) returns (GetBotWebhookResp);
-  // SetBotWebhook upserts the bot's webhook configuration. The plaintext
-  // `secret` is hashed before persistence; the same plaintext value is
-  // returned to the caller so they can store it client-side once.
-  rpc SetBotWebhook(SetBotWebhookReq) returns (SetBotWebhookResp);
-  // DeleteBotWebhook removes the bot's webhook configuration entirely.
-  rpc DeleteBotWebhook(DeleteBotWebhookReq) returns (DeleteBotWebhookResp);
-  // ResolveBotWebhookEventActions maps webhook event names (e.g. message.created)
-  // to the enabled actions required to subscribe to them.
-  rpc ResolveBotWebhookEventActions(ResolveBotWebhookEventActionsReq) returns (ResolveBotWebhookEventActionsResp);
-
-  // User-side Bot management RPCs. Gateway calls these with the authenticated
-  // user_id from the user Access Token; Bot runtime still uses Bot tokens.
-  rpc CreateUserBot(CreateUserBotReq) returns (CreateUserBotResp);
-  rpc ListUserBots(ListUserBotsReq) returns (ListUserBotsResp);
-  rpc GetUserBot(GetUserBotReq) returns (GetUserBotResp);
-  rpc UpdateUserBotProfile(UpdateUserBotProfileReq) returns (UpdateUserBotProfileResp);
-  rpc SetUserBotStatus(SetUserBotStatusReq) returns (SetUserBotStatusResp);
-  rpc DeleteUserBot(DeleteUserBotReq) returns (DeleteUserBotResp);
-  rpc CreateUserBotToken(CreateUserBotTokenReq) returns (CreateUserBotTokenResp);
-  rpc ListUserBotTokens(ListUserBotTokensReq) returns (ListUserBotTokensResp);
-  rpc UpdateUserBotToken(UpdateUserBotTokenReq) returns (UpdateUserBotTokenResp);
-  rpc RotateUserBotToken(RotateUserBotTokenReq) returns (RotateUserBotTokenResp);
-  rpc RevokeUserBotToken(RevokeUserBotTokenReq) returns (RevokeUserBotTokenResp);
-  rpc AddUserBotToConversation(AddUserBotToConversationReq) returns (AddUserBotToConversationResp);
-  rpc CreateUserBotDirectConversation(CreateUserBotDirectConversationReq) returns (CreateUserBotDirectConversationResp);
-  rpc ListBotActions(ListBotActionsReq) returns (ListBotActionsResp);
-  rpc ListBotEvents(ListBotEventsReq) returns (ListBotEventsResp);
+// OpenAPIBridgeService is the narrow internal boundary between the openapi
+// service and authoritative AIM users, conversations, messages and read state.
+// The openapi service owns app credentials and ABAC; logic validates the
+// generic external shadow identity and every conversation membership again.
+service OpenAPIBridgeService {
+  rpc EnsureShadowIdentity(EnsureShadowIdentityReq) returns (ShadowIdentityResp);
+  rpc SyncShadowProfile(SyncShadowProfileReq) returns (ShadowIdentityResp);
+  rpc SetShadowStatus(SetShadowStatusReq) returns (ShadowIdentityResp);
+  rpc InstallShadowMember(InstallShadowMemberReq) returns (InstallShadowMemberResp);
+  rpc UninstallShadowMember(UninstallShadowMemberReq) returns (UninstallShadowMemberResp);
+  rpc CreateExternalDirectConversation(CreateExternalDirectConversationReq) returns (CreateExternalDirectConversationResp);
+  rpc IngestExternalMessage(IngestExternalMessageReq) returns (IngestExternalMessageResp);
+  rpc ListExternalConversations(ListExternalConversationsReq) returns (ListExternalConversationsResp);
+  rpc GetExternalConversationHistory(GetExternalConversationHistoryReq) returns (GetConversationHistoryResp);
+  rpc GetExternalConversationMembers(GetExternalConversationMembersReq) returns (GetConversationMembersDetailResp);
+  rpc UpdateExternalReadReceipt(UpdateExternalReadReceiptReq) returns (UpdateReadReceiptResp);
+  rpc ListExternalReadStates(ListExternalReadStatesReq) returns (ListConversationReadStatesResp);
 }
 
-message BotIdentity {
-  // bot_user_id is the bot's user_info.id (and conversation_members.user_id).
-  int64 bot_user_id = 1;
-  // token_id is the bot_tokens.id for audit logging.
-  int64 token_id = 2;
-  // action grants for this token (field name kept as scopes for API compatibility,
-  // e.g. "bot.message.send", "bot.webhook.write").
-  repeated string scopes = 3;
-  // nickname snapshot, used for sender_info display when the bot sends.
-  string nickname = 4;
-  // avatar snapshot.
-  string avatar = 5;
-  // user_status mirrors user_info.status; non-1 means the bot is disabled.
-  int32 user_status = 6;
-}
-
-message ValidateBotTokenReq {
-  // plaintext_token is the raw value sent in the Authorization header.
-  string plaintext_token = 1;
-}
-
-message ValidateBotTokenResp {
-  BotIdentity identity = 1;
-}
-
-message GetBotProfileReq {
-  int64 bot_user_id = 1;
-}
-
-message GetBotProfileResp {
-  UserInfoResponse profile = 1;
-}
-
-message ListBotConversationsReq {
-  int64 bot_user_id = 1;
-}
-
-message BotConversationItem {
-  int64 conversation_id = 1;
-  string conversation_type = 2;
-  string name = 3;
-  string avatar = 4;
-  int64 created_at = 5;
-}
-
-message ListBotConversationsResp {
-  repeated BotConversationItem conversations = 1;
-}
-
-message BotWebhookConfig {
-  int64 bot_user_id = 1;
-  string url = 2;
-  repeated string events = 3;
-  bool enabled = 4;
-  int64 updated_at = 5; // unix milliseconds
-}
-
-message GetBotWebhookReq {
-  int64 bot_user_id = 1;
-}
-
-message GetBotWebhookResp {
-  BotWebhookConfig webhook = 1;
-}
-
-message SetBotWebhookReq {
-  int64 bot_user_id = 1;
-  string url = 2;
-  // plaintext signing secret. Empty means: keep the existing secret on
-  // upsert (do not change). Generation/rotation is the caller's job; the
-  // gateway logic generates a fresh secret when empty before calling this.
-  string secret = 3;
-  repeated string events = 4;
-  bool enabled = 5;
-}
-
-message SetBotWebhookResp {
-  BotWebhookConfig webhook = 1;
-}
-
-message DeleteBotWebhookReq {
-  int64 bot_user_id = 1;
-}
-
-message DeleteBotWebhookResp {
-  bool deleted = 1;
-}
-
-message ResolveBotWebhookEventActionsReq {
-  repeated string events = 1;
-}
-
-message WebhookEventAction {
-  string event = 1;
-  string action = 2;
-}
-
-message ResolveBotWebhookEventActionsResp {
-  repeated WebhookEventAction event_actions = 1;
-}
-
-message UserBotInfo {
-  int64 bot_user_id = 1;
-  int64 owner_user_id = 2;
-  string email = 3;
-  string nickname = 4;
-  string avatar = 5;
-  int32 status = 6;
-  int64 created_at = 7;
-  int64 updated_at = 8;
-}
-
-message UserBotTokenInfo {
-  int64 token_id = 1;
-  int64 bot_user_id = 2;
-  string name = 3;
-  repeated string actions = 4;
-  int64 expires_at = 5;
-  int64 revoked_at = 6;
-  int64 created_at = 7;
-}
-
-message BotActionInfo {
-  int64 id = 1;
-  string action = 2;
-  string description = 3;
-}
-
-message BotEventInfo {
-  string event = 1;
-  string action = 2;
-  string description = 3;
-}
-
-message CreateUserBotReq {
-  int64 owner_user_id = 1;
-  int64 bot_user_id = 2;
-  string email = 3;
-  string nickname = 4;
-  string avatar = 5;
-}
-
-message CreateUserBotResp {
-  UserBotInfo bot = 1;
-}
-
-message ListUserBotsReq {
-  int64 owner_user_id = 1;
-}
-
-message ListUserBotsResp {
-  repeated UserBotInfo bots = 1;
-}
-
-message GetUserBotReq {
-  int64 owner_user_id = 1;
-  int64 bot_user_id = 2;
-}
-
-message GetUserBotResp {
-  UserBotInfo bot = 1;
-}
-
-message UpdateUserBotProfileReq {
-  int64 owner_user_id = 1;
-  int64 bot_user_id = 2;
+message EnsureShadowIdentityReq {
+  int64 shadow_user_id = 1;
+  string email = 2;
   string nickname = 3;
   string avatar = 4;
 }
 
-message UpdateUserBotProfileResp {
-  UserBotInfo bot = 1;
+message SyncShadowProfileReq {
+  int64 shadow_user_id = 1;
+  string nickname = 2;
+  string avatar = 3;
 }
 
-message SetUserBotStatusReq {
-  int64 owner_user_id = 1;
-  int64 bot_user_id = 2;
-  bool enabled = 3;
+message SetShadowStatusReq {
+  int64 shadow_user_id = 1;
+  int32 status = 2;
 }
 
-message SetUserBotStatusResp {
-  UserBotInfo bot = 1;
+message ShadowIdentityResp {
+  int64 shadow_user_id = 1;
+  string nickname = 2;
+  string avatar = 3;
+  int32 status = 4;
+  int64 created_at = 5;
+  int64 updated_at = 6;
 }
 
-message DeleteUserBotReq {
-  int64 owner_user_id = 1;
-  int64 bot_user_id = 2;
+message InstallShadowMemberReq {
+  int64 conversation_id = 1;
+  int64 shadow_user_id = 2;
+  int64 operator_id = 3;
+  string operator_name = 4;
 }
 
-message DeleteUserBotResp {
-  bool deleted = 1;
+message InstallShadowMemberResp {
+  ConversationResponse conversation = 1;
 }
 
-message CreateUserBotTokenReq {
-  int64 owner_user_id = 1;
-  int64 bot_user_id = 2;
+message UninstallShadowMemberReq {
+  int64 conversation_id = 1;
+  int64 shadow_user_id = 2;
+  int64 operator_id = 3;
+  string operator_name = 4;
+}
+
+message UninstallShadowMemberResp {}
+
+message CreateExternalDirectConversationReq {
+  int64 operator_id = 1;
+  int64 shadow_user_id = 2;
   string name = 3;
-  int64 expires_at = 4;
-  repeated string actions = 5;
+  string avatar = 4;
 }
 
-message CreateUserBotTokenResp {
-  UserBotTokenInfo token = 1;
-  string plaintext_token = 2;
+message CreateExternalDirectConversationResp {
+  ConversationResponse conversation = 1;
 }
 
-message ListUserBotTokensReq {
-  int64 owner_user_id = 1;
-  int64 bot_user_id = 2;
-}
-
-message ListUserBotTokensResp {
-  repeated UserBotTokenInfo tokens = 1;
-}
-
-message UpdateUserBotTokenReq {
-  int64 owner_user_id = 1;
-  int64 bot_user_id = 2;
-  int64 token_id = 3;
-  string name = 4;
-  int64 expires_at = 5;
-  repeated string actions = 6;
-}
-
-message UpdateUserBotTokenResp {
-  UserBotTokenInfo token = 1;
-}
-
-message RotateUserBotTokenReq {
-  int64 owner_user_id = 1;
-  int64 bot_user_id = 2;
-  int64 token_id = 3;
-}
-
-message RotateUserBotTokenResp {
-  UserBotTokenInfo token = 1;
-  string plaintext_token = 2;
-}
-
-message RevokeUserBotTokenReq {
-  int64 owner_user_id = 1;
-  int64 bot_user_id = 2;
-  int64 token_id = 3;
-}
-
-message RevokeUserBotTokenResp {
-  bool revoked = 1;
-}
-
-message AddUserBotToConversationReq {
-  int64 owner_user_id = 1;
-  int64 bot_user_id = 2;
+message IngestExternalMessageReq {
+  int64 shadow_user_id = 1;
+  int64 app_id = 2;
   int64 conversation_id = 3;
-  int64 operator_id = 4;
-  string operator_name = 5;
+  string message_type = 4;
+  string content = 5;
+  string client_msg_id = 6;
+  repeated string mentions = 7;
 }
 
-message AddUserBotToConversationResp {
-  ConversationResponse conversation = 1;
+message IngestExternalMessageResp {
+  int64 message_id = 1;
+  string client_msg_id = 2;
+  int64 accepted_at = 3;
 }
 
-message CreateUserBotDirectConversationReq {
-  int64 owner_user_id = 1;
-  int64 bot_user_id = 2;
+message ListExternalConversationsReq {
+  int64 shadow_user_id = 1;
 }
 
-message CreateUserBotDirectConversationResp {
-  ConversationResponse conversation = 1;
+message ListExternalConversationsResp {
+  repeated ConversationResponse conversations = 1;
 }
 
-message ListBotActionsReq {}
-
-message ListBotActionsResp {
-  repeated BotActionInfo actions = 1;
+message GetExternalConversationHistoryReq {
+  int64 shadow_user_id = 1;
+  int64 conversation_id = 2;
+  int64 cursor_created_at = 3;
+  int64 cursor_id = 4;
+  int32 limit = 5;
 }
 
-message ListBotEventsReq {}
+message GetExternalConversationMembersReq {
+  int64 shadow_user_id = 1;
+  int64 conversation_id = 2;
+}
 
-message ListBotEventsResp {
-  repeated BotEventInfo events = 1;
+message UpdateExternalReadReceiptReq {
+  int64 shadow_user_id = 1;
+  int64 conversation_id = 2;
+  int64 last_read_message_id = 3;
+}
+
+message ListExternalReadStatesReq {
+  int64 shadow_user_id = 1;
+  int64 conversation_id = 2;
 }
 
 // MessageService is the single write entry for chat messages: the gateway

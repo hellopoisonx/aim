@@ -106,17 +106,6 @@ func (f *fakeUserDAO) CreateUser(_ context.Context, id int64, email, passwordHas
 	return f.user, nil
 }
 
-func (f *fakeUserDAO) CreateBotCredential(_ context.Context, id int64, email, passwordHash, name string) (orm.UserCredential, error) {
-	f.createdID = id
-	f.email = email
-	f.passwordHash = passwordHash
-	f.name = name
-	if f.err != nil {
-		return orm.UserCredential{}, f.err
-	}
-	return f.user, nil
-}
-
 func (f *fakeUserDAO) GetUserByEmail(_ context.Context, email string) (orm.UserCredential, error) {
 	f.email = email
 	if f.err != nil {

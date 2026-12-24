@@ -886,10 +886,6 @@ func (noopAuthClient) Logout(context.Context, *authservice.LogoutReq, ...grpc.Ca
 	return nil, nil
 }
 
-func (noopAuthClient) CreateBotCredential(context.Context, *authservice.CreateBotCredentialReq, ...grpc.CallOption) (*authservice.CreateBotCredentialResp, error) {
-	return nil, nil
-}
-
 type mockMessageClient struct {
 	resp *logicpb.IngestMessageResp
 	err  error

@@ -63,6 +63,7 @@ from pb import ws_pb2
 # localhost resolves to ::1 first (gateway only binds 0.0.0.0), causing
 # multi-second fallback latency on every REST request and WS connection timeout.
 GATEWAY_HTTP = os.environ.get("AIM_GATEWAY_HTTP", "http://127.0.0.1:8888")
+OPENAPI_HTTP = os.environ.get("AIM_OPENAPI_HTTP", "http://127.0.0.1:8890")
 GATEWAY_WS = os.environ.get("AIM_GATEWAY_WS", "ws://127.0.0.1:8888/ws")
 
 # VERBOSE 控制 WSClient 默认的逓帧调试打印（连接/帧发送/帧接收/错误）。
@@ -214,6 +215,8 @@ class RESTClient:
         self.session.headers["Content-Type"] = "application/json"
 
     def _path(self, path: str) -> str:
+        if str(path).startswith(("http://", "https://")):
+            return str(path)
         return f"{self.base_url}{path}"
 
     def _safe_json(self, r) -> dict:
@@ -502,65 +505,106 @@ class RESTClient:
                            {"user_id": user_id})
 
 
-    # ── User Bot Management ──
+    # ── OpenAPI application management (Bearer JWT) ──
 
+    def create_app(self, kind: str = "service", name: str = "", nickname: str = "", avatar: str = "", description: str = "") -> dict:
+        body = {"kind": kind, "name": name or nickname, "nickname": nickname or name, "avatar": avatar, "description": description}
+        return self._post(f"{OPENAPI_HTTP}/api/openapi/v2/apps", body)
+
+    def list_apps(self) -> list:
+        return self._get(f"{OPENAPI_HTTP}/api/openapi/v2/apps").get("apps", [])
+
+    def get_app(self, app_id: str) -> dict:
+        return self._get(f"{OPENAPI_HTTP}/api/openapi/v2/apps/{app_id}").get("app", {})
+
+    def update_app(self, app_id: str, name: str, nickname: str = "", avatar: str = "", description: str = "") -> dict:
+        return self._put(f"{OPENAPI_HTTP}/api/openapi/v2/apps/{app_id}", {"name": name, "nickname": nickname, "avatar": avatar, "description": description}).get("app", {})
+
+    def enable_app(self, app_id: str) -> dict:
+        return self._post(f"{OPENAPI_HTTP}/api/openapi/v2/apps/{app_id}/enable").get("app", {})
+
+    def disable_app(self, app_id: str) -> dict:
+        return self._post(f"{OPENAPI_HTTP}/api/openapi/v2/apps/{app_id}/disable").get("app", {})
+
+    def delete_app(self, app_id: str) -> dict:
+        return self._delete(f"{OPENAPI_HTTP}/api/openapi/v2/apps/{app_id}")
+
+    def create_credential(self, app_id: str, name: str = "", expires_at: int = 0, scopes: list = None) -> dict:
+        body = {"scopes": scopes or []}
+        if name:
+            body["name"] = name
+        if expires_at:
+            body["expires_at"] = expires_at
+        return self._post(f"{OPENAPI_HTTP}/api/openapi/v2/apps/{app_id}/credentials", body)
+
+    def list_credentials(self, app_id: str) -> list:
+        return self._get(f"{OPENAPI_HTTP}/api/openapi/v2/apps/{app_id}/credentials").get("credentials", [])
+
+    def rotate_credential(self, app_id: str, credential_id: str) -> dict:
+        return self._post(f"{OPENAPI_HTTP}/api/openapi/v2/apps/{app_id}/credentials/{credential_id}/rotate")
+
+    def revoke_credential(self, app_id: str, credential_id: str) -> dict:
+        return self._delete(f"{OPENAPI_HTTP}/api/openapi/v2/apps/{app_id}/credentials/{credential_id}")
+
+    def install_app(self, app_id: str, conversation_id: int) -> dict:
+        return self._post(f"{OPENAPI_HTTP}/api/openapi/v2/apps/{app_id}/installations", {"conversation_id": str(conversation_id)})
+
+    def list_installations(self, app_id: str) -> list:
+        return self._get(f"{OPENAPI_HTTP}/api/openapi/v2/apps/{app_id}/installations").get("installations", [])
+
+    def uninstall_app(self, app_id: str, conversation_id: int) -> dict:
+        return self._delete(f"{OPENAPI_HTTP}/api/openapi/v2/apps/{app_id}/installations/{conversation_id}")
+
+    def create_app_direct_conversation(self, app_id: str) -> dict:
+        return self._post(f"{OPENAPI_HTTP}/api/openapi/v2/apps/{app_id}/direct-conversation")
+
+    # Legacy CLI aliases mapped to the app-centric OpenAPI model.
     def create_user_bot(self, email: str = "", nickname: str = "", avatar: str = "") -> dict:
-        return self._post("/api/user/bots", {"email": email, "nickname": nickname, "avatar": avatar})
+        return self.create_app(kind="bot", name=nickname or email, nickname=nickname, avatar=avatar)
 
     def list_user_bots(self) -> list:
-        return self._get("/api/user/bots")["bots"]
+        return self.list_apps()
 
-    def get_user_bot(self, bot_id: int) -> dict:
-        return self._get(f"/api/user/bots/{bot_id}")["bot"]
+    def get_user_bot(self, bot_id: str) -> dict:
+        return self.get_app(str(bot_id))
 
-    def update_user_bot(self, bot_id: int, nickname: str, avatar: str = "") -> dict:
-        return self._put(f"/api/user/bots/{bot_id}", {"nickname": nickname, "avatar": avatar})["bot"]
+    def update_user_bot(self, bot_id: str, nickname: str, avatar: str = "") -> dict:
+        app = self.get_app(str(bot_id))
+        return self.update_app(str(bot_id), app.get("name", nickname), nickname, avatar, app.get("description", ""))
 
-    def enable_user_bot(self, bot_id: int) -> dict:
-        return self._post(f"/api/user/bots/{bot_id}/enable")["bot"]
+    def enable_user_bot(self, bot_id: str) -> dict:
+        return self.enable_app(str(bot_id))
 
-    def disable_user_bot(self, bot_id: int) -> dict:
-        return self._post(f"/api/user/bots/{bot_id}/disable")["bot"]
+    def disable_user_bot(self, bot_id: str) -> dict:
+        return self.disable_app(str(bot_id))
 
-    def delete_user_bot(self, bot_id: int) -> dict:
-        return self._delete(f"/api/user/bots/{bot_id}")
+    def delete_user_bot(self, bot_id: str) -> dict:
+        return self.delete_app(str(bot_id))
 
-    def create_bot_token(self, bot_id: int, name: str = "", expires_at: int = 0, actions: list = None) -> dict:
-        body = {"actions": actions or ["bot.message.send"]}
-        if name:
-            body["name"] = name
-        if expires_at:
-            body["expires_at"] = expires_at
-        return self._post(f"/api/user/bots/{bot_id}/tokens", body)
+    def create_bot_token(self, bot_id: str, name: str = "", expires_at: int = 0, actions: list = None) -> dict:
+        return self.create_credential(str(bot_id), name, expires_at, actions)
 
-    def list_bot_tokens(self, bot_id: int) -> list:
-        return self._get(f"/api/user/bots/{bot_id}/tokens")["tokens"]
+    def list_bot_tokens(self, bot_id: str) -> list:
+        return self.list_credentials(str(bot_id))
 
-    def update_bot_token(self, bot_id: int, token_id: int, name: str = "", expires_at: int = 0, actions: list = None) -> dict:
-        body = {"actions": actions or ["bot.message.send"]}
-        if name:
-            body["name"] = name
-        if expires_at:
-            body["expires_at"] = expires_at
-        return self._put(f"/api/user/bots/{bot_id}/tokens/{token_id}", body)["token"]
+    def rotate_bot_token(self, bot_id: str, token_id: str) -> dict:
+        return self.rotate_credential(str(bot_id), str(token_id))
 
-    def rotate_bot_token(self, bot_id: int, token_id: int) -> dict:
-        return self._post(f"/api/user/bots/{bot_id}/tokens/{token_id}/rotate")
+    def revoke_bot_token(self, bot_id: str, token_id: str) -> dict:
+        return self.revoke_credential(str(bot_id), str(token_id))
 
-    def revoke_bot_token(self, bot_id: int, token_id: int) -> dict:
-        return self._delete(f"/api/user/bots/{bot_id}/tokens/{token_id}")
+    def add_bot_to_conversation(self, bot_id: str, conversation_id: int) -> dict:
+        return self.install_app(str(bot_id), conversation_id)
 
-    def add_bot_to_conversation(self, bot_id: int, conversation_id: int) -> dict:
-        return self._post(f"/api/user/bots/{bot_id}/conversations/{conversation_id}")
-
-    def create_bot_direct_conversation(self, bot_id: int) -> dict:
-        return self._post(f"/api/user/bots/{bot_id}/direct-conversation")
+    def create_bot_direct_conversation(self, bot_id: str) -> dict:
+        resp = self.create_app_direct_conversation(str(bot_id))
+        return resp.get("conversation", {})
 
     def list_bot_actions(self) -> list:
-        return self._get("/api/user/bot-actions")["actions"]
+        return self.list_apps()
 
     def list_bot_events(self) -> list:
-        return self._get("/api/user/bot-events")["events"]
+        return self.list_apps()
 
 # ── WebSocket Client ────────────────────────────────────────────────────────────
 
@@ -1495,50 +1539,50 @@ def cmd_bot_conv_history(args):
     if args.limit:
         params.append(f"limit={args.limit}")
     qs = "?" + "&".join(params) if params else ""
-    body = _bot_request("GET", f"/api/bot/v1/conversations/{args.conversation_id}/history{qs}", token)
+    body = _bot_request("GET", f"/api/openapi/v2/conversations/{args.conversation_id}/history{qs}", token)
     msgs = body.get("messages", [])
     print(f"✓ {len(msgs)} message(s) in conversation {args.conversation_id}")
     print_json(body)
 
 def cmd_bot_conv_members(args):
     token = _bot_token_for(args)
-    body = _bot_request("GET", f"/api/bot/v1/conversations/{args.conversation_id}/members", token)
+    body = _bot_request("GET", f"/api/openapi/v2/conversations/{args.conversation_id}/members", token)
     members = body.get("members", [])
     print(f"✓ {len(members)} member(s) in conversation {args.conversation_id}")
     print_json(members)
 
 def cmd_bot_mark_read(args):
     token = _bot_token_for(args)
-    body = _bot_request("POST", f"/api/bot/v1/conversations/{args.conversation_id}/read-receipt", token,
+    body = _bot_request("POST", f"/api/openapi/v2/conversations/{args.conversation_id}/read-receipt", token,
                         {"last_read_message_id": args.last_read_message_id})
     print(f"✓ Marked read in conversation {args.conversation_id}")
     print_json(body)
 
 def cmd_bot_list_read_states(args):
     token = _bot_token_for(args)
-    body = _bot_request("GET", f"/api/bot/v1/conversations/{args.conversation_id}/read-states", token)
+    body = _bot_request("GET", f"/api/openapi/v2/conversations/{args.conversation_id}/read-states", token)
     states = body.get("read_states", [])
     print(f"✓ {len(states)} read state(s) in conversation {args.conversation_id}")
     print_json(states)
 
 def cmd_bot_download_attachment(args):
     token = _bot_token_for(args)
-    body = _bot_request("GET", f"/api/bot/v1/attachments/{args.file_id}/download", token)
+    body = _bot_request("GET", f"/api/openapi/v2/attachments/{args.file_id}/download", token)
     print(f"✓ Download URL for bot attachment #{args.file_id}:")
     print_json(body)
 
 def _bot_token_for(args) -> str:
-    """Resolve the Bot OpenAPI token from --token flag or AIM_BOT_TOKEN env."""
-    tok = getattr(args, "token", None) or os.environ.get("AIM_BOT_TOKEN", "")
+    """Resolve the OpenAPI v2 token from --token flag or AIM_BOT_TOKEN env."""
+    tok = getattr(args, "token", None) or os.environ.get("AIM_OPENAPI_CREDENTIAL", "") or os.environ.get("AIM_BOT_TOKEN", "")
     if not tok:
-        raise SystemExit("missing bot token: pass --token <token> or set AIM_BOT_TOKEN")
+        raise SystemExit("missing OpenAPI credential: pass --token <credential> or set AIM_OPENAPI_CREDENTIAL")
     return tok
 
 
 def _bot_request(method: str, path: str, token: str, body=None) -> dict:
-    """Issue a Bot OpenAPI request and unwrap the {code,msg,body} envelope."""
-    url = f"{GATEWAY_HTTP}{path}"
-    headers = {"Authorization": f"Bot {token}", "Content-Type": "application/json"}
+    """Issue a OpenAPI v2 request and unwrap the {code,msg,body} envelope."""
+    url = f"{OPENAPI_HTTP}{path}"
+    headers = {"Authorization": f"OpenAPI {token}", "Content-Type": "application/json"}
     r = requests.request(method, url, headers=headers, json=body, timeout=10)
     try:
         data = r.json()
@@ -1550,12 +1594,12 @@ def _bot_request(method: str, path: str, token: str, body=None) -> dict:
 
 
 def cmd_bot_me(args):
-    body = _bot_request("GET", "/api/bot/v1/me", _bot_token_for(args))
+    body = _bot_request("GET", "/api/openapi/v2/me", _bot_token_for(args))
     print_json(body)
 
 
 def cmd_bot_conv_list(args):
-    body = _bot_request("GET", "/api/bot/v1/conversations", _bot_token_for(args))
+    body = _bot_request("GET", "/api/openapi/v2/conversations", _bot_token_for(args))
     convs = body.get("conversations") or []
     print(f"✓ Bot is in {len(convs)} conversation(s):")
     print_json(convs)
@@ -1570,13 +1614,13 @@ def cmd_bot_send(args):
     }
     if args.mentions:
         payload["mentions"] = [m.strip() for m in args.mentions.split(",") if m.strip()]
-    body = _bot_request("POST", "/api/bot/v1/messages", _bot_token_for(args), payload)
+    body = _bot_request("POST", "/api/openapi/v2/messages", _bot_token_for(args), payload)
     print(f"✓ Sent message_id={body.get('message_id')} client_msg_id={body.get('client_msg_id')}")
     print_json(body)
 
 
 def cmd_bot_webhook_get(args):
-    body = _bot_request("GET", "/api/bot/v1/webhook", _bot_token_for(args))
+    body = _bot_request("GET", "/api/openapi/v2/webhook", _bot_token_for(args))
     print_json(body)
 
 
@@ -1590,7 +1634,7 @@ def cmd_bot_webhook_set(args):
         payload["secret"] = args.secret
     if args.rotate_secret:
         payload["rotate_secret"] = True
-    body = _bot_request("PUT", "/api/bot/v1/webhook", _bot_token_for(args), payload)
+    body = _bot_request("PUT", "/api/openapi/v2/webhook", _bot_token_for(args), payload)
     if body.get("plaintext_secret"):
         print("⚠  Plaintext webhook secret (shown once):")
         print(f"   {body['plaintext_secret']}")
@@ -1598,11 +1642,11 @@ def cmd_bot_webhook_set(args):
 
 
 def cmd_bot_webhook_delete(args):
-    body = _bot_request("DELETE", "/api/bot/v1/webhook", _bot_token_for(args))
+    body = _bot_request("DELETE", "/api/openapi/v2/webhook", _bot_token_for(args))
     print_json(body)
 
 
-# ── User Bot Management CLI commands ──
+# ── OpenAPI Application Management CLI commands ──
 
 def _client_for(args) -> RESTClient:
     token = TokenManager.load(args.profile if hasattr(args, 'profile') else "")
@@ -2494,16 +2538,16 @@ Examples:
     p.add_argument("--ack-seq", type=int, required=True)
     p.add_argument("--profile", default="", help="Profile name")
 
-    # Bot OpenAPI
-    bot_token_help = "Bot token (defaults to AIM_BOT_TOKEN env)"
+    # OpenAPI v2
+    bot_token_help = "OpenAPI credential (defaults to AIM_OPENAPI_CREDENTIAL env)"
 
-    p = sub.add_parser("bot-me", help="GET /api/bot/v1/me")
+    p = sub.add_parser("bot-me", help="GET /api/openapi/v2/me")
     p.add_argument("--token", default="", help=bot_token_help)
 
-    p = sub.add_parser("bot-conv-list", help="GET /api/bot/v1/conversations")
+    p = sub.add_parser("bot-conv-list", help="GET /api/openapi/v2/conversations")
     p.add_argument("--token", default="", help=bot_token_help)
 
-    p = sub.add_parser("bot-send", help="POST /api/bot/v1/messages")
+    p = sub.add_parser("bot-send", help="POST /api/openapi/v2/messages")
     p.add_argument("--token", default="", help=bot_token_help)
     p.add_argument("--conversation-id", type=int, required=True)
     p.add_argument("--content", required=True)
@@ -2511,10 +2555,10 @@ Examples:
     p.add_argument("--client-msg-id", default="", help="Idempotency key (defaults to a fresh UUID)")
     p.add_argument("--mentions", default="", help="Comma-separated user IDs to mention")
 
-    p = sub.add_parser("bot-webhook-get", help="GET /api/bot/v1/webhook")
+    p = sub.add_parser("bot-webhook-get", help="GET /api/openapi/v2/webhook")
     p.add_argument("--token", default="", help=bot_token_help)
 
-    p = sub.add_parser("bot-webhook-set", help="PUT /api/bot/v1/webhook")
+    p = sub.add_parser("bot-webhook-set", help="PUT /api/openapi/v2/webhook")
     p.add_argument("--token", default="", help=bot_token_help)
     p.add_argument("--url", required=True)
     p.add_argument("--events", default="", help="Comma-separated event names (default: message.created)")
@@ -2525,54 +2569,54 @@ Examples:
     secret_group.add_argument("--secret", default="", help="Provide a webhook signing secret")
     secret_group.add_argument("--rotate-secret", action="store_true", help="Generate a fresh signing secret server-side")
 
-    p = sub.add_parser("bot-webhook-delete", help="DELETE /api/bot/v1/webhook")
+    p = sub.add_parser("bot-webhook-delete", help="DELETE /api/openapi/v2/webhook")
     p.add_argument("--token", default="", help=bot_token_help)
 
-    # User Bot Management
+    # OpenAPI Application Management
 
-    p = sub.add_parser("user-bot-create", help="POST /api/user/bots (create personal Bot)")
+    p = sub.add_parser("user-bot-create", help="POST /api/openapi/v2/apps (create personal Bot)")
     p.add_argument("--email", default="")
     p.add_argument("--nickname", required=True)
     p.add_argument("--avatar", default="")
     p.add_argument("--profile", default="", help="Profile name")
 
-    p = sub.add_parser("user-bot-list", help="GET /api/user/bots (list owned Bots)")
+    p = sub.add_parser("user-bot-list", help="GET /api/openapi/v2/apps (list owned Bots)")
     p.add_argument("--profile", default="", help="Profile name")
 
-    p = sub.add_parser("user-bot-get", help="GET /api/user/bots/:id")
+    p = sub.add_parser("user-bot-get", help="GET /api/openapi/v2/apps/:id")
     p.add_argument("--bot-id", type=int, required=True)
     p.add_argument("--profile", default="", help="Profile name")
 
-    p = sub.add_parser("user-bot-update", help="PUT /api/user/bots/:id")
+    p = sub.add_parser("user-bot-update", help="PUT /api/openapi/v2/apps/:id")
     p.add_argument("--bot-id", type=int, required=True)
     p.add_argument("--nickname", required=True)
     p.add_argument("--avatar", default="")
     p.add_argument("--profile", default="", help="Profile name")
 
-    p = sub.add_parser("user-bot-enable", help="POST /api/user/bots/:id/enable")
+    p = sub.add_parser("user-bot-enable", help="POST /api/openapi/v2/apps/:id/enable")
     p.add_argument("--bot-id", type=int, required=True)
     p.add_argument("--profile", default="", help="Profile name")
 
-    p = sub.add_parser("user-bot-disable", help="POST /api/user/bots/:id/disable")
+    p = sub.add_parser("user-bot-disable", help="POST /api/openapi/v2/apps/:id/disable")
     p.add_argument("--bot-id", type=int, required=True)
     p.add_argument("--profile", default="", help="Profile name")
 
-    p = sub.add_parser("user-bot-delete", help="DELETE /api/user/bots/:id (soft-delete)")
+    p = sub.add_parser("user-bot-delete", help="DELETE /api/openapi/v2/apps/:id (soft-delete)")
     p.add_argument("--bot-id", type=int, required=True)
     p.add_argument("--profile", default="", help="Profile name")
 
-    p = sub.add_parser("user-bot-token-create", help="POST /api/user/bots/:id/tokens")
+    p = sub.add_parser("user-bot-token-create", help="POST /api/openapi/v2/apps/:id/tokens")
     p.add_argument("--bot-id", type=int, required=True)
     p.add_argument("--name", default="")
     p.add_argument("--expires-at", type=int, default=0, help="Unix milliseconds, 0=no expiry")
     p.add_argument("--actions", default="", help="Comma-separated action names (default: bot.message.send)")
     p.add_argument("--profile", default="", help="Profile name")
 
-    p = sub.add_parser("user-bot-token-list", help="GET /api/user/bots/:id/tokens")
+    p = sub.add_parser("user-bot-token-list", help="GET /api/openapi/v2/apps/:id/tokens")
     p.add_argument("--bot-id", type=int, required=True)
     p.add_argument("--profile", default="", help="Profile name")
 
-    p = sub.add_parser("user-bot-token-update", help="PUT /api/user/bots/:id/tokens/:token_id")
+    p = sub.add_parser("user-bot-token-update", help="PUT /api/openapi/v2/apps/:id/tokens/:token_id")
     p.add_argument("--bot-id", type=int, required=True)
     p.add_argument("--token-id", type=int, required=True)
     p.add_argument("--name", default="")
@@ -2580,29 +2624,29 @@ Examples:
     p.add_argument("--actions", default="", help="Comma-separated action names")
     p.add_argument("--profile", default="", help="Profile name")
 
-    p = sub.add_parser("user-bot-token-rotate", help="POST /api/user/bots/:id/tokens/:token_id/rotate")
+    p = sub.add_parser("user-bot-token-rotate", help="POST /api/openapi/v2/apps/:id/tokens/:token_id/rotate")
     p.add_argument("--bot-id", type=int, required=True)
     p.add_argument("--token-id", type=int, required=True)
     p.add_argument("--profile", default="", help="Profile name")
 
-    p = sub.add_parser("user-bot-token-revoke", help="DELETE /api/user/bots/:id/tokens/:token_id")
+    p = sub.add_parser("user-bot-token-revoke", help="DELETE /api/openapi/v2/apps/:id/tokens/:token_id")
     p.add_argument("--bot-id", type=int, required=True)
     p.add_argument("--token-id", type=int, required=True)
     p.add_argument("--profile", default="", help="Profile name")
 
-    p = sub.add_parser("user-bot-add-conv", help="POST /api/user/bots/:id/conversations/:conversation_id")
+    p = sub.add_parser("user-bot-add-conv", help="POST /api/openapi/v2/apps/:id/conversations/:conversation_id")
     p.add_argument("--bot-id", type=int, required=True)
     p.add_argument("--conversation-id", type=int, required=True)
     p.add_argument("--profile", default="", help="Profile name")
 
-    p = sub.add_parser("user-bot-direct-conv", help="POST /api/user/bots/:id/direct-conversation")
+    p = sub.add_parser("user-bot-direct-conv", help="POST /api/openapi/v2/apps/:id/direct-conversation")
     p.add_argument("--bot-id", type=int, required=True)
     p.add_argument("--profile", default="", help="Profile name")
 
-    p = sub.add_parser("bot-actions", help="GET /api/user/bot-actions")
+    p = sub.add_parser("bot-actions", help="GET /api/openapi/v2/apps")
     p.add_argument("--profile", default="", help="Profile name")
 
-    p = sub.add_parser("bot-events", help="GET /api/user/bot-events")
+    p = sub.add_parser("bot-events", help="GET /api/openapi/v2/apps")
     p.add_argument("--profile", default="", help="Profile name")
 
     # Attachments
@@ -2638,27 +2682,27 @@ Examples:
     p.add_argument("--user-id", type=int, required=True)
 
     # Bot extended
-    p = sub.add_parser("bot-history", help="GET /api/bot/v1/conversations/:id/history")
+    p = sub.add_parser("bot-history", help="GET /api/openapi/v2/conversations/:id/history")
     p.add_argument("--token", default="", help=bot_token_help)
     p.add_argument("--conversation-id", required=True)
     p.add_argument("--cursor-created-at", type=int)
     p.add_argument("--cursor-id", default="")
     p.add_argument("--limit", type=int, default=50)
 
-    p = sub.add_parser("bot-members", help="GET /api/bot/v1/conversations/:id/members")
+    p = sub.add_parser("bot-members", help="GET /api/openapi/v2/conversations/:id/members")
     p.add_argument("--token", default="", help=bot_token_help)
     p.add_argument("--conversation-id", required=True)
 
-    p = sub.add_parser("bot-mark-read", help="POST /api/bot/v1/conversations/:id/read-receipt")
+    p = sub.add_parser("bot-mark-read", help="POST /api/openapi/v2/conversations/:id/read-receipt")
     p.add_argument("--token", default="", help=bot_token_help)
     p.add_argument("--conversation-id", required=True)
     p.add_argument("--last-read-message-id", required=True)
 
-    p = sub.add_parser("bot-read-states", help="GET /api/bot/v1/conversations/:id/read-states")
+    p = sub.add_parser("bot-read-states", help="GET /api/openapi/v2/conversations/:id/read-states")
     p.add_argument("--token", default="", help=bot_token_help)
     p.add_argument("--conversation-id", required=True)
 
-    p = sub.add_parser("bot-download-attachment", help="GET /api/bot/v1/attachments/:id/download")
+    p = sub.add_parser("bot-download-attachment", help="GET /api/openapi/v2/attachments/:id/download")
     p.add_argument("--token", default="", help=bot_token_help)
     p.add_argument("--file-id", required=True)
 

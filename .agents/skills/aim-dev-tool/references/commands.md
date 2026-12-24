@@ -85,28 +85,33 @@ PYTHONIOENCODING=utf-8 python dev-tool/e2e/aim_test.py <command> [--args]
 | `interactive` | 进入 REPL 交互模式 |
 | `run-all` | 运行全流程集成测试（注册→登录→好友→会话→WS→注销） |
 
-### 用户侧 Bot 管理
+### OpenAPI 外部应用接入（service / bot）
+
+外部应用与 Bot 的 OpenAPI v2 由独立服务 `app/openapi/api` 提供（默认 `http://127.0.0.1:8890`，可用 `AIM_OPENAPI_HTTP` 覆盖）。旧 `/api/user/bots` 与 `/api/bot/v1` 已下线。
 
 | 命令 | 参数 | 鉴权 | 对应 API |
 |------|------|------|----------|
-| `user-bot-create` | `--nickname` [`--email`] [`--avatar`] | Bearer | `POST /api/user/bots` |
-| `user-bot-list` | — | Bearer | `GET /api/user/bots` |
-| `user-bot-get` | `--bot-id` | Bearer | `GET /api/user/bots/:id` |
-| `user-bot-update` | `--bot-id` `--nickname` [`--avatar`] | Bearer | `PUT /api/user/bots/:id` |
-| `user-bot-enable` | `--bot-id` | Bearer | `POST /api/user/bots/:id/enable` |
-| `user-bot-disable` | `--bot-id` | Bearer | `POST /api/user/bots/:id/disable` |
-| `user-bot-delete` | `--bot-id` | Bearer | `DELETE /api/user/bots/:id` (软删除) |
-| `user-bot-token-create` | `--bot-id` [`--name`] [`--expires-at`] [`--actions`] | Bearer | `POST /api/user/bots/:id/tokens` |
-| `user-bot-token-list` | `--bot-id` | Bearer | `GET /api/user/bots/:id/tokens` |
-| `user-bot-token-update` | `--bot-id` `--token-id` `--actions` [`--name`] [`--expires-at`] | Bearer | `PUT /api/user/bots/:id/tokens/:token_id` |
-| `user-bot-token-rotate` | `--bot-id` `--token-id` | Bearer | `POST /api/user/bots/:id/tokens/:token_id/rotate` |
-| `user-bot-token-revoke` | `--bot-id` `--token-id` | Bearer | `DELETE /api/user/bots/:id/tokens/:token_id` |
-| `user-bot-add-conv` | `--bot-id` `--conversation-id` | Bearer | `POST /api/user/bots/:id/conversations/:conversation_id` |
-| `user-bot-direct-conv` | `--bot-id` | Bearer | `POST /api/user/bots/:id/direct-conversation` |
-| `bot-actions` | — | Bearer | `GET /api/user/bot-actions` |
-| `bot-events` | — | Bearer | `GET /api/user/bot-events` |
+| `user-bot-create` / `create-app` | `--nickname` [`--avatar`] | Bearer JWT | `POST /api/openapi/v2/apps` |
+| `user-bot-list` / `list-apps` | — | Bearer JWT | `GET /api/openapi/v2/apps` |
+| `user-bot-token-create` | `--bot-id` [`--name`] [`--actions`] | Bearer JWT | `POST /api/openapi/v2/apps/:id/credentials` |
+| `user-bot-add-conv` | `--bot-id` `--conversation-id` | Bearer JWT | `POST /api/openapi/v2/apps/:id/installations` |
+| `bot-me` | `--token` | OpenAPI Credential | `GET /api/openapi/v2/me` |
+| `bot-send` | `--token` `--conversation-id` `--content` | OpenAPI Credential | `POST /api/openapi/v2/messages` |
+| `bot-history` / `bot-members` / `bot-mark-read` / `bot-read-states` | 见 `--help` | OpenAPI Credential | `/api/openapi/v2/conversations/*` |
+| `bot-webhook-get/set/delete` | 见 `--help` | OpenAPI Credential | `/api/openapi/v2/webhook` |
 
-注：`--actions` 接受逗号分隔的 action 名称（如 `bot.message.send,bot.conversation.list`），默认 `bot.message.send`。Token 创建/轮换返回的 `plaintext_token` 只在响应中出现一次。软删除 Bot 会禁用 Bot 并撤销所有 Token，不物理删除历史消息。
+OpenAPI 凭证明文前缀 `aim_oa_`，仅在签发/轮换时返回一次；请求头使用 `Authorization: OpenAPI <credential>`。`kind=service` 与 `kind=bot` 使用同一套 API、安装、ABAC 与事件链路。
+
+交互示例：
+
+```bash
+aim [default] [#1] ·> user-bot-token-create 9000000001 --name e2e --actions message.send,conversation.list
+⚠  Plaintext credential (shown once): aim_oa_...
+
+aim [default] [#1] ·> bot-me --token aim_oa_...
+aim [default] [#1] ·> bot-send --token aim_oa_... --conversation-id 6 --content hello
+aim [default] [#1] ·> bot-history --token aim_oa_... --conversation-id 6
+```
 
 ### --profile 参数
 

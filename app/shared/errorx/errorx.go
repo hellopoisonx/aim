@@ -26,25 +26,21 @@ const (
 	codeErrorMetadata = "aim.biz_code"
 )
 
-// Bot OpenAPI error codes. They follow the RPC range convention, so the HTTP
-// status comes from the leading digits: 40010 is a 400, 40110-40112 are 401s
-// and 40310 is a 403.
+// OpenAPI v2 error codes. The platform models external applications rather
+// than bots; bot-specific legacy codes above remain until v1 routes are removed.
 const (
-	// CodeBotTokenInvalid — `Authorization: Bot <token>` missing/malformed/unknown.
-	CodeBotTokenInvalid = 40110
-	// CodeBotTokenRevoked — token is revoked or expired.
-	CodeBotTokenRevoked = 40111
-	// CodeBotDisabled — owner user_info.status indicates the bot identity is disabled.
-	CodeBotDisabled = 40112
-	// CodeBotScopeDenied — token does not carry the required scope (e.g. messages:send).
-	CodeBotScopeDenied = 40310
-	// CodeBotWebhookInvalid — webhook URL or events list failed validation.
-	CodeBotWebhookInvalid = 40010
+	CodeOpenAPICredentialInvalid = 40120
+	CodeOpenAPICredentialRevoked = 40121
+	CodeOpenAPIAppDisabled       = 40122
+	CodeOpenAPIScopeDenied       = 40320
+	CodeOpenAPIWebhookInvalid    = 40020
+	CodeOpenAPIAppInvalid        = 40021
+	CodeOpenAPIStateConflict     = 40920
 )
 
 // Logic-service domain codes, kept in the shared catalog so the reserved
-// sub-blocks are visible from every service. The bot block above owns 40010,
-// 40110-40112 and 40310; conversation takes 40011, 40311-40312, 40315-40317,
+// sub-blocks are visible from every service. Conversation takes 40011,
+// 40311-40312, 40315-40317,
 // 40410 and 40910, friendship takes 40012, 40313-40314 and 40411, and the
 // tag/search codes keep their 4002x/4003x/4032x blocks in the logic service
 // package.

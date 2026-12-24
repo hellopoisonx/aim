@@ -174,36 +174,17 @@ func TestIntegrationMessageJSONBColumns(t *testing.T) {
 
 }
 
-func TestIntegrationBotWebhookTextArrayColumns(t *testing.T) {
-	store := openTestStore(t)
-	ctx := context.Background()
-	truncate(t, store, "user_info", "bot_tokens", "bot_token_permissions", "bot_actions", "bot_webhooks")
-
-	profile, err := store.CreateUserBotProfile(ctx, 900, "bot@example.com", "helper", "")
-	require.NoError(t, err)
-	require.EqualValues(t, 900, profile.ID)
-
-	hook, err := store.UpsertBotWebhook(ctx, 900, "https://example.com/hook", "secret", []string{"message.created"}, true)
-	require.NoError(t, err)
-	require.ElementsMatch(t, []string{"message.created"}, hook.Events)
-
-	hook, err = store.UpsertBotWebhook(ctx, 900, "https://example.com/hook2", "secret2", []string{"message.created", "bot.installed"}, false)
-	require.NoError(t, err)
-	require.Equal(t, "https://example.com/hook2", hook.Url)
-	require.ElementsMatch(t, []string{"message.created", "bot.installed"}, hook.Events)
-}
-
 func TestIntegrationDuplicateDetection(t *testing.T) {
 	store := openTestStore(t)
 	ctx := context.Background()
 	truncate(t, store, "user_info")
 
-	_, err := store.CreateUserBotProfile(ctx, 901, "dup@example.com", "dup", "")
+	_, err := store.CreateExternalUserProfile(ctx, 901, "dup@example.com", "dup", "")
 	require.NoError(t, err)
 
 	// TranslateError maps the unique violation onto gorm.ErrDuplicatedKey so
 	// callers can use errors.Is instead of matching driver messages.
-	_, err = store.CreateUserBotProfile(ctx, 902, "dup@example.com", "dup2", "")
+	_, err = store.CreateExternalUserProfile(ctx, 902, "dup@example.com", "dup2", "")
 	require.ErrorIs(t, err, ErrDuplicateKey)
 }
 

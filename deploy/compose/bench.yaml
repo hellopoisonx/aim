@@ -10,3 +10,7 @@ services:
     volumes:
       - ../config/bench/logic.yaml:/app/etc/logic.yaml:ro
       - logic_log:/app/log
+
+  aim-openapi:
+    volumes:
+      - ../config/bench/openapi.yaml:/app/etc/openapi.yaml:ro

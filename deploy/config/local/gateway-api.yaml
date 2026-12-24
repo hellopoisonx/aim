@@ -112,10 +112,6 @@ GatewayRpc:
 RateLimitQuota:
   WindowSeconds: 60
   MaxRequests: 100
-# Per-TokenID sliding-window rate limit applied to /api/bot/v1/messages.
-BotRateLimitQuota:
-  WindowSeconds: 60
-  MaxRequests: 100
 
 # Cross-origin resource sharing for the REST server.
 # Enabled = false by default; set to true for local dev with browser clients.

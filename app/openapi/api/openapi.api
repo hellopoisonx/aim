@@ -1,0 +1,488 @@
+syntax = "v1"
+
+info (
+	title:   "AIM OpenAPI v2"
+	version: "2.0.0"
+	desc:    "AIM external application integration platform. Applications can be generic services or bots."
+)
+
+// ===== Shared models =====
+type OpenAPIApp {
+	AppId        string `json:"app_id"`
+	ShadowUserId string `json:"shadow_user_id"`
+	OwnerUserId  string `json:"owner_user_id"`
+	Kind         string `json:"kind"` // service | bot
+	Name         string `json:"name"`
+	Nickname     string `json:"nickname"`
+	Avatar       string `json:"avatar"`
+	Description  string `json:"description"`
+	Status       string `json:"status"` // provisioning | active | disabled | deleting | deleted
+	CreatedAt    int64  `json:"created_at"`
+	UpdatedAt    int64  `json:"updated_at"`
+}
+
+type CreateAppRequest {
+	Kind        string `json:"kind,default=service"`
+	Name        string `json:"name" validate:"required,max=128"`
+	Nickname    string `json:"nickname,optional,max=128"`
+	Avatar      string `json:"avatar,optional,max=255"`
+	Description string `json:"description,optional,max=512"`
+}
+
+type CreateAppResponse {
+	App OpenAPIApp `json:"app"`
+}
+
+type ListAppsResponse {
+	Apps []OpenAPIApp `json:"apps"`
+}
+
+type GetAppRequest {
+	Id string `path:"id" validate:"required"`
+}
+
+type GetAppResponse {
+	App OpenAPIApp `json:"app"`
+}
+
+type UpdateAppRequest {
+	Id          string `path:"id" validate:"required"`
+	Name        string `json:"name" validate:"required,max=128"`
+	Nickname    string `json:"nickname,optional,max=128"`
+	Avatar      string `json:"avatar,optional,max=255"`
+	Description string `json:"description,optional,max=512"`
+}
+
+type UpdateAppResponse {
+	App OpenAPIApp `json:"app"`
+}
+
+type AppActionRequest {
+	Id string `path:"id" validate:"required"`
+}
+
+type AppActionResponse {
+	App OpenAPIApp `json:"app"`
+}
+
+type DeleteAppResponse {
+	Deleted bool `json:"deleted"`
+}
+
+type OpenAPICredential {
+	CredentialId string   `json:"credential_id"`
+	AppId        string   `json:"app_id"`
+	Name         string   `json:"name"`
+	Scopes       []string `json:"scopes"`
+	Status       string   `json:"status"` // active | revoked
+	ExpiresAt    int64    `json:"expires_at,omitempty"`
+	RevokedAt    int64    `json:"revoked_at,omitempty"`
+	CreatedAt    int64    `json:"created_at"`
+}
+
+type CreateCredentialRequest {
+	Id        string   `path:"id" validate:"required"`
+	Name      string   `json:"name,optional,max=128"`
+	Scopes    []string `json:"scopes,optional"`
+	ExpiresAt int64    `json:"expires_at,optional"`
+}
+
+type CreateCredentialResponse {
+	Credential      OpenAPICredential `json:"credential"`
+	PlaintextSecret string            `json:"plaintext_secret"`
+}
+
+type ListCredentialsRequest {
+	Id string `path:"id" validate:"required"`
+}
+
+type ListCredentialsResponse {
+	Credentials []OpenAPICredential `json:"credentials"`
+}
+
+type CredentialActionRequest {
+	Id           string `path:"id" validate:"required"`
+	CredentialId string `path:"credential_id" validate:"required"`
+}
+
+type RotateCredentialResponse {
+	Credential      OpenAPICredential `json:"credential"`
+	PlaintextSecret string            `json:"plaintext_secret"`
+}
+
+type RevokeCredentialResponse {
+	Revoked bool `json:"revoked"`
+}
+
+type OpenAPIInstallation {
+	AppId          string `json:"app_id"`
+	ConversationId string `json:"conversation_id"`
+	InstallerId    string `json:"installer_id"`
+	Status         string `json:"status"` // pending | active | revoking | revoked | error
+	InstalledAt    int64  `json:"installed_at"`
+	RevokedAt      int64  `json:"revoked_at,omitempty"`
+	LastError      string `json:"last_error,omitempty"`
+}
+
+type InstallAppRequest {
+	Id             string `path:"id" validate:"required"`
+	ConversationId string `json:"conversation_id" validate:"required"`
+}
+
+type InstallAppResponse {
+	Installation OpenAPIInstallation `json:"installation"`
+}
+
+type ListInstallationsRequest {
+	Id string `path:"id" validate:"required"`
+}
+
+type ListInstallationsResponse {
+	Installations []OpenAPIInstallation `json:"installations"`
+}
+
+type UninstallAppRequest {
+	Id             string `path:"id" validate:"required"`
+	ConversationId string `path:"conversation_id" validate:"required"`
+}
+
+type UninstallAppResponse {
+	Uninstalled bool `json:"uninstalled"`
+}
+
+type CreateDirectConversationRequest {
+	Id string `path:"id" validate:"required"`
+}
+
+type CreateDirectConversationResponse {
+	Conversation OpenAPIConversation `json:"conversation"`
+}
+
+type PolicyCondition {
+	Attribute string `json:"attribute" validate:"required"`
+	Operator  string `json:"operator" validate:"required"`
+	Value     string `json:"value" validate:"required"`
+}
+
+type PolicyRule {
+	Subject    string            `json:"subject,optional"`
+	Resource   string            `json:"resource" validate:"required"`
+	Action     string            `json:"action" validate:"required"`
+	Effect     string            `json:"effect" validate:"required"` // allow | deny
+	Priority   int32             `json:"priority,optional"`
+	Conditions []PolicyCondition `json:"conditions,optional"`
+}
+
+type GetPoliciesRequest {
+	Id string `path:"id" validate:"required"`
+}
+
+type GetPoliciesResponse {
+	AppId string       `json:"app_id"`
+	Rules []PolicyRule `json:"rules"`
+}
+
+type SetPoliciesRequest {
+	Id    string       `path:"id" validate:"required"`
+	Rules []PolicyRule `json:"rules"`
+}
+
+type SetPoliciesResponse {
+	AppId string       `json:"app_id"`
+	Rules []PolicyRule `json:"rules"`
+}
+
+type OpenAPIWebhookConfig {
+	Url       string   `json:"url"`
+	Events    []string `json:"events"`
+	Enabled   bool     `json:"enabled"`
+	UpdatedAt int64    `json:"updated_at"`
+}
+
+type GetWebhookResponse {
+	Configured bool                 `json:"configured"`
+	Webhook    OpenAPIWebhookConfig `json:"webhook"`
+}
+
+type SetWebhookRequest {
+	Url          string   `json:"url" validate:"required,url"`
+	Events       []string `json:"events,optional"`
+	Enabled      *bool    `json:"enabled,optional"`
+	Secret       string   `json:"secret,optional"`
+	RotateSecret bool     `json:"rotate_secret,optional"`
+}
+
+type SetWebhookResponse {
+	Webhook         OpenAPIWebhookConfig `json:"webhook"`
+	PlaintextSecret string               `json:"plaintext_secret,omitempty"`
+}
+
+type DeleteWebhookResponse {
+	Deleted bool `json:"deleted"`
+}
+
+// ===== Runtime models =====
+type OpenAPIMe {
+	AppId        string   `json:"app_id"`
+	ShadowUserId string   `json:"shadow_user_id"`
+	Kind         string   `json:"kind"`
+	Name         string   `json:"name"`
+	Nickname     string   `json:"nickname"`
+	Avatar       string   `json:"avatar"`
+	Status       string   `json:"status"`
+	Scopes       []string `json:"scopes"`
+}
+
+type OpenAPIMeResponse {
+	App OpenAPIMe `json:"app"`
+}
+
+type OpenAPIConversation {
+	ConversationId   string `json:"conversation_id"`
+	ConversationType string `json:"conversation_type"`
+	Name             string `json:"name"`
+	Avatar           string `json:"avatar"`
+	CreatedAt        int64  `json:"created_at"`
+}
+
+type ListConversationsResponse {
+	Conversations []OpenAPIConversation `json:"conversations"`
+}
+
+type SendMessageRequest {
+	ConversationId string   `json:"conversation_id" validate:"required"`
+	MessageType    string   `json:"message_type" validate:"required,max=32"`
+	Content        string   `json:"content" validate:"required"`
+	ClientMsgId    string   `json:"client_msg_id" validate:"required"`
+	Mentions       []string `json:"mentions,optional"`
+}
+
+type SendMessageResponse {
+	MessageId   string `json:"message_id"`
+	ClientMsgId string `json:"client_msg_id"`
+	AcceptedAt  int64  `json:"accepted_at"`
+}
+
+type GetConversationHistoryRequest {
+	Id              string `path:"id" validate:"required"`
+	CursorCreatedAt int64  `form:"cursor_created_at,optional"`
+	CursorId        string `form:"cursor_id,optional"`
+	Limit           int32  `form:"limit,default=50,optional"`
+}
+
+type SenderInfo {
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
+type MessageReadDetail {
+	UserId            string `json:"user_id"`
+	IsRead            bool   `json:"is_read"`
+	LastReadMessageId string `json:"last_read_message_id"`
+	UpdatedAt         int64  `json:"updated_at"`
+	Email             string `json:"email"`
+	Avatar            string `json:"avatar"`
+	Name              string `json:"name"`
+}
+
+type MessageItem {
+	Id             string              `json:"id"`
+	ConversationId string              `json:"conversation_id"`
+	SenderId       string              `json:"sender_id"`
+	SenderInfo     SenderInfo          `json:"sender_info"`
+	MessageType    string              `json:"message_type"`
+	Content        string              `json:"content"`
+	ClientMsgId    string              `json:"client_msg_id"`
+	CreatedAt      int64               `json:"created_at"`
+	IsSystem       bool                `json:"is_system,optional"`
+	Mentions       []string            `json:"mentions,optional"`
+	ReadDetails    []MessageReadDetail `json:"read_details"`
+}
+
+type ReadState {
+	UserId            string `json:"user_id"`
+	LastReadMessageId string `json:"last_read_message_id"`
+	UpdatedAt         int64  `json:"updated_at"`
+	Email             string `json:"email,optional"`
+	Avatar            string `json:"avatar,optional"`
+	Name              string `json:"name,optional"`
+}
+
+type GetConversationHistoryResponse {
+	Messages            []MessageItem `json:"messages"`
+	NextCursorCreatedAt int64         `json:"next_cursor_created_at"`
+	NextCursorId        string        `json:"next_cursor_id"`
+	HasMore             bool          `json:"has_more"`
+	ReadStates          []ReadState   `json:"read_states"`
+}
+
+type GetConversationMembersRequest {
+	Id string `path:"id" validate:"required"`
+}
+
+type MemberDetail {
+	UserId   string `json:"user_id"`
+	Email    string `json:"email"`
+	Avatar   string `json:"avatar"`
+	Role     string `json:"role"`
+	JoinedAt int64  `json:"joined_at"`
+	Name     string `json:"name"`
+}
+
+type GetConversationMembersResponse {
+	Members []MemberDetail `json:"members"`
+}
+
+type MarkReadRequest {
+	Id                string `path:"id" validate:"required"`
+	LastReadMessageId string `json:"last_read_message_id" validate:"required"`
+}
+
+type MarkReadResponse {
+	ReadState ReadState `json:"read_state"`
+}
+
+type ListReadStatesRequest {
+	Id string `path:"id" validate:"required"`
+}
+
+type ListReadStatesResponse {
+	ReadStates []ReadState `json:"read_states"`
+}
+
+type DownloadAttachmentRequest {
+	Id string `path:"id" validate:"required"`
+}
+
+type DownloadAttachmentResponse {
+	Url       string            `json:"url"`
+	Headers   map[string]string `json:"headers,optional"`
+	ExpiresAt int64             `json:"expires_at"`
+}
+
+// ===== Application management API =====
+@server (
+	middleware: UserAuth,UserRateLimit
+	prefix:     /api/openapi/v2
+	group:      apps
+)
+service openapi-api {
+	@handler CreateApp
+	post /apps (CreateAppRequest) returns (CreateAppResponse)
+
+	@handler ListApps
+	get /apps returns (ListAppsResponse)
+
+	@handler GetApp
+	get /apps/:id (GetAppRequest) returns (GetAppResponse)
+
+	@handler UpdateApp
+	put /apps/:id (UpdateAppRequest) returns (UpdateAppResponse)
+
+	@handler EnableApp
+	post /apps/:id/enable (AppActionRequest) returns (AppActionResponse)
+
+	@handler DisableApp
+	post /apps/:id/disable (AppActionRequest) returns (AppActionResponse)
+
+	@handler DeleteApp
+	delete /apps/:id (AppActionRequest) returns (DeleteAppResponse)
+
+	@handler CreateCredential
+	post /apps/:id/credentials (CreateCredentialRequest) returns (CreateCredentialResponse)
+
+	@handler ListCredentials
+	get /apps/:id/credentials (ListCredentialsRequest) returns (ListCredentialsResponse)
+
+	@handler RotateCredential
+	post /apps/:id/credentials/:credential_id/rotate (CredentialActionRequest) returns (RotateCredentialResponse)
+
+	@handler RevokeCredential
+	delete /apps/:id/credentials/:credential_id (CredentialActionRequest) returns (RevokeCredentialResponse)
+
+	@handler InstallApp
+	post /apps/:id/installations (InstallAppRequest) returns (InstallAppResponse)
+
+	@handler ListInstallations
+	get /apps/:id/installations (ListInstallationsRequest) returns (ListInstallationsResponse)
+
+	@handler UninstallApp
+	delete /apps/:id/installations/:conversation_id (UninstallAppRequest) returns (UninstallAppResponse)
+
+	@handler CreateDirectConversation
+	post /apps/:id/direct-conversation (CreateDirectConversationRequest) returns (CreateDirectConversationResponse)
+
+	@handler GetPolicies
+	get /apps/:id/policies (GetPoliciesRequest) returns (GetPoliciesResponse)
+
+	@handler SetPolicies
+	put /apps/:id/policies (SetPoliciesRequest) returns (SetPoliciesResponse)
+
+	@handler GetManagementWebhook
+	get /apps/:id/webhook (GetAppRequest) returns (GetWebhookResponse)
+
+	@handler SetManagementWebhook
+	put /apps/:id/webhook (SetAppWebhookRequest) returns (SetWebhookResponse)
+
+	@handler DeleteManagementWebhook
+	delete /apps/:id/webhook (GetAppRequest) returns (DeleteWebhookResponse)
+}
+
+type SetAppWebhookRequest {
+	Id           string   `path:"id" validate:"required"`
+	Url          string   `json:"url" validate:"required,url"`
+	Events       []string `json:"events,optional"`
+	Enabled      *bool    `json:"enabled,optional"`
+	Secret       string   `json:"secret,optional"`
+	RotateSecret bool     `json:"rotate_secret,optional"`
+}
+
+// ===== Runtime read API =====
+@server (
+	middleware: OpenAPIAuth
+	prefix:     /api/openapi/v2
+	group:      runtime
+)
+service openapi-api {
+	@handler GetMe
+	get /me returns (OpenAPIMeResponse)
+
+	@handler ListConversations
+	get /conversations returns (ListConversationsResponse)
+
+	@handler GetConversationHistory
+	get /conversations/:id/history (GetConversationHistoryRequest) returns (GetConversationHistoryResponse)
+
+	@handler GetConversationMembers
+	get /conversations/:id/members (GetConversationMembersRequest) returns (GetConversationMembersResponse)
+
+	@handler ListReadStates
+	get /conversations/:id/read-states (ListReadStatesRequest) returns (ListReadStatesResponse)
+
+	@handler DownloadAttachment
+	get /attachments/:id/download (DownloadAttachmentRequest) returns (DownloadAttachmentResponse)
+
+	@handler GetRuntimeWebhook
+	get /webhook returns (GetWebhookResponse)
+}
+
+// ===== Runtime write API =====
+@server (
+	middleware: OpenAPIAuth,OpenAPIRateLimit
+	prefix:     /api/openapi/v2
+	group:      runtime
+)
+service openapi-api {
+	@handler SendMessage
+	post /messages (SendMessageRequest) returns (SendMessageResponse)
+
+	@handler MarkRead
+	post /conversations/:id/read-receipt (MarkReadRequest) returns (MarkReadResponse)
+
+	@handler SetRuntimeWebhook
+	put /webhook (SetWebhookRequest) returns (SetWebhookResponse)
+
+	@handler DeleteRuntimeWebhook
+	delete /webhook returns (DeleteWebhookResponse)
+}
+

@@ -1,0 +1,64 @@
+Name: openapi-api
+Host: 0.0.0.0
+Port: 8890
+Prometheus:
+  Host: 0.0.0.0
+  Port: 9199
+  Path: /metrics
+Telemetry:
+  Name: openapi-api
+  Endpoint: tempo:4318
+  Sampler: 1.0
+  Batcher: otlphttp
+  OtlpHttpPath: /v1/traces
+Postgres:
+  DataSource: postgres://user:password@postgres:5432/aim_openapi?sslmode=disable
+Redis:
+  Addr: redis:6379
+  Password: ""
+  DB: 0
+Auth:
+  AccessSecret: aim-dev-access-secret
+LogicRpc:
+  Etcd:
+    Hosts:
+      - etcd:2379
+    Key: logic.rpc
+  Timeout: 5000
+AttachmentRpc:
+  Etcd:
+    Hosts:
+      - etcd:2379
+    Key: attachment.rpc
+MachineID: 7
+MessageTransferConsumerConf:
+  Name: openapi-message-transfer-consumer
+  Endpoint: rocketmq-proxy:8081
+  Group: aim-openapi-message-transfer
+  Topic: aim-message-transfer
+  Concurrency: 1
+ConversationEventsConsumerConf:
+  Name: openapi-conversation-events-consumer
+  Endpoint: rocketmq-proxy:8081
+  Group: aim-openapi-conversation-events
+  Topic: aim-conversation-events
+  Concurrency: 1
+Webhook:
+  Disabled: false
+  PollIntervalMs: 1000
+  BatchSize: 20
+  LockSeconds: 30
+  TimeoutMs: 5000
+  MaxAttempts: 8
+  BaseBackoffMs: 1000
+  MaxBackoffMs: 300000
+Reconcile:
+  Enabled: true
+  IntervalSeconds: 30
+  BatchSize: 100
+UserRateLimitQuota:
+  WindowSeconds: 60
+  MaxRequests: 1000
+OpenAPIRateLimitQuota:
+  WindowSeconds: 60
+  MaxRequests: 1000

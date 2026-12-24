@@ -19,9 +19,6 @@ import (
 //
 // A nil store is treated as "rate limiting disabled" so callers can register
 // the middleware unconditionally and switch it on via configuration.
-//
-// This is the human-traffic counterpart to BotRateLimitMiddleware; the two are
-// kept disjoint at the Redis level by distinct KeyPrefix values.
 type UserRateLimitMiddleware struct {
 	store *quota.QuotaStore
 }

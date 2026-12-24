@@ -18,7 +18,7 @@ func TestRegisterLogicServersIncludesSearchProjectionService(t *testing.T) {
 		"logic.ConversationService",
 		"logic.FriendshipService",
 		"logic.SearchProjectionService",
-		"logic.BotService",
+		"logic.OpenAPIBridgeService",
 		"logic.MessageService",
 	} {
 		if _, ok := services[name]; !ok {

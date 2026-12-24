@@ -148,7 +148,6 @@ func TestKeyBuildersSharePrefixAndArgumentNaming(t *testing.T) {
 	require.Equal(t, "user:7", UserKey(7))
 	require.Equal(t, "user:type:7", UserTypeKey(7))
 	require.Equal(t, "user:email:a@b.c", UserEmailKey(" A@B.C "))
-	require.Equal(t, "bot:token:hash", BotTokenKey("hash"))
 	require.Equal(t, "presence:7", PresenceKey(7))
 	require.Equal(t, "ws:replay:7:desktop", WsReplayKey(7, "desktop"))
 	require.Equal(t, "search:results:7:abc", SearchResultsKey(7, "abc"))

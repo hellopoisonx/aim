@@ -55,7 +55,6 @@ func (h *WsHandler) handleSendMessage(ctx context.Context, conn *websocket.Conn,
 	// A single bucket is intentional: the WS write-message path is the only
 	// opcode currently throttled (typing/read_receipt/heartbeat/ack are
 	// connection-local and intentionally unlimited). Bot traffic is routed
-	// through ServiceContext.BotRateLimitQuota on the REST side only.
 	if h.srv.RateLimitQuota != nil {
 		allowed, _, err := h.srv.RateLimitQuota.AllowPair(ctx, identity.DeviceID, strconv.FormatInt(identity.UserID, 10))
 		if err != nil {

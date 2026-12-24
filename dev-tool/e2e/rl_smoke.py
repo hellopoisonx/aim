@@ -5,7 +5,7 @@
 
   T1 rest    — REST 限流（Auth, RateLimit 中间件）
   T2 ws      — WS SEND_MESSAGE 限流（与 REST 共享用户配额桶）
-  T3 bot     — Bot 写消息限流（BotAuth, BotRateLimit 独立桶）
+  T3 openapi — OpenAPI 凭证写消息限流（独立凭证桶）
   T4 share   — WS 用尽 quota 后 REST 紧接全 429（共享桶强证）
   T5 opcode  — WS 桶耗尽后 TYPING/HEARTBEAT/READ_RECEIPT/ACK 不受限
 
@@ -297,52 +297,53 @@ def main() -> int:
                     )
                     ws.disconnect()
 
-            # ── T3: Bot 写消息限流（独立桶）────────────────────────────
+            # ── T3: OpenAPI 凭证写消息限流（独立桶）──────────────────
             if want("t3"):
-                with ctx.case("T3 Bot 写消息限流（BotAuth, BotRateLimit 独立桶）") as case:
+                with ctx.case("T3 OpenAPI 写消息限流（独立凭证桶）") as case:
                     data = env["t3"]
-                    alice_http = data["alice_http"]
-                    bot = _ok(
-                        case,
-                        alice_http.post(
-                            "/api/user/bots",
-                            json={
-                                "email": f"rl_bot_{suffix}@aim.dev",
-                                "nickname": f"rl-bot-{suffix}",
-                            },
-                        ),
-                        "创建限流测试 Bot",
+                    mgmt = ctx.http(
+                        base_url=config.openapi_url,
+                        token=data["alice"],
+                        name="rl-openapi-mgmt",
                     )
-                    bot_id = int(bot["bot"]["bot_user_id"])
-                    token_resp = _ok(
+                    app = _ok(
                         case,
-                        alice_http.post(
-                            f"/api/user/bots/{bot_id}/tokens",
-                            json={"name": "rl", "actions": ["bot.message.send"]},
+                        mgmt.post(
+                            "/api/openapi/v2/apps",
+                            json={"kind": "service", "name": f"rl-service-{suffix}"},
                         ),
-                        "创建 Bot Token",
+                        "创建限流测试应用",
                     )
-                    bot_token = str(token_resp.get("plaintext_token") or "")
-                    case.truthy(bot_token, "Bot Token 明文应返回")
+                    app_id = str(app["app"]["app_id"])
+                    cred = _ok(
+                        case,
+                        mgmt.post(
+                            f"/api/openapi/v2/apps/{app_id}/credentials",
+                            json={"name": "rl", "scopes": ["message.send"]},
+                        ),
+                        "创建 OpenAPI 凭证",
+                    )
+                    credential = str(cred.get("plaintext_secret") or "")
+                    case.truthy(credential.startswith("aim_oa_"), "OpenAPI 凭证明文应返回")
                     conv = _ok(
                         case,
-                        alice_http.post(
-                            f"/api/user/bots/{bot_id}/direct-conversation"
-                        ),
-                        "创建 Bot 单聊",
+                        mgmt.post(f"/api/openapi/v2/apps/{app_id}/direct-conversation"),
+                        "创建 OpenAPI 单聊",
                     )
-                    conv_id = int(conv["conversation_id"])
-                    bot_http = ctx.http(
-                        headers={"Authorization": f"Bot {bot_token}"}, name="rl-bot"
+                    conv_id = str(conv["conversation"]["conversation_id"])
+                    openapi_http = ctx.http(
+                        base_url=config.openapi_url,
+                        headers={"Authorization": f"OpenAPI {credential}"},
+                        name="rl-openapi",
                     )
                     codes = {}
                     for _ in range(burst):
-                        resp = bot_http.post(
-                            "/api/bot/v1/messages",
+                        resp = openapi_http.post(
+                            "/api/openapi/v2/messages",
                             json={
-                                "conversation_id": str(conv_id),
+                                "conversation_id": conv_id,
                                 "message_type": "text",
-                                "content": "rl bot test",
+                                "content": "rl openapi test",
                                 "client_msg_id": str(uuid.uuid4()),
                             },
                         )
@@ -351,7 +352,7 @@ def main() -> int:
                     rate_limited = int(codes.get(42900, 0))
                     case.check(
                         rate_limited >= 20,
-                        message="Bot 独立桶应在 100 次后触发限流",
+                        message="OpenAPI 独立凭证桶应在 100 次后触发限流",
                         expected=">= 20",
                         actual=rate_limited,
                         evidence={"code_distribution": codes},

@@ -112,7 +112,3 @@ GatewayRpc:
 RateLimitQuota:
   WindowSeconds: 60
   MaxRequests: 100
-# Per-TokenID sliding-window rate limit applied to /api/bot/v1/messages.
-BotRateLimitQuota:
-  WindowSeconds: 60
-  MaxRequests: 100

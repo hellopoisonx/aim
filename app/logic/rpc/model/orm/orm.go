@@ -91,68 +91,6 @@ type ConversationReadState struct {
 
 func (ConversationReadState) TableName() string { return "conversation_read_states" }
 
-// BotToken maps table bot_tokens (007). Action permissions live in
-// bot_token_permissions (009).
-type BotToken struct {
-	ID        int64      `gorm:"column:id;primaryKey" json:"id"`
-	BotUserID int64      `gorm:"column:bot_user_id;not null;index:idx_bot_tokens_bot_user_id" json:"bot_user_id"`
-	TokenHash string     `gorm:"column:token_hash;size:128;not null;uniqueIndex" json:"token_hash"`
-	Name      string     `gorm:"column:name;size:64;not null;default:''" json:"name"`
-	ExpiresAt *time.Time `gorm:"column:expires_at" json:"expires_at"`
-	RevokedAt *time.Time `gorm:"column:revoked_at" json:"revoked_at"`
-	CreatedAt time.Time  `gorm:"column:created_at;not null" json:"created_at"`
-}
-
-func (BotToken) TableName() string { return "bot_tokens" }
-
-// BotWebhook maps table bot_webhooks (008).
-type BotWebhook struct {
-	BotUserID  int64             `gorm:"column:bot_user_id;primaryKey" json:"bot_user_id"`
-	Url        string            `gorm:"column:url;size:512;not null" json:"url"`
-	SecretHash string            `gorm:"column:secret_hash;size:128;not null" json:"secret_hash"`
-	Events     pgtypes.TextArray `gorm:"column:events;type:text[];not null" json:"events"`
-	// Enabled is always written explicitly; false must be persisted rather than
-	// falling back to the DDL default.
-	Enabled   bool      `gorm:"column:enabled;not null" json:"enabled"`
-	CreatedAt time.Time `gorm:"column:created_at;not null" json:"created_at"`
-	UpdatedAt time.Time `gorm:"column:updated_at;not null" json:"updated_at"`
-}
-
-func (BotWebhook) TableName() string { return "bot_webhooks" }
-
-// BotAction maps table bot_actions (009).
-type BotAction struct {
-	ID          int64     `gorm:"column:id;primaryKey" json:"id"`
-	Action      string    `gorm:"column:action;size:128;not null;uniqueIndex" json:"action"`
-	Description string    `gorm:"column:description;not null;default:''" json:"description"`
-	Enabled     bool      `gorm:"column:enabled;not null;default:true" json:"enabled"`
-	CreatedAt   time.Time `gorm:"column:created_at;not null" json:"created_at"`
-	UpdatedAt   time.Time `gorm:"column:updated_at;not null" json:"updated_at"`
-}
-
-func (BotAction) TableName() string { return "bot_actions" }
-
-// BotTokenPermission maps table bot_token_permissions (009).
-type BotTokenPermission struct {
-	TokenID   int64     `gorm:"column:token_id;primaryKey" json:"token_id"`
-	ActionID  int64     `gorm:"column:action_id;primaryKey" json:"action_id"`
-	CreatedAt time.Time `gorm:"column:created_at;not null" json:"created_at"`
-}
-
-func (BotTokenPermission) TableName() string { return "bot_token_permissions" }
-
-// BotEventAction maps table bot_event_actions (009).
-type BotEventAction struct {
-	Event       string    `gorm:"column:event;size:128;primaryKey" json:"event"`
-	ActionID    int64     `gorm:"column:action_id;not null" json:"action_id"`
-	Description string    `gorm:"column:description;not null;default:''" json:"description"`
-	Enabled     bool      `gorm:"column:enabled;not null;default:true" json:"enabled"`
-	CreatedAt   time.Time `gorm:"column:created_at;not null" json:"created_at"`
-	UpdatedAt   time.Time `gorm:"column:updated_at;not null" json:"updated_at"`
-}
-
-func (BotEventAction) TableName() string { return "bot_event_actions" }
-
 // FriendTag maps table friend_tags (012).
 type FriendTag struct {
 	ID        int64     `gorm:"column:id;primaryKey" json:"id"`
@@ -173,19 +111,6 @@ type FriendTagAssignment struct {
 }
 
 func (FriendTagAssignment) TableName() string { return "friend_tag_assignments" }
-
-// UserBot maps table user_bots (013). deleted_at is a plain nullable column,
-// intentionally NOT gorm.DeletedAt: soft-delete query semantics are deferred
-// to the repository migration phase.
-type UserBot struct {
-	BotUserID   int64      `gorm:"column:bot_user_id;primaryKey" json:"bot_user_id"`
-	OwnerUserID int64      `gorm:"column:owner_user_id;not null" json:"owner_user_id"`
-	DeletedAt   *time.Time `gorm:"column:deleted_at" json:"deleted_at"`
-	CreatedAt   time.Time  `gorm:"column:created_at;not null" json:"created_at"`
-	UpdatedAt   time.Time  `gorm:"column:updated_at;not null" json:"updated_at"`
-}
-
-func (UserBot) TableName() string { return "user_bots" }
 
 // CasbinRule maps table casbin_rule (016).
 type CasbinRule struct {
