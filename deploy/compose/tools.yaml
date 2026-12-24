@@ -5,7 +5,7 @@ services:
     profiles:
       - tools
     ports:
-      - "127.0.0.1:8000:8080"
+      - "127.0.0.1:8000:8082"
     environment:
       JAVA_OPTS: "-Drocketmq.namesrv.addr=rocketmq-namesrv:9876 -Dcom.rocketmq.sendMessageWithVIPChannel=false"
     depends_on:
