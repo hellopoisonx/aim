@@ -66,7 +66,7 @@ ALTER TABLE conversation_members ADD COLUMN IF NOT EXISTS role VARCHAR(16) NOT N
 | conversations | `creator_id` | BIGINT | `0` | 创建者/群主 |
 | conversation_members | `role` | VARCHAR(16) | `'member'` | 取值：owner / admin / member |
 
-Docker Compose 的 `logic-migrate` 调用 `deploy/scripts/migrate-postgres.sh`，会按 `migrations/*.sql` 字典序执行所有迁移；RocketMQ topic 由 `deploy/scripts/init-rocketmq-topics.sh` 统一创建，包含 `aim-conversation-events`。
+Docker Compose 的 `logic-migrate` 调用 `deploy/scripts/migrate-postgres.sh`，会按 `migrations/*.sql` 字典序执行所有迁移；RocketMQ topic 由 `app/shared/rocketmq/cmd/rocketmq-init` 统一创建，包含 `aim-conversation-events`。
 
 ## DAO 规则
 

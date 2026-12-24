@@ -23,7 +23,6 @@ deploy/
 │   └── prod.example.env
 ├── scripts/
 │   ├── migrate-postgres.sh
-│   ├── init-rocketmq-topics.sh
 │   └── init-seaweed-bucket.sh
 ├── grafana/  loki/  prometheus/  promtail/  tempo/   # 可观测性组件配置
 ```
@@ -153,7 +152,7 @@ deploy/deploy.sh rollback    # 回滚到上一次 deploy 前的 /etc/aim 快照�
 ## 初始化与迁移
 
 - auth / logic / attachment / search / rtc 的 PostgreSQL 迁移由 `deploy/scripts/migrate-postgres.sh` 执行，按 `NNN_*.sql` 字典序自动执行目录内所有 SQL，避免在 Compose command 中硬编码迁移文件列表。
-- RocketMQ topic 与消费/生产 group 由 `deploy/scripts/init-rocketmq-topics.sh` 创建（`rocketmq-init` 容器在 broker healthy 后执行），`updateTopic`/`updateSubGroup` 可重复执行；broker 关闭 auto-create，topic 必须预创建才能发送。
+- RocketMQ topic 与消费/生产 group 由 `app/shared/rocketmq/cmd/rocketmq-init` 创建（`rocketmq-init` 容器在 broker healthy 后执行），可重复执行；broker 关闭 auto-create，topic 必须预创建才能发送。
 - SeaweedFS bucket 由 `deploy/scripts/init-seaweed-bucket.sh` 创建。
 
 `app/*/etc/*.yaml` 仍保留为本地 `go run` / 单服务调试默认配置；Docker Compose 部署统一挂载 `deploy/config/<env>/*.yaml`。

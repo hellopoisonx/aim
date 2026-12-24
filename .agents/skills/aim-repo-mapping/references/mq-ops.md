@@ -25,15 +25,9 @@ broker 只接受 `^[%|a-zA-Z0-9_-]+$` 的 topic 名，**不能包含点号**。�
 | `aim-attachment-uploaded` | TRANSACTION | 附件上传完成 |
 | `aim-presence-events` / `aim-typing-events` / `aim-friend-application-events` / `aim-attachment-parsed` | NORMAL | 瞬时/独立通知 |
 
-### 初始化脚本
+### 初始化命令
 
-`deploy/scripts/init-rocketmq-topics.sh` 在 broker healthy 后执行，幂等（`updateTopic` / `updateSubGroup` 均可重复执行）：
-
-```sh
-sh mqadmin updateTopic -n rocketmq-namesrv:9876 -c DefaultCluster -t aim-user-events -r 4 -w 4 -a +message.type=TRANSACTION
-sh mqadmin updateTopic -n rocketmq-namesrv:9876 -c DefaultCluster -t aim-message-transfer -r 4 -w 4 -a +message.type=FIFO
-sh mqadmin updateSubGroup -n rocketmq-namesrv:9876 -c DefaultCluster -g aim-core-delivery -o true
-```
+`app/shared/rocketmq/cmd/rocketmq-init` 在 broker healthy 后执行（compose 构建 `app/shared/rocketmq/Dockerfile`），幂等；topic/group 声明都在 `main.go` 中。它不走 mqadmin（每次调用启动一个 JVM，几十个 topic/group 要几分钟），而是在 Go 进程内用 broker remoting 协议的 `UPDATE_AND_CREATE_TOPIC_LIST` / `UPDATE_AND_CREATE_SUBSCRIPTIONGROUP_LIST` 批量 RPC 一次完成（v5 Go SDK 的 gRPC Admin 只有 `ChangeLogLevel`，没有 topic/group 管理接口，见 `app/shared/rocketmq/admin.go`）。
 
 业务服务必须声明依赖：
 

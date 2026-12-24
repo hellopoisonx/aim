@@ -522,7 +522,9 @@ services:
       - aim-network
 
   rocketmq-init:
-    image: apache/rocketmq:5.3.3
+    build:
+      context: ../..
+      dockerfile: app/shared/rocketmq/Dockerfile
     container_name: aim-rocketmq-init
     depends_on:
       rocketmq-broker:
@@ -531,9 +533,6 @@ services:
       ROCKETMQ_NAMESRV: rocketmq-namesrv:9876
       ROCKETMQ_CLUSTER: DefaultCluster
       ROCKETMQ_QUEUES: 4
-    volumes:
-      - ../scripts/init-rocketmq-topics.sh:/scripts/init-rocketmq-topics.sh:ro
-    entrypoint: ["/bin/sh", "/scripts/init-rocketmq-topics.sh"]
     restart: "no"
     networks:
       - aim-network
