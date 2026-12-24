@@ -2,6 +2,8 @@
 
 AIM OpenAPI 是独立的外部应用接入平台，服务入口为 `app/openapi/api`（本地 `http://127.0.0.1:8890`，路径前缀 `/api/openapi/v2`）。平台的主体是**外部应用**；`bot` 只是外部应用的一种 `kind=bot` 形态/默认策略模板，`kind=service` 用于普通后端服务接入。二者共用身份、凭证、安装、ABAC、消息会话与事件链路。
 
+服务同时托管用户侧管理控制台（`GET /`）：内嵌于 `app/openapi/api/internal/web` 的静态页面，覆盖应用、凭证、安装授权、ABAC 策略与 Webhook 管理。控制台复用用户 Bearer JWT：支持账号登录（调用网关 `/api/auth/login`，默认同源；本地直连 `:8890` 时默认 `http://127.0.0.1:8888`，要求网关开启 CORS）或粘贴访问令牌/`#token=...` 导入；同源部署时自动复用主前端的 `aim.web.session.v1` 会话。
+
 规范文件：[`docs/api/openapi.yaml`](api/openapi.yaml)。领域说明：[`skills/aim-openapi-domain/SKILL.md`](../skills/aim-openapi-domain/SKILL.md)。
 
 ## 1. 概念
@@ -135,6 +137,7 @@ me, _ := client.GetMe(ctx)
 
 ## 7. 运维与迁移
 
+- 管理控制台：`http://127.0.0.1:8890/`（内嵌于 openapi 二进制，无需额外静态部署）；直连 `:8890` 时账号登录默认请求 `http://127.0.0.1:8888/api/auth/*`，生产建议反向代理同源转发 `/api/auth/*` 到网关，或使用令牌导入。
 - 独立数据库 `aim_openapi`；Compose 服务 `aim-openapi`（`8890`）与 `openapi-migrate`。
 - 旧 v1 Bot 数据表保留为历史数据，不再读写；验收后可按 `scripts/migrations/cleanup_legacy_bot_tables.sql` 显式清理，脚本不删除旧 `user_type='bot'` 用户。
 - 多实例部署必须为每个 OpenAPI 实例提供唯一 `AIM_OPENAPI_MACHINE_ID`。
