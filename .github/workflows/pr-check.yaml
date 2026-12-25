@@ -253,6 +253,12 @@ jobs:
         with:
           node-version: "22"
 
+      # frontend_e2e.mjs 的 T14 用 ffmpeg 生成音视频测试夹具
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+
       # frontend_e2e.mjs 从 PLAYWRIGHT_MODULE / WS_MODULE 指定的目录
       # (须含 node_modules) 加载 playwright 与 ws, 仓库本身不装 node 依赖。
       - name: Install Playwright + ws
