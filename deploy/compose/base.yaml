@@ -86,9 +86,10 @@ services:
         condition: service_started
       aim-rtc:
         condition: service_started
+    # 只挂 aim-network: 双网络时容器 IP 选择不确定, 可能把 aim_shared IP 注册到
+    # etcd, 导致只在 aim-network 的 core/logic 调 attachment.rpc 超时。
     networks:
       - aim-network
-      - aim_shared
 
   aim-openapi:
     build:
@@ -296,7 +297,6 @@ services:
         condition: service_started
     networks:
       - aim-network
-      - aim_shared
 
   aim-data-parsing:
     build:
