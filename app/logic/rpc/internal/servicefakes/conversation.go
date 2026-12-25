@@ -5,6 +5,7 @@ package servicefakes
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/hellopoisonx/aim/app/logic/rpc/model/dao"
@@ -273,8 +274,7 @@ func (f *ConversationStore) ListMessagesBeforeSeq(_ context.Context, conversatio
 	}
 	msgs := f.Messages[conversationID]
 	result := make([]orm.Message, 0, limit)
-	for i := len(msgs) - 1; i >= 0; i-- {
-		msg := msgs[i]
+	for _, msg := range slices.Backward(msgs) {
 		if beforeSeq > 0 && msg.Seq >= beforeSeq {
 			continue
 		}

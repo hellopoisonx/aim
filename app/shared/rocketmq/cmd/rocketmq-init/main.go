@@ -18,26 +18,31 @@ import (
 	"github.com/zeromicro/go-zero/core/logc"
 )
 
+const (
+	messageTypeFIFO        = "FIFO"
+	messageTypeTransaction = "TRANSACTION"
+)
+
 var (
 	topics = []rocketmq.TopicSpec{
 		// Ordered topics: chat delivery, gateway push and read receipts.
-		{Name: "aim-message-transfer", MessageType: "FIFO"},
+		{Name: "aim-message-transfer", MessageType: messageTypeFIFO},
 		// Gateway 推送：core 按目标节点打包并带 node id tag 发布；每个网关节点用独立消费组
 		// （aim-gateway-push-<node id>）并按自己的 tag 过滤，broker 只投递目标节点。
-		{Name: "aim-gateway-push", MessageType: "FIFO"},
-		{Name: "aim-read-receipt-events", MessageType: "FIFO"},
+		{Name: "aim-gateway-push", MessageType: messageTypeFIFO},
+		{Name: "aim-read-receipt-events", MessageType: messageTypeFIFO},
 
 		// Transactional topics: events published with a local transaction.
-		{Name: "aim-user-events", MessageType: "TRANSACTION"},
-		{Name: "aim-conversation-events", MessageType: "TRANSACTION"},
-		{Name: "aim-attachment-uploaded", MessageType: "TRANSACTION"},
-		{Name: "aim-search-source-events", MessageType: "TRANSACTION"},
+		{Name: "aim-user-events", MessageType: messageTypeTransaction},
+		{Name: "aim-conversation-events", MessageType: messageTypeTransaction},
+		{Name: "aim-attachment-uploaded", MessageType: messageTypeTransaction},
+		{Name: "aim-search-source-events", MessageType: messageTypeTransaction},
 
 		// Normal topics.
 		{Name: "aim-presence-events"},
 		{Name: "aim-typing-events"},
 		{Name: "aim-friend-application-events"},
-		{Name: "aim-attachment-parsed", MessageType: "TRANSACTION"},
+		{Name: "aim-attachment-parsed", MessageType: messageTypeTransaction},
 		// 时间线事件：logic 归档群消息后发布，core 对成员数 >= GroupFanoutThreshold 的群推游标。
 		// 每条事件自带已归档的 seq，消费者不需要保序，用 NORMAL 类型。
 		{Name: "aim-timeline-events"},

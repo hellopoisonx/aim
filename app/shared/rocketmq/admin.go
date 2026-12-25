@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"regexp"
 	"sort"
@@ -44,7 +45,7 @@ type GroupSpec struct {
 // cluster. It is safe for concurrent use.
 type AdminClient struct {
 	namesrv string
-	opaque  int32
+	opaque  atomic.Int32
 }
 
 func NewAdminClient(namesrv string) *AdminClient {
@@ -160,7 +161,7 @@ func (c *AdminClient) masters(ctx context.Context, cluster string) ([]string, er
 		} `json:"brokerAddrTable"`
 	}
 	if err := json.Unmarshal(normalizeNumericKeys(body), &info); err != nil {
-		return nil, fmt.Errorf("%w: decode broker cluster info: %v", errBadResponse, err)
+		return nil, fmt.Errorf("%w: decode broker cluster info: %w", errBadResponse, err)
 	}
 	var masters []string
 	for _, broker := range info.BrokerAddrTable {
@@ -228,16 +229,20 @@ func (c *AdminClient) rpc(ctx context.Context, addr string, code int16, body any
 		Code:     code,
 		Language: "GO",
 		Version:  remotingVersion,
-		Opaque:   atomic.AddInt32(&c.opaque, 1),
+		Opaque:   c.opaque.Add(1),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("encode request header: %w", err)
 	}
 
 	// Frame: 4-byte total length | 4-byte (codec<<24 | header length) | header | body.
+	frameLen := 4 + len(header) + len(payload)
+	if frameLen > math.MaxUint32 || len(header) > math.MaxUint32 {
+		return nil, fmt.Errorf("rocketmq frame too large: header=%d payload=%d", len(header), len(payload))
+	}
 	frame := make([]byte, 8+len(header)+len(payload))
-	binary.BigEndian.PutUint32(frame[0:4], uint32(4+len(header)+len(payload)))
-	binary.BigEndian.PutUint32(frame[4:8], uint32(len(header))) // top byte 0 = JSON codec
+	binary.BigEndian.PutUint32(frame[0:4], uint32(frameLen))    //nolint:gosec // bounded above.
+	binary.BigEndian.PutUint32(frame[4:8], uint32(len(header))) //nolint:gosec // bounded above. top byte 0 = JSON codec
 	copy(frame[8:], header)
 	copy(frame[8+len(header):], payload)
 
@@ -248,7 +253,7 @@ func (c *AdminClient) rpc(ctx context.Context, addr string, code int16, body any
 	if err != nil {
 		return nil, err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if deadline, ok := ctx.Deadline(); ok {
 		if err := conn.SetDeadline(deadline); err != nil {
 			return nil, err
