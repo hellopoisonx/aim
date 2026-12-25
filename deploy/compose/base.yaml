@@ -23,7 +23,7 @@ services:
       postgres:
         condition: service_healthy
       rocketmq-proxy:
-        condition: service_started
+        condition: service_healthy
       rocketmq-init:
         condition: service_completed_successfully
       etcd:
@@ -72,7 +72,7 @@ services:
       postgres:
         condition: service_healthy
       rocketmq-proxy:
-        condition: service_started
+        condition: service_healthy
       rocketmq-init:
         condition: service_completed_successfully
       etcd:
@@ -111,7 +111,7 @@ services:
       redis:
         condition: service_healthy
       rocketmq-proxy:
-        condition: service_started
+        condition: service_healthy
       rocketmq-init:
         condition: service_completed_successfully
       etcd:
@@ -142,7 +142,7 @@ services:
       redis:
         condition: service_healthy
       rocketmq-proxy:
-        condition: service_started
+        condition: service_healthy
       rocketmq-init:
         condition: service_completed_successfully
       etcd:
@@ -254,7 +254,7 @@ services:
       postgres:
         condition: service_healthy
       rocketmq-proxy:
-        condition: service_started
+        condition: service_healthy
       rocketmq-init:
         condition: service_completed_successfully
       etcd:
@@ -285,7 +285,7 @@ services:
       postgres:
         condition: service_healthy
       rocketmq-proxy:
-        condition: service_started
+        condition: service_healthy
       rocketmq-init:
         condition: service_completed_successfully
       seaweed-s3:
@@ -311,7 +311,7 @@ services:
       aim-attachment:
         condition: service_started
       rocketmq-proxy:
-        condition: service_started
+        condition: service_healthy
       rocketmq-init:
         condition: service_completed_successfully
       seaweed-s3:
@@ -341,7 +341,7 @@ services:
       redis:
         condition: service_healthy
       rocketmq-proxy:
-        condition: service_started
+        condition: service_healthy
       rocketmq-init:
         condition: service_completed_successfully
       etcd:
@@ -513,7 +513,8 @@ services:
       rocketmq-broker:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/8081' || exit 1"]
+      # gRPC 端口先于路由查询就绪: 等代理初始化完成日志, 否则首启生产者会拿到 DeadlineExceeded
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/8081' && grep -q 'rocketmq-proxy startup successfully' /home/rocketmq/logs/rocketmqlogs/proxy.log"]
       interval: 10s
       timeout: 10s
       retries: 12
