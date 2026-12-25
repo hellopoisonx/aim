@@ -120,13 +120,9 @@ func (c *ArchiveConsumer) Consume(ctx context.Context, key string, value string)
 		clientMsgID = &event.ClientMsgID
 	}
 
-	// Use the ingest timestamp when present so history cursors (created_at +
-	// message_id) match the value carried by OpenAPI webhook cursors. Fall back
-	// to archive time when an event has no timestamp; both the row and timeline
-	// window keep millisecond precision.
-	archivedAt := time.Now().UTC().Truncate(time.Millisecond)
+	createdAt := time.Now().UTC().Truncate(time.Millisecond)
 	if event.Timestamp > 0 {
-		archivedAt = time.UnixMilli(event.Timestamp).UTC()
+		createdAt = time.UnixMilli(event.Timestamp).UTC()
 	}
 
 	seq, conversationType, err := c.store.ArchiveMessage(ctx, orm.Message{
@@ -137,7 +133,7 @@ func (c *ArchiveConsumer) Consume(ctx context.Context, key string, value string)
 		Content:        pgtypes.JSON(contentJSON),
 		ClientMsgID:    clientMsgID,
 		Mentions:       pgtypes.JSON(mentionsJSON),
-		CreatedAt:      archivedAt,
+		CreatedAt:      createdAt,
 	})
 	if err != nil {
 		span.RecordError(err)
@@ -160,7 +156,7 @@ func (c *ArchiveConsumer) Consume(ctx context.Context, key string, value string)
 		ClientMsgID:    clientMsgID,
 		Mentions:       pgtypes.JSON(mentionsJSON),
 		Seq:            seq,
-		CreatedAt:      archivedAt,
+		CreatedAt:      createdAt,
 	})
 	c.recordTimelineLatest(ctx, event.ConversationID, seq)
 
