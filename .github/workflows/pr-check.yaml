@@ -4,6 +4,7 @@
 #   2. .golangci.yaml lint
 #   3. goctl api go 重生成 + git diff (守住 gateway.api 契约)
 #   4. Postgres 集成套件 (另外起一个 job, 见文件末尾)
+#   5. 完整 e2e (起真实 compose 栈, 跑 gateway/OpenAPI/RTC/链路/前端全套)
 name: PR Check
 
 on:
@@ -58,7 +59,7 @@ jobs:
             echo "✓ 手写代码覆盖率 ${pct}% ≥ 50% 软门禁"
           fi
 
-            - name: Upload coverage artifact
+      - name: Upload coverage artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -209,3 +210,153 @@ jobs:
             echo "::error::${{ matrix.name }} 套件被跳过, 检查 AIM_TEST_POSTGRES_DSN 与 Postgres service"
             exit 1
           fi
+
+  e2e:
+    # 完整端到端: 起真实 compose 栈后串行跑 gateway/OpenAPI/RTC/链路/前端 5 套 e2e。
+    # 限流验收 rl_smoke.py 仍在手动触发的 smoke-test.yaml 中 (60s 滑动窗口, 单独跑)。
+    name: E2E (full stack)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: true
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: dev-tool/requirements.txt
+
+      - name: Install Python deps
+        working-directory: dev-tool
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -q -r requirements.txt
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install frontend deps
+        working-directory: frontend
+        run: bun install --frozen-lockfile
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      # frontend_e2e.mjs 从 PLAYWRIGHT_MODULE / WS_MODULE 指定的目录
+      # (须含 node_modules) 加载 playwright 与 ws, 仓库本身不装 node 依赖。
+      - name: Install Playwright + ws
+        run: |
+          mkdir -p "$RUNNER_TEMP/e2e-node"
+          cd "$RUNNER_TEMP/e2e-node"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund playwright ws
+          npx playwright install --with-deps chromium
+          echo "PLAYWRIGHT_MODULE=$RUNNER_TEMP/e2e-node/" >> "$GITHUB_ENV"
+          echo "WS_MODULE=$RUNNER_TEMP/e2e-node/" >> "$GITHUB_ENV"
+
+      - name: Bring up stack
+        run: |
+          docker compose \
+            --env-file deploy/env/local.env \
+            -f deploy/compose/base.yaml \
+            -f deploy/compose/dev.yaml \
+            up -d --build
+
+      - name: Wait for stack readiness
+        run: |
+          for i in $(seq 1 90); do
+            ready=1
+            for c in aim-auth aim-gateway aim-openapi aim-logic aim-core aim-attachment \
+                     aim-data-parsing aim-search aim-rtc aim-livekit; do
+              docker ps --format '{{.Names}}' | grep -qx "$c" || ready=0
+            done
+            keys=$(docker exec aim-etcd etcdctl get "" --prefix --keys-only 2>/dev/null || true)
+            gw=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 http://127.0.0.1:8888/ || true)
+            oa=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 http://127.0.0.1:8890/ || true)
+            lk=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 http://127.0.0.1:7880/ || true)
+            tp=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 http://127.0.0.1:3200/ready || true)
+            if [ "$ready" = "1" ] && [ "$gw" != "000" ] && [ "$oa" != "000" ] \
+               && [ "$lk" != "000" ] && [ "$tp" != "000" ] \
+               && echo "$keys" | grep -q '^auth.rpc/' \
+               && echo "$keys" | grep -q '^logic.rpc/' \
+               && echo "$keys" | grep -q '^search.rpc/' \
+               && echo "$keys" | grep -q '^rtc.rpc/' \
+               && echo "$keys" | grep -q '^attachment.rpc/' \
+               && echo "$keys" | grep -q '^gateway.rpc/'; then
+              echo "✓ e2e 栈就绪"
+              exit 0
+            fi
+            echo "  ... 等待 $i/90 (ready=$ready gw=$gw oa=$oa lk=$lk tempo=$tp)"
+            sleep 5
+          done
+          echo "::error::e2e 栈在 450s 内未就绪"
+          docker ps --format 'table {{.Names}}\t{{.State}}'
+          exit 1
+
+      - name: E2E gateway (REST / WS / attachments / OpenAPI runtime)
+        run: dev-tool/.venv/bin/python dev-tool/e2e/e2e_suite.py
+
+      - name: E2E OpenAPI v2 (including 40122 DB negative)
+        run: dev-tool/.venv/bin/python dev-tool/e2e/openapi_e2e.py --db-negative
+
+      - name: E2E RTC / LiveKit
+        run: dev-tool/.venv/bin/python dev-tool/e2e/rtc_smoke.py
+
+      - name: E2E WS trace correlation (Tempo)
+        run: dev-tool/.venv/bin/python dev-tool/e2e/ws_trace_smoke.py
+
+      - name: Start frontend dev server
+        working-directory: frontend
+        run: |
+          setsid bun run dev --host 127.0.0.1 > /tmp/frontend-dev.log 2>&1 < /dev/null &
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:5173/ >/dev/null 2>&1; then
+              echo "✓ 前端就绪"
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/frontend-dev.log
+          exit 1
+
+      - name: E2E frontend (Playwright, 28 cases)
+        run: node dev-tool/e2e/frontend_e2e.mjs --frontend http://127.0.0.1:5173/
+
+      - name: Dump logs on failure
+        if: failure()
+        run: |
+          for c in aim-gateway aim-auth aim-logic aim-core aim-openapi aim-rtc aim-livekit aim-search; do
+            echo "=== $c ==="
+            docker logs --tail 120 "$c" 2>&1 || true
+          done
+          echo "=== frontend-dev ==="
+          tail -50 /tmp/frontend-dev.log 2>/dev/null || true
+
+      - name: Upload e2e artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-artifacts
+          path: test-artifacts/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Tear down
+        if: always()
+        run: |
+          docker compose \
+            --env-file deploy/env/local.env \
+            -f deploy/compose/base.yaml \
+            -f deploy/compose/dev.yaml \
+            down -v

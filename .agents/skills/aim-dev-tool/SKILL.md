@@ -35,6 +35,7 @@ description: AIM 开发测试工具（dev-tool）。Python CLI，覆盖 gateway 
 - 前端自动化测试：`node dev-tool/e2e/frontend_e2e.mjs`（需前端 `http://localhost:5173` 与后端测试环境已启动；默认无头 Chromium，`--headed` 可观察；详见 `references/frontend-e2e.md`）。
 - 限流验收：`dev-tool/.venv/bin/python dev-tool/e2e/rl_smoke.py all`（T1-T5）。
 - OpenAPI 端到端：`dev-tool/.venv/bin/python dev-tool/e2e/openapi_e2e.py`（需 `aim-openapi:8890` + gateway；`--db-negative` 额外覆盖 40122）。
+- CI 完整 e2e：`.github/workflows/pr-check.yaml` 的 `e2e` job 起真实 compose 栈，串行跑 `e2e_suite.py`、`openapi_e2e.py --db-negative`、`rtc_smoke.py`、`ws_trace_smoke.py`、`frontend_e2e.mjs`；`rl_smoke.py` 仍在手动 `smoke-test.yaml`。
 - 压测时：`python dev-tool/bench/benchmark.py <scenario>`，详见下方 "压力测试" 段落。
 - 压测跑完出图表：`python dev-tool/bench/round_report.py --results-dir <导出的 JSON 目录>`，
   汇总成 `test-artifacts/<run_id>/report.html`（内联 SVG 单文件）+ `summary.md` + `trace.jsonl`。
