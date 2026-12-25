@@ -16,6 +16,7 @@
 - **已读回执 & 输入状态**：消息级已读追踪、typing indicator 实时推送
 - **多端同步**：基于 DeviceId 的多设备登录，消息一致投递
 - **断线重连**：WS 帧等待队列 + 重放机制
+- **音视频通话**：基于 LiveKit 的会话级多人通话，gateway 签发加入 Token，Webhook 同步房间与成员状态
 
 ### 社交功能
 
@@ -24,11 +25,12 @@
 - **聚合搜索**：独立 `search` 域异步消费事件索引，两级缓存加速，`/api/search` 仅返回出处引用
 - **在线状态**：Presence 状态广播
 
-### Bot OpenAPI
+### OpenAPI 接入平台
 
-- **第三方 Bot 接入**：独立 `/api/bot/v1` 路由，Token 鉴权 + Webhook 事件推送
-- **Bot 会话操作**：发消息、查历史、获取成员、标记已读
-- **用户侧 Bot 管理**：创建/编辑/启用/禁用、Token 生命周期管理
+- **外部应用接入**：独立 `app/openapi` 服务（`/api/openapi/v2/*`），`kind=service/bot` 统一接入，凭证鉴权（`Authorization: OpenAPI <credential>`）
+- **权限与 Webhook**：ABAC 策略（默认拒绝）、HMAC-SHA256 Webhook（游标事件、触发条件、至少一次投递与重放）
+- **会话操作**：发消息、历史消息游标分页、成员查询、标记已读
+- **管理控制台 & SDK**：服务托管用户侧管理控制台（`GET /`），提供 Go / TypeScript SDK（`openapi_sdk`）
 
 ### 附件系统
 
@@ -47,15 +49,17 @@
 
 | 服务                 | 职责                                                                 |
 | -------------------- | -------------------------------------------------------------------- |
-| **aim-gateway**      | 对外入口，REST API 代理 + WebSocket 连接管理，JWT 验签               |
+| **aim-gateway**      | 对外入口，REST API 代理 + WebSocket 连接管理 + RTC 路由，JWT 验签    |
 | **aim-auth**         | 注册/登录、JWT 签发与刷新、多设备会话管理；事务消息发布用户创建事件   |
 | **aim-core**         | 消息路由与投递，RocketMQ 消费者集群                                  |
-| **aim-logic**        | 用户/好友/群组/Bot 业务逻辑、搜索权威投影                            |
+| **aim-logic**        | 用户/好友/群组业务逻辑、搜索权威投影、OpenAPI 桥接                    |
 | **aim-search**       | 独立搜索索引（`aim_search`）、异步消费者、引用-only 聚合搜索、两级缓存 |
+| **aim-rtc**          | LiveKit 控制面：通话房间/参与者状态机、Token 签发、Webhook 验签与对账  |
+| **aim-openapi**      | 外部应用平台：凭证、安装授权、ABAC、Webhook 投递，托管管理控制台      |
 | **aim-attachment**   | 附件上传预签名、元数据管理、下载授权                                 |
 | **aim-data-parsing** | 异步提取附件媒体元数据、生成缩略图                                   |
 
-> 客户端只与 Gateway 通信；Logic 绝不导入 Core。基础设施包含 RocketMQ 5、Redis Stack、PostgreSQL、SeaweedFS、etcd。
+> 客户端只与 Gateway 通信；Logic 绝不导入 Core。基础设施包含 RocketMQ 5、Redis Stack、PostgreSQL、SeaweedFS、LiveKit、etcd。
 
 ---
 
@@ -65,7 +69,7 @@
 
 - **Go** ≥ 1.26
 - **Docker** + Docker Compose
-- **Bun**（前端）
+- **Bun**（前端：React 19 + Tailwind v4 + shadcn/ui）
 
 ### 本地部署
 
